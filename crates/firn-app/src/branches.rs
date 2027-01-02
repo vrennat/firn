@@ -71,6 +71,8 @@ struct Brushed {
     /// Angle about the trunk and angle over, rad.
     turn: DampedSpring1,
     lean: DampedSpring3,
+    /// First impact in this pass, in seconds. Only for piste markers.
+    struck: Option<f64>,
 }
 
 /// The two trunks the skier can be between, each with the shoulder position.
@@ -97,14 +99,36 @@ impl Branches {
 
     /// The skier touches the plant that stands at `foot`, a little (0) or in full (1).
     pub fn brush(&mut self, foot: DVec3, amp: f64, time: f64) {
+        self.touch(foot, amp, time, None);
+    }
+
+    /// A glancing blow sweeps the shaft to the outside of the passing skier.
+    pub fn slap(&mut self, foot: DVec3, amp: f64, s: &firn_sim::snapshot::Snapshot) {
+        let way = s.velocity.xz().normalize_or_zero();
+        let across = way.perp();
+        let side = (foot - s.com).xz().dot(across);
+        let kick = (way + across * (side / ROOM).clamp(-1., 1.)).normalize_or_zero();
+        self.touch(foot, amp, s.time, Some(kick));
+    }
+
+    fn touch(&mut self, foot: DVec3, amp: f64, time: f64, kick: Option<DVec2>) {
         let amp = amp.clamp(0., 1.);
-        let near = |b: &&mut Brushed| (b.foot - foot).xz().length() < SAME;
+        let near = |b: &&mut Brushed| {
+            b.struck.is_some() == kick.is_some() && (b.foot - foot).xz().length() < SAME
+        };
         if let Some(b) = self.list.iter_mut().find(near) {
-            b.amp = if time - b.last < HOLD {
-                b.amp.max(amp)
+            if (0. ..HOLD).contains(&(time - b.last)) {
+                // The second ski can hit the same pole. Keep its first swing.
+                if kick.is_none() {
+                    b.amp = b.amp.max(amp);
+                }
             } else {
-                amp
-            };
+                b.amp = amp;
+                if let Some(kick) = kick {
+                    b.struck = Some(time);
+                    b.way = kick;
+                }
+            }
             b.last = time;
             return;
         }
@@ -116,10 +140,11 @@ impl Branches {
             amp,
             last: time,
             toward: DVec2::X,
-            way: DVec2::X,
+            way: kick.unwrap_or(DVec2::X),
             round: 1.,
             turn: DampedSpring1::new(0.),
             lean: DampedSpring3::new(DVec3::ZERO),
+            struck: kick.map(|_| time),
         });
     }
 
@@ -143,6 +168,14 @@ impl Branches {
         }
         self.time = time;
         for b in &mut self.list {
+            if let Some(hit) = b.struck {
+                // Solve from the hit time, including across held frames. Peak
+                // at 54 ms, through upright at 131 ms, first rebound at 185 ms.
+                let t = time - hit;
+                let angle = 3.15 * b.amp * (-7. * t).exp() * (24. * t).sin();
+                b.lean.pos = b.way.extend(0.) * angle;
+                continue;
+            }
             if time - b.last >= HOLD {
                 b.turn.step(0., SWINGS[0], SWINGS[1], dt);
                 b.lean.step(DVec3::ZERO, SWINGS[0], SWINGS[1], dt);
@@ -222,6 +255,21 @@ impl Boughs {
 }
 
 impl Branches {
+    /// Up to 40% of the pole's length sweeps back toward a chase lens
+    /// on the first rebound. Reserve that room before it swings through.
+    pub fn recoil_at(&self, foot: DVec3) -> f32 {
+        for b in &self.list {
+            if let Some(hit) = b.struck
+                && b.foot.xz() == foot.xz()
+            {
+                let t = self.time - hit;
+                return (0.4 * b.amp * smoothstep(0., 0.13, t) * (-7. * (t - 0.185).max(0.)).exp())
+                    as f32;
+            }
+        }
+        0.
+    }
+
     /// Returns the active skier-brush lean `(dir_xz, radians)` for a pole standing at `foot`.
     pub fn lean_at(&self, foot: DVec3) -> Option<(glam::Vec2, f32)> {
         let mut best = None;

@@ -69,5 +69,6 @@ touches in a normal way counts too. Look at the picture before calling it a faul
 ## Where to look
 
 In `crates/firn-app/src/character/`: `flight.rs` for legs in the air, `plant.rs`,
-`clear.rs` and `fall.rs` for poles, `animate.rs` for the legs and skis in a wedge.
+`clear.rs`, `fall.rs` and `arms/shaft.rs` for poles, `legs.rs` and `ski.rs` for the
+legs and skis in a wedge.
 These are leads, not proven causes.

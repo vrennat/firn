@@ -1,6 +1,6 @@
-//! Older stone pines keep a broader, less regular crown than the forest firs.
-use super::{BARK, Kit, PINE, PropMat, Vec3, level, v};
-use crate::models::{COARSE, FINE, bough, bough_cap, branch, foliage_card, skirt};
+//! Wind-bent stone pines carry separate, flat fans above exposed wood.
+use super::{BARK, Kit, PINE, PropMat, Vec3, level};
+use crate::models::{COARSE, FINE, bough, bough_cap, branch, foliage_card, skirt, tri_ext};
 use glam::Mat3;
 
 struct Limb {
@@ -10,7 +10,6 @@ struct Limb {
     width: f32,
     lift: f32,
     loaded: bool,
-    shoot: bool,
 }
 
 impl Limb {
@@ -22,11 +21,30 @@ impl Limb {
         let y = -0.24 * r;
         if lod == 0 {
             bough(&mut k.mesh, dir, y, r, w, PINE, !self.loaded);
-        } else if self.loaded && lod != 4 {
-            bough_cap(&mut k.mesh, dir, y, r, w, lod <= 2);
+        } else if self.loaded {
+            bough_cap(&mut k.mesh, dir, y, r, w, lod == 1);
+        }
+        // From across the valley each spray is only a few pixels. Keep
+        // its two outer tips and the dark fringe beyond the snow.
+        if lod == 4 {
+            let tip = dir * (1.19 * r) - Vec3::Y * (0.68 * r + 0.15 * w);
+            let span = (side * 0.95 + Vec3::Y * 0.31) * (1.20 * w);
+            tri_ext(
+                &mut k.mesh,
+                [Vec3::Y * (0.10 * r), tip + span, tip - span],
+                [Vec3::Y, Vec3::Y + dir, Vec3::Y + dir],
+                [[0.5, 0.], [1., 1.], [0., 1.]],
+                PINE,
+                [0.43, 1., 1.],
+                [0.04, 1., 1.],
+                PropMat::Foliage,
+                1.,
+            );
         }
         let rows = if lod == 0 { FINE } else { COARSE };
-        let sprays = if lod <= 1 {
+        let sprays = if lod == 4 {
+            &[][..]
+        } else if lod <= 1 {
             &[0.55, -0.64][..]
         } else {
             &[0.32][..]
@@ -38,9 +56,9 @@ impl Limb {
                 Vec3::ZERO,
                 dir,
                 side,
-                1.09 * r,
+                1.19 * r,
                 1.54 * w,
-                0.63 * r,
+                0.68 * r,
                 roll,
                 PINE,
                 1.,
@@ -81,81 +99,102 @@ impl Limb {
 }
 
 pub fn old_pine(k: &mut Kit, lod: usize) {
-    let spine = [
-        (v(0., -0.12, 0.), 0.037),
-        (v(0.008, 0.24, 0.004), 0.026),
-        (v(-0.013, 0.49, 0.019), 0.020),
-        (v(0.016, 0.72, -0.006), 0.013),
-        (v(0.024, 0.95, -0.012), 0.004),
-    ];
-    // Sample the whole tree before emitting any geometry. Detail levels
-    // may spend different numbers of random draws on needles and snow.
-    let phase = k.range(0., std::f32::consts::TAU);
-    const LIMBS: usize = 48;
-    let limbs: [_; LIMBS] = std::array::from_fn(|i| {
-        let fraction = i as f32 / LIMBS as f32;
-        let y = 0.238 + fraction * 0.715 + k.range(-0.009, 0.009);
-        let pair = spine.windows(2).find(|p| p[1].0.y >= y).unwrap();
-        let (a, b) = (pair[0].0, pair[1].0);
-        let root = a.lerp(b, (y - a.y) / (b.y - a.y));
-        let direction = level(phase + i as f32 * 2.4 + k.range(-0.26, 0.26));
-        let reach = (0.264 - 0.19 * fraction.powf(1.69)) * k.range(0.72, 1.13);
-        // Shorter shoots hang between the mature branches. The top
-        // carries them almost to the leader, above the last broad whorl.
-        let shoot = i % 3 == 1;
-        Limb {
-            root,
-            direction,
-            shoot,
-            reach: reach * if shoot { 0.74 } else { 1. },
-            width: reach * k.range(0.26, 0.37),
-            lift: k.range(-0.06, 0.31) + fraction * 0.34 - if shoot { 0.29 } else { 0. },
-            loaded: k.range(0., 1.) > 0.18,
+    // Keep the foot upright. The exposed leader crooks back over the
+    // elbow, then runs downwind again to carry the highest table.
+    use firn_world::scenery::trunk;
+    let tree = trunk::pine(&mut k.rng);
+    let spine = tree.spine.map(|(p, r)| (p.as_vec3(), r as f32));
+    let wind = spine[6].0.with_y(0.).normalize();
+    let side = wind.cross(Vec3::Y);
+    let sides = [9, 5, 4, 3, 3][lod];
+    for &[(a, r), (b, s)] in spine.array_windows() {
+        if lod >= 3 && a.y > 0. {
+            // Ribbons keep the elbow and every attachment point.
+            for axis in [wind, side].into_iter().take(5 - lod) {
+                k.quad(
+                    a - axis.cross(b - a),
+                    [a - axis * r, a + axis * r, b + axis * s, b - axis * s],
+                    BARK,
+                );
+            }
+            continue;
         }
-    });
-
-    let simple = [spine[0], spine[4]];
-    let stem = if lod >= 3 { &simple[..] } else { &spine[..] };
-    for pair in stem.windows(2) {
-        let [(a, r), (b, s)] = [pair[0], pair[1]];
+        let along = (b - a).normalize();
         k.smooth_bar(
-            a,
-            b,
+            a - along * r * 0.4,
+            b + along * s * 0.4,
             r,
             s,
-            [9, 6, 4, 4, 3][lod],
+            sides,
             BARK,
             PropMat::Bark,
             [0., 0.],
         );
     }
-    for limb in &limbs {
-        // Keep fine wood on the large forks. A small shoot needs just
-        // one rounded cap and two sprays, even in the nearest model.
-        limb.draw(k, if limb.shoot { lod.max(1) } else { lod });
-    }
-    for (i, limb) in limbs.iter().step_by(6).enumerate() {
-        let start = k.mesh.vertices.len();
+
+    let phase = k.range(0., std::f32::consts::TAU);
+    let arms = tree.arms.map(|(i, p, r)| (i, p.as_vec3(), r as f32));
+    for (i, (joint, crown, radius)) in arms.into_iter().chain([(6, spine[6].0, 0.213)]).enumerate()
+    {
+        let start = spine[joint].0;
+        if joint != 6 && lod >= 2 {
+            let along = (crown - start).normalize();
+            let span = along.cross(side).normalize() * 0.015;
+            k.face(start - side, [start - span, start + span, crown], BARK);
+            if lod == 2 {
+                let cross = along.cross(span);
+                k.face(start - span, [start - cross, start + cross, crown], BARK);
+            }
+        } else if joint != 6 {
+            let bend = trunk::bend(start.as_dvec3(), crown.as_dvec3()).as_vec3();
+            k.smooth_bar(
+                start,
+                bend,
+                0.014,
+                0.009,
+                sides,
+                BARK,
+                PropMat::Bark,
+                [0., 0.08],
+            );
+            k.smooth_bar(
+                bend,
+                crown,
+                0.01,
+                0.005,
+                sides,
+                BARK,
+                PropMat::Bark,
+                [0.08, 0.16],
+            );
+        }
+        // A whorl at the end of each arm rather than around the stem.
+        for j in 0..7 {
+            let angle = phase + i as f32 * 1.7 + j as f32 * std::f32::consts::TAU / 7.;
+            let dir = level(angle + k.range(-0.1, 0.1));
+            let reach = radius * k.range(0.76, 1.08);
+            let limb = Limb {
+                root: crown,
+                direction: dir,
+                reach,
+                width: reach * 0.42,
+                lift: k.range(0.24, 0.45),
+                loaded: (i + 2 * j) % 5 != 0,
+            };
+            limb.draw(k, lod);
+        }
+        if lod >= 3 {
+            continue;
+        }
+        let first = k.mesh.vertices.len();
         skirt(
             &mut k.mesh,
             i as u64,
-            [7, 6, 5, 4, 3][lod],
-            [0.56 * limb.reach, -0.069],
-            0.106,
+            [8, 7, 6][lod],
+            [radius * 0.75, -radius * 0.27],
+            radius * 0.17,
             PINE,
         );
-        k.shift(start, limb.root);
-    }
-    let leader = spine[4].0;
-    for roll in [0., std::f32::consts::FRAC_PI_2] {
-        k.foliage_card(
-            leader - Vec3::Y * 0.08,
-            leader + Vec3::Y * 0.05,
-            0.035,
-            roll,
-            PINE,
-            1.,
-            [0.08, 0.65],
-        );
+        k.shift(first, crown);
     }
 }

@@ -98,6 +98,8 @@ struct Cut {
     gloss: f32,
     /// Half the width of a line in the third colour.
     piping: f32,
+    /// The middle of a band across the body, and down each sleeve, if it has one.
+    band: Option<[f32; 2]>,
     /// Metres into the second colour, and from the line in the third.
     panels: fn(&Place) -> (f32, f32),
 }
@@ -131,6 +133,7 @@ const SHELL: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.09,
     piping: 0.0032,
+    band: None,
     panels: |s| {
         // A panel over the shoulders and the top of the arms, longer outside, with a line
         // under its seam.
@@ -162,6 +165,7 @@ const PUFFER: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.14,
     piping: 0.,
+    band: None,
     panels: |s| {
         // The same, down to the second seam of the sleeve.
         let up = if s.sleeve > 0. {
@@ -172,6 +176,9 @@ const PUFFER: Cut = Cut {
         (up, 0.2)
     },
 };
+
+/// The middle of the band of an anorak: its height, and how far down the sleeve.
+const BAND: [f32; 2] = [1.325, 0.168];
 
 const ANORAK: Cut = Cut {
     hem: [0.904, 0.030],
@@ -192,12 +199,13 @@ const ANORAK: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.06,
     piping: 0.0035,
+    band: Some(BAND),
     // The classic: a broad band across chest and arms.
     panels: |s| {
         let off = if s.sleeve > 0. {
-            s.at.along - 0.168
+            s.at.along - BAND[1]
         } else {
-            s.p.y - 1.325
+            s.p.y - BAND[0]
         }
         .abs();
         (0.052 - off, off - 0.066)
@@ -223,6 +231,7 @@ const VEST: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.14,
     piping: 0.0022,
+    band: None,
     panels: |s| {
         // A narrow stretch panel under each arm runs into the shoulder yoke.
         let edge = blend(vest_yoke(s.p) - s.p.y, vest_side(s.p), 0.035);
@@ -249,6 +258,7 @@ const RACER: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.16,
     piping: 0.0050,
+    band: None,
     // Dark sides up to the armpit, a dark panel over the shoulder blades that comes to a
     // point on the spine, and a stripe down the outside of the arm. Each has one line all
     // along its edge.
@@ -287,6 +297,7 @@ const PILE: Cut = Cut {
     weave: Weave::Fleece,
     gloss: 0.012,
     piping: 0.0035,
+    band: None,
     panels: |s| {
         let end = s.sleeve - 0.055;
         let up = if s.sleeve > 0. {
@@ -706,7 +717,31 @@ impl Coat {
                 }
             }
         }
+        self.crease(form, &mut skin);
         skin
+    }
+
+    /// The distance to the middle of a band turns round there. Without an edge
+    /// along it, a long triangle from one side of the band to the other would
+    /// leave a gap in it.
+    fn crease(&self, form: &Form, skin: &mut Skin) {
+        let Some([height, along]) = self.cut.band else {
+            return;
+        };
+        skin.crease(&|p| {
+            if self.armhole(form, p) < 0. {
+                p.y - height
+            } else {
+                1.
+            }
+        });
+        skin.crease(&|p| {
+            if self.armhole(form, p) > 0. {
+                self.sleeve[usize::from(p.x < 0.)].spot(p).along - along
+            } else {
+                -1.
+            }
+        });
     }
 
     fn make(&self, w: &Wearer) -> Piece {
@@ -1026,17 +1061,32 @@ impl Coat {
             self.pouch(&on, out);
         }
         for (side, s) in SIDES.into_iter().enumerate() {
-            // Hand pockets: a slanting welt with the zip in its shadow.
-            let low = cut.hem[0] - SHELL.hem[0];
-            let pocket = path(
-                &[
-                    front(0.088 * s, 1.035 + low),
-                    front(0.105 * s, 0.985 + low),
-                    front(0.122 * s, 0.925 + low),
-                ],
-                9,
-            );
-            if !cut.pulled_on() {
+            if cut.vest {
+                // Follow the same slant down the quilt even when the belt
+                // of a pack covers the upper end of the zip.
+                let top = if self.worn_pack { BELT } else { 1.145 };
+                let bottom = 0.98;
+                let at = |y| front((0.14 - 0.44 * (y - bottom)) * s, y);
+                let pocket = path(&[at(top), at((top + bottom) * 0.5), at(bottom)], 9);
+                out.band(
+                    &away,
+                    &pocket,
+                    |_| 0.006,
+                    0.0055,
+                    false,
+                    |p, n, at| self.zip_tape(form, p, n, at),
+                );
+            } else if !cut.pulled_on() {
+                // Hand pockets: a slanting welt with the zip in its shadow.
+                let low = cut.hem[0] - SHELL.hem[0];
+                let pocket = path(
+                    &[
+                        front(0.088 * s, 1.035 + low),
+                        front(0.105 * s, 0.985 + low),
+                        front(0.122 * s, 0.925 + low),
+                    ],
+                    9,
+                );
                 out.band(
                     &away,
                     &pocket,
@@ -1203,19 +1253,11 @@ impl Coat {
         }
     }
 
-    /// The rolled rim of the hood behind the neck, if it has one and that is down: the
-    /// middle of the roll, how thick it is, and what holds it.
-    pub fn rim(&self, form: &Form) -> Option<(Vec3, f32, Hold)> {
-        let p = Vec3::new(0., 1.562, -0.142);
-        let thick = (0..60).map(|i| i as f32 * 0.001);
-        let thick = thick.take_while(|up| self.hood_away(p + Vec3::Y * up) < 0.);
-        (self.cut.hood).then(|| {
-            (
-                form.sized(p),
-                thick.last().unwrap_or(0.),
-                hood_hold(form, p),
-            )
-        })
+    /// The middle and the half widths of the hood when it is down, if it has one, with 20 mm
+    /// of room on it.
+    pub fn folded_hood(&self, form: &Form) -> Option<[Vec3; 2]> {
+        let half = HOOD_HALF + Vec3::splat(0.020);
+        self.cut.hood.then(|| [form.sized(HOOD), half * form.scale])
     }
 
     fn hood_away(&self, p: Vec3) -> f32 {
@@ -1225,8 +1267,7 @@ impl Coat {
         let down = self.cut.quilt.is_some();
         let q = p - HOOD;
         let q = Vec3::new(q.x, q.y + q.z * 0.45, q.z - q.y * 0.18);
-        let half = Vec3::new(0.128, 0.078, 0.058);
-        let k = (q / half).length();
+        let k = (q / HOOD_HALF).length();
         let mut d = (k - 1.) * 0.056 - sag;
         if down {
             d -= 0.004 + 0.007 * (swell((p.y - HOOD.y) / HOOD_TUBE) - 0.4);
@@ -1265,6 +1306,7 @@ fn hood_hold(form: &Form, p: Vec3) -> Hold {
 
 /// Middle of the hood when it is down.
 const HOOD: Vec3 = Vec3::new(0.006, 1.487, -0.150);
+const HOOD_HALF: Vec3 = Vec3::new(0.128, 0.078, 0.058);
 /// Heights of the tubes of down in a puffer, its hood and its collar.
 const PUFFER_TUBE: f32 = 0.080;
 const HOOD_TUBE: f32 = 0.056;
@@ -1781,4 +1823,82 @@ fn collar(form: &Form, cut: &Cut) -> Tube {
         );
     }
     tube
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::character::{
+        look::{Body, Look},
+        skeleton::Skeleton,
+    };
+    use firn_sim::ski::{SkiPreset, SkiShape};
+    use std::sync::OnceLock;
+
+    /// How far inside of the second colour the mesh still shows the first
+    /// between two corners, m, at worst, and where.
+    fn gap(style: u8, detail: Detail, body: Body) -> (f32, Vec3) {
+        let ski = SkiShape::preset(SkiPreset::AllMountain);
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], body);
+        let form = Form::new(body);
+        let sewn = OnceLock::new();
+        let mut look = Look::default();
+        look.part_mut(Part::Jacket).style = style;
+        look.part_mut(Part::Pack).style = 0;
+        let w = Wearer {
+            form: &form,
+            detail,
+            skeleton: &skeleton,
+            ski: &ski,
+            coat: &sewn,
+            styles: look.drawn().parts.map(|choice| choice.style),
+            needs: &Part::ALL,
+        };
+        let coat = w.coat();
+        let mut worst = (0., Vec3::ZERO);
+        for &parts in coat.parts() {
+            let skin = coat.skin(&w, parts);
+            let second = |p: Vec3, chart: usize| coat.corner(&form, p, Vec3::Y, chart).second;
+            for t in &skin.tris {
+                let p = t.map(|i| skin.p[i as usize]);
+                let middle = (p[0] + p[1] + p[2]) / 3.;
+                let chart = coat.chart(&form, middle, parts);
+                // Both sides of a seam show in the triangles along it.
+                if chart == 3 || p.iter().any(|&p| coat.armhole(&form, p).abs() < 0.07) {
+                    continue;
+                }
+                for k in 0..3 {
+                    let (a, b) = (p[k], p[(k + 1) % 3]);
+                    for i in 1..16 {
+                        let part = i as f32 / 16.;
+                        let at = a.lerp(b, part);
+                        let wanted = second(at, chart);
+                        let drawn = second(a, chart) * (1. - part) + second(b, chart) * part;
+                        if drawn < 0. && wanted > worst.0 {
+                            worst = (wanted, at);
+                        }
+                    }
+                }
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn the_band_of_an_anorak_has_no_gaps_between_the_corners_of_the_mesh() {
+        let style = (0..6).find(|&style| cut(style).band.is_some()).unwrap();
+        for (detail, build) in [
+            (Detail::Close, 11),
+            (Detail::Near, 3),
+            (Detail::Near, 10),
+            (Detail::Middle, 7),
+        ] {
+            let body = Body {
+                build,
+                ..Body::default()
+            };
+            let (deep, at) = gap(style, detail, body);
+            assert!(deep < 0.002, "{detail:?} {build}: {deep:.3} m at {at:.3}");
+        }
+    }
 }

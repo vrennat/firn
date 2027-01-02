@@ -73,7 +73,7 @@ pub struct Light {
     env_prefilter: ComputePipeline,
     env_bufs: [Buffer; ENV_MIPS as usize],
     env_groups: [BindGroup; ENV_MIPS as usize],
-    env_key: Option<(bool, [i32; 4], [i32; 3], [i32; 3])>,
+    env_key: Option<(i32, [i32; 4], [i32; 3], [i32; 3])>,
     pub layout: BindGroupLayout,
     pub group: BindGroup,
     pub place: Vec4,
@@ -116,6 +116,9 @@ pub fn moon_rim(shape: &Shape, eye: DVec3, moon: Vec3) -> Option<[Vec4; 3]> {
     let (start, end) = shape.plan.ends;
     let half = (length - start - end) * 0.5;
     let a = start + half;
+    // Let the two-metre penumbra fade on the rounded ends. In the
+    // first tenth of either taper the lip drops by less than 1%.
+    let fade = (0.1 * start.min(end)).min(2.);
     // The silhouette is on the rounded crown, between the wall and deck.
     let b = 0.5 * (floor + shape.curve.lip_u + shape.curve.top_u) * across.signum();
     let (x, z) = shape.world(a, b);
@@ -124,7 +127,7 @@ pub fn moon_rim(shape: &Shape, eye: DVec3, moon: Vec3) -> Option<[Vec4; 3]> {
     let tangent = down.with_y(shape.floor(1.) - shape.floor(0.));
     let normal = tangent.cross(ray).normalize() * across.signum();
     Some([
-        centre.as_vec3().extend(half as f32),
+        centre.as_vec3().extend((half + fade) as f32),
         down.as_vec3().extend((ray.dot(down) / across) as f32),
         normal.as_vec3().extend((2. * b) as f32),
     ])
@@ -344,7 +347,7 @@ impl Light {
         enc: &mut CommandEncoder,
         sun: Vec3,
         storm: f32,
-        night: bool,
+        night: f32,
         direct: Vec3,
         ambient: Vec3,
         sky: &[Vec4; 32],
@@ -356,8 +359,9 @@ impl Light {
                 (v.z * 200.).round() as i32,
             ]
         };
+        // Cache the cube at the same precision as the other sky inputs.
         let key = (
-            night,
+            (night * 200.).round() as i32,
             [
                 (sun.x * 200.).round() as i32,
                 (sun.y * 200.).round() as i32,
@@ -379,7 +383,7 @@ impl Light {
                 direct: direct.extend(rough),
                 ambient: ambient.extend(size as f32),
                 // As `daylight` in light.wgsl.
-                mood: Vec4::X * if night { 0.105 } else { 1. },
+                mood: Vec4::X * (1. - 0.895 * night),
                 sky: *sky,
             };
             q.write_buffer(&self.env_bufs[mip], 0, bytemuck::bytes_of(&params));
@@ -420,8 +424,8 @@ impl Light {
         self.trees = -1.;
     }
     /// The map holds blocked sunlight, forest, pistes and sky-view occlusion
-    /// over a square of `size` metres that lies `lift` metres higher than the
-    /// first mountain.
+    /// over a square of `size` metres whose valley lies `lift` metres higher
+    /// than `firn_world::VALLEY`.
     pub fn baked(&mut self, d: &Device, map: &TextureView, lift: f32, size: f32, trees: u8) {
         self.group = Self::bind_map(
             d,
@@ -531,7 +535,16 @@ mod tests {
         for side in [-1., 1.] {
             let moon = Vec3::new(0.646 * side, 0.37, 0.664).normalize();
             let [lip, axis, plane] = moon_rim(&pipe, eye, moon).unwrap();
-            assert_eq!(lip.w, 109.5);
+            // Keep the full fade at both joins, but stop while the
+            // plane still describes the rounded lip to within 1%.
+            let centre = eye + lip.truncate().as_dvec3();
+            let (a, b) = pipe.local(centre.x, centre.z);
+            let reach = f64::from(lip.w);
+            assert_eq!(reach - 2., 109.5);
+            for end in [a - reach, a + reach] {
+                let height = pipe.stands(end, b) / pipe.stands(a, b);
+                assert!((0.99..1.).contains(&height));
+            }
             assert!((plane.w * side - 19.8).abs() < 0.1);
             assert!(plane.truncate().dot(moon).abs() < 1e-5);
             // The ray over the lip just skims the floor about 2 m off centre.

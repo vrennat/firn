@@ -99,9 +99,62 @@ impl Run {
     }
 }
 
+/// Two seconds down a ridge. The results come with the next frame.
+pub(crate) fn song_at_its_end(playlist: &[&str]) -> (GameSession, super::Rhythm) {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(crate::game::UiCommand::DropTestHill);
+    let frames = vec![[0; 2]; 8_000 * 2];
+    let chart = Chart::read(&Song { rate: 8000, frames });
+    let (mut stage, mut line) = super::Stage::course(chart, 2.);
+    for i in 0..=120 {
+        let time = f64::from(i) / 60. - LEAD;
+        stage.advance(&mut line, time, InputFrame::default(), false);
+    }
+    let rhythm = super::Rhythm {
+        song: Some((line, super::Player::played(2. + super::stage::RUN_OUT))),
+        stage: Some(Box::new(stage)),
+        track: Some(super::recent::Track::File {
+            path: "song.wav".into(),
+            video: None,
+        }),
+        queue: playlist
+            .iter()
+            .map(|path| super::recent::Track::File {
+                path: path.into(),
+                video: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    (game, rhythm)
+}
+
+impl super::Rhythm {
+    /// Songs still on the playlist. One leaves it as soon as it is started,
+    /// whether or not it can be loaded.
+    pub(crate) fn listed(&self) -> usize {
+        self.queue.len()
+    }
+}
+
+/// The next song has just finished loading.
+pub(crate) fn load_next(rhythm: &mut super::Rhythm) {
+    let (_, mut next) = song_at_its_end(&[]);
+    let (line, _) = next.song.take().unwrap();
+    let player = super::Player::played(-LEAD);
+    let (stage, track) = (next.stage.take(), next.track.take().unwrap());
+    let task = std::thread::spawn(|| Ok((line, player, stage, track)));
+    while !task.is_finished() {
+        std::thread::yield_now();
+    }
+    rhythm.cancel = Default::default();
+    rhythm.launch = true;
+    rhythm.loading = Some(super::Import { task, slot: None });
+}
+
 fn session() -> GameSession {
     let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
-    g.settings.drop_index = g
+    g.settings.run.drop_index = g
         .drop_infos
         .iter()
         .position(|p| p.name == "Freight Yard")
@@ -119,7 +172,7 @@ fn ski(
     // Restarting a fixture changes ride.spawn(). Always measure marks from
     // the mountain's Freight Yard drop, even after another run.
     let drop =
-        crate::ride::drop_spawn(g.ride.hill.world().unwrap(), g.settings.drop_index).unwrap();
+        crate::ride::drop_spawn(g.ride.hill.world().unwrap(), g.settings.run.drop_index).unwrap();
     g.restart_with_tuning((g.ride.place().to_owned(), run.start(drop)));
     let chart = Chart::read(&run.clicks());
     assert_eq!(chart.accents.len(), run.ticks().len());

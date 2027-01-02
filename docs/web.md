@@ -18,7 +18,7 @@ Open `http://127.0.0.1:8080/` in a WebGPU-enabled browser (Chrome/Edge 113+, Saf
 
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask web` | Ensures that every place has a current `cache/<id>.bin`, compiles `firn-app` (`--release --target wasm32-unknown-unknown`), runs `wasm-bindgen --target web`, copies `web/*` into `dist/`, compresses each world to `dist/worlds/<id>-<key>.bin.gz` and the game to `.wasm.gz`/`.js.gz`, verifies zero external URLs, and prints asset sizes. |
+| `cargo xtask web` | Ensures that `cache/alderhorn.bin` is current, compiles `firn-app` (`--release --target wasm32-unknown-unknown`), runs `wasm-bindgen --target web`, copies `web/*` into `dist/`, compresses the world to `dist/worlds/alderhorn-<key>.bin.gz` and the game to `.wasm.gz`/`.js.gz`, verifies zero external URLs, and prints asset sizes. |
 | `cargo xtask serve [port]` | Standard-library HTTP server bound to `127.0.0.1:<port>` (default `8080`). Fails fast with a clear message if the port is already in use. Serves correct MIME types, precompressed `.gz` assets on `Accept-Encoding: gzip`, and `Cross-Origin-Opener-Policy: same-origin` / `Cross-Origin-Embedder-Policy: require-corp` / `Cross-Origin-Resource-Policy: same-origin`. |
 | `cargo xtask web --determinism [secs]` | Replays the deterministic test recording natively for `secs` seconds (default `65`) and prints per-second 64-bit FNV-1a full-state checksums as JSON. |
 | `cargo xtask scenarios [name\|all\|soak]` | Runs `firn_sim::trials::TRIALS` in parallel across seeds and start nudges, writes CSVs to `evidence/scenarios/`, and exits non-zero on any fall. |
@@ -26,9 +26,9 @@ Open `http://127.0.0.1:8080/` in a WebGPU-enabled browser (Chrome/Edge 113+, Saf
 
 ## Architecture & Non-Blocking Loading
 
-The browser build **never generates a mountain client-side**, and it downloads **one place at a time**. The game itself holds only the description and the small menu model of each place, about 80 KB. When the player goes somewhere, the game asks the page for that world by name (`__firnLoadWorld` in `web/main.js`). The page fetches it, about 9 MB for Mount Firn, and drops the last. A dozen places therefore add about 1 MB to the first visit.
+The browser build **never generates a mountain client-side**, it downloads the built world. The game itself holds only the description and the small menu model of the mountain. It asks the page for the world by name (`__firnLoadWorld` in `web/main.js`).
 
-The name of a world file changes with its contents. So the browser can keep it for good, and a page never gets a world made for another version. The page remembers the last file and fetches it before the game has started; a first visit starts with Mount Firn.
+The name of a world file changes with its contents. So the browser can keep it for good, and a page never gets a world made for another version. The page remembers the last file and fetches it before the game has started.
 
 The steps:
 
@@ -38,33 +38,42 @@ The steps:
    - `firn_world::WorldDecode` splits parsing the world, derived land map computation, and obstacle placement across animation frames.
    - `firn_world::WeatherBake` solves occupied weather archetypes in ~8 ms frame slices so both initial boot and switching Conditions in the Mountain Overview keep the browser tab responsive at 60 fps.
 4. **Browser runtime ergonomics**:
-   - **Graphics tier**: Defaults to `Medium` on `wasm32` (10 cm finest clipmap with 5 cm normals, reduced particles and shafts).
+   - **Graphics tier**: A fresh profile starts at `Medium` on WebGPU hardware (10 cm finest clipmap with 5 cm normals, reduced particles and shafts). A browser reporting a fallback software adapter starts at `Low`. An existing profile keeps its saved tier.
    - **Resize & DPR**: `winit` observes `#firn-canvas` (`100vw × 100vh`) via `ResizeObserver` and `devicePixelRatio` changes; surface dimensions are clamped to `device.limits().max_texture_dimension_2d`.
    - **Focus & pointer**: Clicking focuses `#firn-canvas`, right-drag orbits/looks, context menu and page-scrolling keys are suppressed while focused, and held keys + gamepad rumble stop immediately on `blur` / `visibilitychange`.
    - **Audio**: `cpal` (`wasm-bindgen` feature) defers `AudioContext` creation/resume until the first user input event (mouse, touch, keyboard, or gamepad).
-   - **Gamepad & Rumble**: Standard Gamepad API polling (`controls.rs`) plus `WebSink` (`haptics/web.rs`) driving `GamepadHapticActuator.playEffect("dual-rumble", ...)` on the controller in use, with `.reset()` on pause/blur.
+   - **Controllers** use Gamepad for input and [dual rumble](https://developer.mozilla.org/en-US/docs/Web/API/GamepadHapticActuator/playEffect) when available. Pause and loss of focus stop feedback.
    - **Persistence**: `UserSettings` (`firn:settings.ron`), including the saved restart points, persists in `localStorage`.
+
+## DualSense in the browser
+
+Use HTTPS or localhost in a browser with [WebHID](https://developer.chrome.com/docs/capabilities/hid).
+Press a button on the pad first. In **Settings → Controls**, click **Connect
+DualSense** and pick the controller. This click opens the
+[device chooser](https://developer.mozilla.org/en-US/docs/Web/API/HID/requestDevice).
+Firn never opens a previous grant automatically. **Disconnect DualSense**
+closes the output link. The browser manages permission separately.
+
+The link accepts only a DualSense or DualSense Edge with a recognized USB or
+Bluetooth output report and one matching gamepad slot. The linked pad uses
+the Windows motor and trigger settings. Firn stops direct output if that
+slot disappears or a second pad of the same model appears. If the browser
+cannot identify the pad, ordinary rumble stays available where supported.
+
+Run `node --test web/tests/dualsense.mjs` to check the chooser, disconnects,
+stalled writes and handoffs with simulated devices. To check hardware,
+scrape the skis sideways over hard snow at speed, pause and release both triggers. Repeat
+over USB and Bluetooth. Confirm **Controller vibration** at zero silences
+both motors and resistance. With **Adaptive triggers** at zero, check that
+the motors still work at normal vibration strength.
 
 ## Bundle Size
 
-Measured on 2026-12-24 from `cargo xtask web` with four mountains (a trial merge of `work/many-mountains` and `work/new-mountains`), release `wasm32-unknown-unknown`, `wasm-bindgen 0.2.130`. About 11 MiB of the game are recorded sounds (`assets/audio/`), which hardly shrink.
-
-| Asset | Raw | Gzip |
-| --- | ---: | ---: |
-| `pkg/firn_app_bg.wasm` | 19.26 MiB | 12.84 MiB |
-| `pkg/firn_app.js` | 115.0 KiB | 19.9 KiB |
-| `worlds/firn` | 12.84 MiB | 8.82 MiB |
-| `worlds/kiln` | 20.06 MiB | 12.24 MiB |
-| `worlds/stormglass` | 12.84 MiB | 8.90 MiB |
-| `worlds/paperwood` | 8.22 MiB | 4.78 MiB |
-| `web/` shell (`index.html`, `style.css`, `main.js`, `worker.js`, `check.html`) | 19.7 KiB | — |
-| **First visit, with one world** | **32.23 MiB** | **21.70 MiB** |
-
-Going to another mountain downloads that one file and no more. In headless Chrome on the same Mac, busy with other builds, the Kiln was ready 1.8 and 3.5 s after it was chosen, and the next visit to the page fetched the Kiln only and showed the title after 4 to 5 s (3 visits).
+`cargo xtask web` prints the size of every file. About 11 MiB of the game are recorded sounds (`assets/audio/`), which hardly shrink.
 
 ## Verification & Measurements
 
-All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges, except that the title, the list of mountains, loading another mountain and skiing it work in headless Chrome (2026-12-24).
+All browser measurements below were taken at `34b851d` on macOS (Apple Silicon) in real headless Google Chrome (`--headless=new --enable-unsafe-webgpu`) serving `dist/` via `cargo xtask serve`, before the steadying hand, menu rework, and recorded foley merged. They have not been re-run since those merges.
 
 ### 1. Native vs. Browser Determinism (SPEC 5.4)
 

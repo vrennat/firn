@@ -1,6 +1,5 @@
 //! The two sides of the horn share a gondola and a finish at Bell House.
 use super::*;
-use crate::scenery::LiftKind;
 use firn_sim::{
     pilot::{Pilot, Plan, ski},
     sim::{Setup, Sim, TICK},
@@ -109,8 +108,7 @@ fn check_return(w: &World, i: usize, setup: Setup, route: &[(f64, f64)]) {
         w.ropes().iter().any(|rope| {
             let bottom = ground(rope.posts[0]);
             let top = ground(*rope.posts.last().unwrap());
-            rope.kind == LiftKind::Gondola
-                && top.y > bottom.y
+            top.y > bottom.y
                 && top.distance(d.position) <= 105.
                 && arrivals.iter().all(|&p| {
                     (p - bottom).with_y(0.).length() <= 110. && (p.y - bottom.y).abs() <= 32.

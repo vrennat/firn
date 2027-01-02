@@ -8,11 +8,10 @@
 //!
 //! See `docs/multiplayer.md`.
 
-#[cfg(any(
-    all(feature = "grpc", not(target_arch = "wasm32")),
-    target_os = "macos",
-    target_os = "windows"
-))]
+mod contact;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod https;
+#[cfg(not(target_arch = "wasm32"))]
 mod internet;
 pub mod local;
 mod mountain;
@@ -54,13 +53,13 @@ const AWAY_AGAIN: f64 = 0.5;
 const CHANGE: f64 = 5.;
 /// Events looked at in one frame, enough for a stall of three seconds. The rest
 /// waits for the next frame.
-const BATCH: usize = 64;
+pub(crate) const BATCH: usize = 64;
 
 /// What a [`Link`] reports, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// A replacement stream is pending.
-    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     Rejoining,
     /// Somebody new is there.
     Opened,
@@ -96,12 +95,8 @@ pub trait Link {
 
 /// Full means full. Never split an online group over hidden copies of the hill.
 const CAPACITY: usize = 16;
-pub const HAS_MOUNTAIN: bool = cfg!(all(feature = "grpc", not(target_arch = "wasm32")));
-pub const HAS_INTERNET: bool = cfg!(any(
-    all(feature = "grpc", not(target_arch = "wasm32")),
-    target_os = "macos",
-    target_os = "windows"
-));
+pub const HAS_MOUNTAIN: bool = cfg!(not(target_arch = "wasm32"));
+pub const HAS_INTERNET: bool = cfg!(not(target_arch = "wasm32"));
 pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// How to find the other game from the title screen or command line.
@@ -176,7 +171,15 @@ fn tailscale_address(ip: std::net::Ipv4Addr) -> bool {
         )
 }
 
-const OTHER_VERSION: &str = "Your friend has another version of Firn";
+pub(crate) const OTHER_VERSION: &str = "Your friend has another version of Firn";
+
+#[derive(Clone, Copy)]
+pub(crate) struct Landing {
+    pub trick: firn_sim::skier::Trick,
+    pub landed: Landed,
+    /// Fraction of the display time elapsed on the receiving game.
+    pub phase: f32,
+}
 
 /// What the player is told.
 #[derive(Clone, Debug, PartialEq)]
@@ -198,6 +201,8 @@ pub struct Grounds {
 struct Peer {
     greeting: Greeting,
     away: bool,
+    /// A hint for the invited guest's first drop, valid for this frame only.
+    lobby_at: Option<DVec3>,
 }
 
 pub struct Net {
@@ -206,9 +211,11 @@ pub struct Net {
     alone: String,
     open: bool,
     repeat_host: bool,
-    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     rejoining_invite: bool,
     friend: Visitor,
+    /// Even a close and another arrival in one frame end a local caption.
+    fresh_link: bool,
     mountain: Option<Mountain>,
     /// Why nobody can be let in.
     trouble: Option<&'static str>,
@@ -228,6 +235,7 @@ struct Voice {
     /// Tick the stretch began with, the last one looked at, and which start of the
     /// ride that was.
     from: u64,
+    phase: u32,
     last: u64,
     start: u64,
     knocks: Knocks,
@@ -235,6 +243,14 @@ struct Voice {
 }
 
 impl Voice {
+    // The first tick may have an offset. Even across the minute mark,
+    // only simulation ticks set the spacing of two consecutive poses.
+    fn stamp(&self) -> u32 {
+        let elapsed = self.last.saturating_sub(self.from);
+        self.phase
+            .saturating_add(elapsed.min(u64::from(u32::MAX)) as u32)
+    }
+
     fn moment(&mut self, game: &GameSession, now: f64) -> Option<Moment> {
         let s = game.ride.snapshot();
         let start = game.ride.start().0;
@@ -244,6 +260,7 @@ impl Voice {
                 on: true,
                 stretch: self.stretch.wrapping_add(1),
                 from: s.tick,
+                phase: (now.rem_euclid(60.) * 1000.).round() as u32,
                 start,
                 next: now,
                 ..Self::default()
@@ -257,7 +274,7 @@ impl Voice {
         self.next = (self.next + 1. / RATE).max(now);
         Some(Moment {
             stretch: self.stretch,
-            time: (s.tick - self.from).min(u64::from(u32::MAX)) as u32,
+            time: self.stamp(),
             knocks: std::mem::take(&mut self.knocks),
             skier: s.clone(),
         })
@@ -270,6 +287,9 @@ impl Knocks {
             match event {
                 SimEvent::Landing { speed } => self.landing = self.landing.max(*speed),
                 SimEvent::BodyImpact { speed, .. } => self.body = self.body.max(*speed),
+                SimEvent::WaterEntry { velocity, .. } => {
+                    self.body = self.body.max(velocity.length());
+                }
                 SimEvent::Crash { .. } => self.crash = true,
                 SimEvent::BackUp => self.up = true,
                 SimEvent::Trick { trick, landed } => self.trick = Some((*trick, *landed)),
@@ -280,7 +300,7 @@ impl Knocks {
 }
 
 impl Net {
-    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn hosting(link: Box<dyn Link>) -> Self {
         let mut net = Self::new(link, "Waiting for a friend".into());
         net.repeat_host = true;
@@ -290,30 +310,12 @@ impl Net {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(way: &Way) -> Result<Self, String> {
         Ok(match way {
-            #[cfg(feature = "grpc")]
             Way::Mountain => Self::shared(Box::new(internet::Room::shared()?)),
-            #[cfg(not(feature = "grpc"))]
-            Way::Mountain => return Err("Shared play needs a native gRPC build.".into()),
-            #[cfg(feature = "grpc")]
             Way::InternetHost => Self::hosting(Box::new(internet::Room::group()?)),
-            #[cfg(feature = "grpc")]
             Way::InternetJoin(code) => Self::new(
                 Box::new(internet::Room::join(code.clone())?),
                 "Joining your friend online…".into(),
             ),
-            #[cfg(all(not(feature = "grpc"), any(target_os = "macos", target_os = "windows")))]
-            Way::InternetHost | Way::InternetJoin(_) => {
-                let (code, line) = match way {
-                    Way::InternetJoin(code) => (Some(code.clone()), "Joining your friend online…"),
-                    _ => (None, "Waiting for your friend online"),
-                };
-                let link = internet::Room::open(code)?;
-                Self::new(Box::new(link), line.into())
-            }
-            #[cfg(not(any(feature = "grpc", target_os = "macos", target_os = "windows")))]
-            Way::InternetHost | Way::InternetJoin(_) => {
-                return Err("Internet play is unavailable in this build.".into());
-            }
             Way::Host => {
                 let (link, at) = tcp::Tcp::host(tcp::PORT)?;
                 println!(
@@ -357,9 +359,10 @@ impl Net {
             alone,
             open: false,
             repeat_host: false,
-            #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             rejoining_invite: false,
             friend: Visitor::default(),
+            fresh_link: true,
             mountain: None,
             trouble: None,
             grounds: None,
@@ -370,7 +373,7 @@ impl Net {
         }
     }
 
-    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn shared(link: Box<dyn Link>) -> Self {
         let mut net = Self::new(link, "Joining Alderhorn…".into());
         net.mountain = Some(Mountain::default());
@@ -380,6 +383,11 @@ impl Net {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn failure(&self) -> Option<&'static str> {
         self.trouble
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn rejoining(&self) -> bool {
+        self.rejoining_invite && self.trouble.is_none() && self.invitation().is_none()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -394,6 +402,16 @@ impl Net {
         let peer = self.friend.peer.as_ref()?;
         (self.open && self.mountain.is_none() && self.trouble.is_none())
             .then_some((&peer.greeting, !peer.away))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn arrival_position(&self) -> Option<DVec3> {
+        let (_, skiing) = self.group_host()?;
+        if skiing && self.same_world() {
+            self.friend.peer.as_ref()?.lobby_at
+        } else {
+            None
+        }
     }
 
     pub(crate) fn seat(&self) -> Option<u8> {
@@ -418,12 +436,58 @@ impl Net {
         fit: impl Fn(usize) -> crate::character::draw::Fitting,
     ) {
         game.company = Some(self.frame_with(game, now, fit));
+        let private = self
+            .group_host()
+            .map(|(_, skiing)| skiing)
+            .filter(|_| !game.lobby.shared);
+        if std::mem::take(&mut self.fresh_link) || private.is_none() {
+            game.forget_friend();
+        }
+        if let Some(skiing) = private {
+            game.lobby.friend.get_or_insert_default().landing =
+                if skiing && self.seen && self.same_world() {
+                    self.friend.partner.trick()
+                } else {
+                    None
+                };
+        }
+        let active = self.open
+            && self.seen
+            && can_drop
+            && game.screen == Screen::Skiing
+            && !game.scout_from_overview
+            && !game.note_open
+            && !game.on_ridge()
+            && !game.ride.began_with_playback()
+            && !game.last_snapshot.events.contains(&SimEvent::Restart);
+        let world = self
+            .grounds
+            .as_ref()
+            .filter(|_| active)
+            .map(|(_, _, g)| g.world);
+        if let Some(mountain) = &mut self.mountain {
+            mountain.meet(&mut game.ride, world, self.voice.stamp());
+        } else {
+            self.friend.meet(&mut game.ride, world, self.voice.stamp());
+        }
+        if self.mountain.is_none() && game.group_skiing() && !game.on_ridge() {
+            // Only an accepted one-to-one pose, before camera-distance fading.
+            let partner = &self.friend.partner;
+            if !self
+                .group_host()
+                .is_some_and(|(_, skiing)| skiing && self.same_world())
+            {
+                game.record_friend(None);
+            } else if let Some(s) = partner.whole() {
+                // A late packet skips a sample. An explicit departure above
+                // always breaks the track, even if the guest returns quickly.
+                game.record_friend(Some((s, partner.animator.requested)));
+            }
+        }
         game.shared_arrival(self);
         game.group_arrival(self, can_drop);
-        if game.lobby.invitation.as_deref() != self.invitation() {
-            game.lobby.invitation = self.invitation().map(str::to_owned);
-            game.lobby.copied = false;
-        }
+        game.lobby
+            .receive_invite(self.invitation(), crate::clipboard::copy);
     }
 
     pub(crate) fn frame_with(
@@ -450,8 +514,8 @@ impl Net {
             *g != ground
                 || now - at >= AGAIN
                 || selected
-                    && (own.place != game.settings.place
-                        || usize::from(own.weather) != game.settings.weather_index)
+                    && (own.place != game.settings.run.place
+                        || usize::from(own.weather) != game.settings.run.weather_index)
         };
         if self.grounds.as_ref().is_none_or(stale) {
             if self.grounds.as_ref().is_some_and(|(g, ..)| *g != ground) {
@@ -459,7 +523,7 @@ impl Net {
                 self.friend.tracks.part();
             }
             let own = if selected && game.snow_tune == Default::default() {
-                game.preset_grounds(&game.settings.place, game.settings.weather_index)
+                game.preset_grounds(&game.settings.run.place, game.settings.run.weather_index)
             } else {
                 None
             };
@@ -468,14 +532,16 @@ impl Net {
         if game.lobby.invited() {
             self.seen &= game.group_run();
         }
-        if (!game.lobby.invited() || self.seen) && (!self.repeat_host || self.open) {
+        let sharing = self.share_run(game);
+        self.seen &= sharing;
+        if sharing && (!self.repeat_host || self.open) {
             let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
             self.friend.tracks.look(&game.ride, jumped);
         }
         self.listen(game, now);
         self.speak(game, now);
         if self.seen {
-            self.friend.step(game, now, fit(1));
+            self.friend.step(game, now, fit(1), self.voice.stamp());
         } else {
             self.friend.partner.clear();
         }
@@ -523,7 +589,14 @@ impl Net {
     }
 
     pub fn nearby(&self) -> impl Iterator<Item = (f64, &firn_sim::snapshot::Snapshot)> {
-        let pair = (self.seen && self.same_world()).then(|| self.friend.partner.snapshot());
+        self.numbered().map(|(_, other)| other)
+    }
+
+    // A departure must not renumber everyone still on the mountain.
+    pub(crate) fn numbered(
+        &self,
+    ) -> impl Iterator<Item = (u8, (f64, &firn_sim::snapshot::Snapshot))> {
+        let pair = (self.seen && self.same_world()).then(|| (0, self.friend.partner.snapshot()));
         pair.into_iter().chain(
             self.mountain
                 .iter()
@@ -563,8 +636,13 @@ impl Net {
     }
 
     fn listen(&mut self, game: &GameSession, now: f64) {
+        if let Some(peer) = &mut self.friend.peer {
+            peer.lobby_at = None;
+        }
         for _ in 0..BATCH {
-            let Some(event) = self.link.next() else { break };
+            let Some(event) = self.link.next() else {
+                return;
+            };
             match event {
                 Event::Opened => {
                     self.forget();
@@ -577,7 +655,7 @@ impl Net {
                     self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
                 }
-                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 Event::Rejoining => {
                     self.forget();
                     self.friend = Visitor::default();
@@ -619,6 +697,25 @@ impl Net {
                 Event::Message(_) => {}
             }
         }
+        // A full batch may still leave an Away or a new mountain queued.
+        // Require a new pose before the lobby starts a guest automatically.
+        if !self.seen
+            && game.lobby.group_guest()
+            && let Some(peer) = &mut self.friend.peer
+        {
+            peer.away = true;
+            peer.lobby_at = None;
+        }
+    }
+
+    /// A recording can have its own snow and tuning. Stay connected, but keep
+    /// both sets of tracks separate until the next live start.
+    fn share_run(&self, game: &GameSession) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if game.ride.began_with_playback() {
+            return false;
+        }
+        !game.lobby.invited() || self.seen
     }
 
     fn hear_pair(&mut self, message: Message, game: &GameSession, now: f64) {
@@ -632,7 +729,15 @@ impl Net {
                 self.friend.peer = None;
                 self.friend.partner.clear();
                 self.friend.tracks.part();
-                self.trouble = Some("Ask the host to use a preset and default snow.");
+                self.trouble = Some(
+                    if hello.place != crate::settings::TEST_HILL
+                        && firn_world::mountain(&hello.place).is_none()
+                    {
+                        "Your host’s mountain is missing. Use the same Firn build."
+                    } else {
+                        "Use the same Firn build, a weather preset and default snow."
+                    },
+                );
                 return;
             }
             if game.lobby.invited()
@@ -644,18 +749,21 @@ impl Net {
                 self.friend.partner.clear();
             }
             self.trouble = None;
-            #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             {
                 self.rejoining_invite = false;
             }
         }
         // The selected snow can be ahead of the menu backdrop.
-        // Only presence belongs to a scene without a live run.
-        if game.lobby.invited() && !self.seen {
+        // Do not run remote animation or apply tracks to the lobby backdrop.
+        if !self.share_run(game) {
             match message {
-                Message::Skier(_) => {
-                    if let Some(peer) = &mut self.friend.peer {
+                Message::Skier(moment) => {
+                    if game.lobby.invited()
+                        && let Some(peer) = &mut self.friend.peer
+                    {
                         peer.away = false;
+                        peer.lobby_at = Some(moment.skier.com);
                     }
                     return;
                 }
@@ -670,6 +778,7 @@ impl Net {
 
     /// Nobody is there any more. Whoever was fades out.
     fn forget(&mut self) {
+        self.fresh_link = true;
         self.open = false;
         self.friend.peer = None;
         self.greeted = None;
@@ -709,7 +818,7 @@ impl Net {
         let skiing = if game.lobby.invited() {
             game.group_skiing()
         } else {
-            game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open
+            self.seen && game.screen == Screen::Skiing && !game.note_open
         };
         if skiing {
             // The guest needs a live signal even across a change of world.
@@ -727,7 +836,7 @@ impl Net {
                 self.link.send(Message::Away.bytes());
             }
         }
-        if !self.same_world() || game.lobby.invited() && !self.seen {
+        if !self.same_world() || !self.share_run(game) {
             self.friend.partner.leave();
             self.friend.tracks.part();
         } else if let Some(sim) = game.ride.sim() {
@@ -743,16 +852,16 @@ impl Net {
         let Some(peer) = &self.friend.peer else {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
-                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 None if self.rejoining_invite
                     && self.repeat_host
                     && self.link.invitation().is_none() =>
                 {
                     "Reconnecting your invitation…".into()
                 }
-                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 None if self.rejoining_invite && self.repeat_host => self.alone.clone(),
-                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 None if self.rejoining_invite => "Rejoining your friend…".into(),
                 None if game.note_open => "Waiting for a friend".into(),
                 None => self.alone.clone(),
@@ -773,13 +882,6 @@ impl Net {
         if self.same_world() {
             return if peer.away {
                 "Your friend is in the menus".into()
-            } else if let Some((trick, landed)) = self.friend.partner.trick() {
-                let how = match landed {
-                    Landed::Clean => "clean",
-                    Landed::Sketchy => "sketchy",
-                    Landed::Bail => "bail",
-                };
-                format!("Your friend: {}, {how}", trick.name())
             } else {
                 "With a friend".into()
             };
@@ -790,12 +892,21 @@ impl Net {
             return "Your friend has other snow settings, so you cannot meet".into();
         }
         // Only names this game knows are shown, never what was sent.
-        if theirs.place != firn_world::HOME {
+        let Some(place) = firn_world::mountain(&theirs.place) else {
             return "Ask your friend to start on Alderhorn with the same version of Firn".into();
-        }
+        };
+        let place = &place.name;
         let weather = game.weather_presets.get(usize::from(theirs.weather));
         let weather = weather.map_or("Custom", |w| &w.name);
-        format!("Your friend is on Alderhorn. Choose {weather} to meet")
+        if let Some(own) = own
+            && own.place != theirs.place
+        {
+            if own.weather == theirs.weather {
+                return format!("Choose {place} on the main menu to meet your friend.");
+            }
+            return format!("Choose {place} and {weather} to meet your friend.");
+        }
+        format!("Your friend is on {place}. Choose {weather} to meet")
     }
 }
 

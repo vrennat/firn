@@ -14,7 +14,7 @@ pub(super) const LIFT: Color32 = Color32::from_rgb(111, 65, 90);
 const PAPER: Color32 = Color32::from_rgb(248, 251, 249);
 
 pub(super) fn track(game: &GameSession, pt: &TrailPoint) -> Color32 {
-    let [r, g, b, _] = Trail::color_for(pt, game.overlay);
+    let [r, g, b, _] = game.trail.color_for(pt, game.overlay);
     Color32::from_rgb(r, g, b)
 }
 
@@ -59,16 +59,11 @@ pub(super) fn cabin(p: &Painter, at: Pos2, s: f32) {
     p.line_segment([at + vec2(0., 4.) * s, at], Stroke::new(2. * s, PAPER));
 }
 
-fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
+fn cables(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
     let Some(m) = game.ride.hill.world() else {
         return;
     };
     for rope in m.ropes() {
-        let colour = if rope.kind == firn_world::scenery::LiftKind::Gondola {
-            LIFT
-        } else {
-            Color32::from_gray(110)
-        };
         let stops: Vec<_> = rope
             .posts
             .iter()
@@ -77,15 +72,58 @@ fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
         if stops.len() < 2 {
             continue;
         }
+        // At full extent the towers on parallel lifts used to join up.
+        // Keep the cable and both stations. Fade intermediate crossbars at
+        // their own posts as the projected space either side opens up.
         let arm = (stops[1] - stops[0]).normalized().rot90() * (3.6 * s);
-        p.add(Shape::line(stops.clone(), Stroke::new(3.2 * s, PAPER)));
-        p.add(Shape::line(stops.clone(), Stroke::new(1.7 * s, colour)));
-        for &q in &stops[1..stops.len() - 1] {
-            p.line_segment([q - arm, q + arm], Stroke::new(1.7 * s, colour));
+        let detail = ((view.px / s - 0.10) / 0.27).clamp(0., 1.);
+        let cable = 1.13 + 0.57 * detail;
+        p.add(Shape::line(
+            stops.clone(),
+            Stroke::new((cable + 1.5) * s, PAPER),
+        ));
+        for (i, triple) in stops.windows(3).enumerate() {
+            let q = triple[1];
+            let gap = q.distance(triple[0]).min(q.distance(triple[2])) / s;
+            // Every second post can stay at half the spacing, every fourth
+            // at a quarter, without moving a single mark during a zoom.
+            let stride = 1u32 << (i + 1).trailing_zeros().min(5);
+            let fade = ((gap * stride as f32 - 12.) / 12.).clamp(0., 1.);
+            if fade > 0. {
+                p.line_segment(
+                    [q - arm, q + arm],
+                    Stroke::new(cable * s, LIFT.gamma_multiply(fade)),
+                );
+            }
         }
-        for at in [stops[0], stops[stops.len() - 1]] {
+        p.add(Shape::line(stops, Stroke::new(cable * s, LIFT)));
+    }
+}
+
+fn landmarks(p: &Painter, view: &Projection, game: &GameSession, s: f32) -> Option<Rect> {
+    let m = game.ride.hill.world()?;
+    let mut lake = None;
+    for rope in m.ropes() {
+        let [base, .., top] = rope.posts.as_slice() else {
+            continue;
+        };
+        for q in [base, top] {
+            let at = view.at(DVec2::new(q.x, q.z));
             p.rect_filled(Rect::from_center_size(at, vec2(10., 10.) * s), 1., PAPER);
-            p.rect_filled(Rect::from_center_size(at, vec2(7., 7.) * s), 1., colour);
+            p.rect_filled(Rect::from_center_size(at, vec2(7., 7.) * s), 1., LIFT);
+        }
+    }
+    if m.mountain().id == "horseshoe" {
+        let at = view.at(relief::LAKE);
+        let name = p.layout_no_wrap(
+            "Horseshoe Lake".into(),
+            FontId::proportional(15. * s),
+            PAPER,
+        );
+        let rect = Rect::from_center_size(at, name.size());
+        if p.clip_rect().contains_rect(rect) {
+            p.galley(rect.min, name, PAPER);
+            lake = Some(rect);
         }
     }
     for spot in &game.mapped_place().landmarks {
@@ -96,6 +134,7 @@ fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
             p.circle(at, 3.5 * s, INK, Stroke::new(1.1 * s, PAPER));
         }
     }
+    lake
 }
 
 fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32, projected: &[Vec<Pos2>]) {
@@ -119,6 +158,10 @@ fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32, projected: 
     {
         let points = &projected[i];
         let active = i == selected;
+        if active {
+            // Lay the selected route over the lift cables at crossings.
+            cables(p, view, game, s);
+        }
         let weight = if active { 3.8 } else { 1.7 } * s;
         let ink = if active {
             ROUTE
@@ -198,9 +241,8 @@ fn trail(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
 }
 
 /// At ski scale the planned jump lips, rails and boxes matter. Keep them
-/// off the smaller sheet, where a park lane may be only a few pixels wide.
+/// off the smaller sheet, where a run may be only a few pixels wide.
 fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
-    use firn_world::park::line::Sort;
     if view.px < 1.3 * s {
         return;
     }
@@ -218,17 +260,6 @@ fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
             .collect();
         p.add(Shape::line(pts.clone(), Stroke::new(4. * s, PAPER)));
         p.add(Shape::line(pts, Stroke::new(2. * s, INK)));
-    }
-    let Some(park) = game.ride.hill.world().and_then(|w| w.park()) else {
-        return;
-    };
-    for track in park.tracks() {
-        for f in track.features() {
-            if matches!(f.sort, Sort::Jump(_) | Sort::Hit { .. } | Sort::Wall { .. }) {
-                let middle = track.middle(f.at) + f.side;
-                lip([-f.half, f.half].map(|x| view.at(DVec2::new(middle + x, f.at))));
-            }
-        }
     }
 }
 
@@ -261,15 +292,18 @@ fn numbers(
     p: &Painter,
     projected: &[Vec<Pos2>],
     selected: usize,
+    motion: Option<egui::Id>,
     s: f32,
     occupied: &mut Vec<Pos2>,
 ) -> Option<usize> {
     let mut hit = None;
-    let click = p.ctx().input(|i| {
-        i.pointer
+    let (now, hover, click) = p.ctx().input(|i| {
+        let click = i
+            .pointer
             .primary_clicked()
             .then(|| i.pointer.interact_pos())
-            .flatten()
+            .flatten();
+        (i.time, i.pointer.hover_pos(), click)
     });
     let room = p.clip_rect().shrink(13. * s);
     for i in std::iter::once(selected).chain((0..projected.len()).filter(|i| *i != selected)) {
@@ -283,8 +317,19 @@ fn numbers(
             } else {
                 (INK, PAPER)
             };
-            p.circle(at, 10. * s, bg, Stroke::new(1.6 * s, fg));
-            p.text(
+            let mut ink = p.clone();
+            if let Some(id) = motion {
+                let opacity = p.ctx().data_mut(|data| {
+                    data.get_temp_mut_or_default::<routes::Badge>(id.with(i))
+                        .opacity(at, now, s)
+                });
+                if opacity < 1. && !hover.is_some_and(|pt| pt.distance(at) < 13. * s) {
+                    ink.multiply_opacity(opacity);
+                    p.ctx().request_repaint();
+                }
+            }
+            ink.circle(at, 10. * s, bg, Stroke::new(1.6 * s, fg));
+            ink.text(
                 at,
                 Align2::CENTER_CENTER,
                 (i + 1).to_string(),
@@ -298,41 +343,140 @@ fn numbers(
 
 /// A meeting place can have sending and receiving platforms on either
 /// side of the piste. Label the shared apron once, clear of run numbers.
-fn stations(p: &Painter, game: &GameSession, view: &Projection, s: f32, avoid: &[Pos2]) {
+fn stations(
+    p: &Painter,
+    game: &GameSession,
+    view: &Projection,
+    s: f32,
+    avoid: &[Pos2],
+    routes: &[Vec<Pos2>],
+    lake: Option<Rect>,
+) {
     let Some(world) = game.ride.hill.world() else {
         return;
     };
     let room = p.clip_rect().shrink(4. * s);
-    for station in &world.mountain().stations {
-        let at = view.at(station.at.into());
+    let run = game.map.preview_run();
+    let mountain = world.mountain();
+    let horseshoe = mountain.id == "horseshoe";
+    // Reserve space for the main stations and named ridges before placing
+    // the closely spaced park returns on the same side of the mountain.
+    let stops = |park: bool| {
+        mountain
+            .stations
+            .iter()
+            .filter(move |st| {
+                let park_only =
+                    horseshoe && st.departures.iter().all(|&i| mountain.drops[i].freestyle);
+                park_only == park
+            })
+            .map(|st| (st.name.as_str(), st.at, st.departures.contains(&run)))
+    };
+    let drops = if horseshoe {
+        Some([
+            (
+                "The Crown",
+                mountain.drops[0].at,
+                mountain
+                    .drops
+                    .get(run)
+                    .is_some_and(|drop| drop.at == mountain.drops[0].at),
+            ),
+            ("The Perch", mountain.drops[2].at, run == 2),
+        ])
+    } else {
+        None
+    };
+    // The two outer lifts end at named ridges with no onward departures.
+    let heads = mountain.scenery.lifts.iter().filter_map(|lift| {
+        use firn_world::scenery::Terminal;
+        match lift.to_station {
+            Terminal::Crowbar => Some(("Crowbar", lift.to, run == 8)),
+            Terminal::Sugarhouse => Some(("Sugarhouse", lift.to, run == 9)),
+            _ => None,
+        }
+    });
+    let mut labels = Vec::new();
+    let lower = stops(false).chain(drops.into_iter().flatten());
+    for ((label, point, active), ridge) in lower
+        .map(|st| (st, false))
+        .chain(heads.map(|st| (st, true)))
+        .chain(stops(true).map(|st| (st, false)))
+    {
+        let at = view.at(point.into());
         if !room.contains(at) {
             continue;
         }
-        let active = station.departures.contains(&game.map.preview_run());
         let fill = if active { LIFT } else { INK };
-        let name = p.layout_no_wrap(station.name.clone(), FontId::proportional(14. * s), PAPER);
+        let name = p.layout_no_wrap(label.to_owned(), FontId::proportional(14. * s), PAPER);
         let size = name.size() + vec2(15., 5.) * s;
-        let mut candidates = [0., -28., 28., -52., 52.].into_iter().flat_map(|dy| {
-            [1., -1.].map(move |sign| {
-                let centre = at + vec2(sign * (58. * s + size.x * 0.5), dy * s);
-                Rect::from_center_size(centre, size)
+        let gaps: &[f32] = if ridge {
+            &[26., 58., 96., 132.]
+        } else if horseshoe {
+            &[58., 96., 132.]
+        } else {
+            &[58.]
+        };
+        let sides = gaps.iter().flat_map(|&gap| {
+            [0., -28., 28., -52., 52.].into_iter().flat_map(move |dy| {
+                [1., -1.].map(move |sign| {
+                    let centre = at + vec2(sign * (gap * s + size.x * 0.5), dy * s);
+                    Rect::from_center_size(centre, size)
+                })
             })
         });
-        let Some(rect) = candidates.find(|r| {
-            room.contains_rect(*r) && avoid.iter().all(|q| !r.expand(15. * s).contains(*q))
-        }) else {
+        // Above the outer summits there is room clear of the Crown runs.
+        let vertical: &[f32] = if ridge {
+            &[-42., -78., 42., 78., -114., 114.]
+        } else {
+            &[]
+        };
+        let mut candidates = vertical
+            .iter()
+            .map(|&dy| Rect::from_center_size(at + vec2(0., dy) * s, size))
+            .chain(sides);
+        let mut fallback = None;
+        let clear = candidates.find(|r| {
+            let gap = r.expand(4. * s);
+            if !room.contains_rect(*r)
+                || avoid.iter().any(|q| r.expand(15. * s).contains(*q))
+                || lake.is_some_and(|water| gap.intersects(water))
+                || horseshoe && labels.iter().any(|(prev, _, _)| gap.intersects(*prev))
+            {
+                return false;
+            }
+            fallback.get_or_insert(*r);
+            if !horseshoe {
+                return true;
+            }
+            let margin = r.expand(5. * s);
+            !routes.iter().flatten().any(|&q| margin.contains(q))
+                && !world.ropes().iter().any(|rope| {
+                    rope.posts
+                        .iter()
+                        .any(|q| margin.contains(view.at(DVec2::new(q.x, q.z))))
+                })
+        });
+        let Some(rect) = clear.or(fallback) else {
             continue;
         };
-        let edge = if rect.center().x < at.x {
+        let edge = if rect.right() < at.x {
             rect.right_center()
-        } else {
+        } else if rect.left() > at.x {
             rect.left_center()
+        } else if rect.bottom() < at.y {
+            rect.center_bottom()
+        } else {
+            rect.center_top()
         };
         let end = at + (edge - at).normalized() * 15. * s;
         let leader = [end, edge];
         p.line_segment(leader, Stroke::new(2.7 * s, PAPER));
         p.line_segment(leader, Stroke::new(1.3 * s, fill));
-        p.rect_filled(rect.expand(1.2 * s), 5., PAPER);
+        labels.push((rect, fill, name));
+    }
+    // Turning the mountain can bring a later leader across an earlier name.
+    for (rect, fill, name) in labels {
         p.rect_filled(rect, 4., fill);
         p.galley(rect.center() - name.size() * 0.5, name, PAPER);
     }
@@ -343,6 +487,7 @@ pub(super) fn paint(
     game: &GameSession,
     view: &Projection,
     s: f32,
+    warm: Color32,
 ) -> Option<UiCommand> {
     let projected: Vec<_> = game
         .mapped_place()
@@ -351,7 +496,7 @@ pub(super) fn paint(
         .map(|(_, line)| line.iter().map(|&v| view.at(v)).collect())
         .collect();
     lines(p, game, view, s, &projected);
-    lifts(p, view, game, s);
+    let lake = landmarks(p, view, game, s);
     features(p, game, view, s);
     gates(p, game, view, s);
     trail(p, game, view, s);
@@ -361,6 +506,24 @@ pub(super) fn paint(
     let here = view.at(map.on_sheet(snap.com.x, snap.com.z));
     let cursor = view.at(map.cursor);
     let mut avoid = vec![here, cursor];
+    let selected = game.map.preview_run();
+    if (game.map.ascent.is_some() || game.map.target == Target::Run)
+        && let Some(profile) = game
+            .drop_infos
+            .get(selected)
+            .and_then(|info| info.profile.as_ref())
+        && let Some(part) = steepest(profile)
+    {
+        let line = &game.mapped_place().lines[selected].1;
+        let points = routes::stretch(line, &projected[selected], part.start_m, part.metres);
+        if points.len() > 1 {
+            // Keep the numbered badge clear of a short highlight at full extent.
+            avoid.push(points[points.len() / 2]);
+            p.add(Shape::line(points.clone(), Stroke::new(8. * s, INK)));
+            p.add(Shape::line(points, Stroke::new(5.5 * s, warm)));
+        }
+    }
+
     if let Some(pin) = game.ride.pin() {
         let at = view.at(map.on_sheet(pin.x, pin.z));
         flag(p, at, PAPER, s);
@@ -377,27 +540,25 @@ pub(super) fn paint(
         .collect();
     let positions = game.other_skiers().map(project);
     let rider = visitors::paint(p, positions, &live, map.target, here, s, &mut avoid);
-    let run = numbers(p, &projected, map.preview_run(), s, &mut avoid);
-    stations(p, game, view, s, &avoid);
+    let motion = (!game.settings.ui.reduced_motion)
+        .then(|| egui::Id::unique(("route numbers", &game.mapped_place().id)));
+    let run = numbers(p, &projected, map.preview_run(), motion, s, &mut avoid);
+    stations(p, game, view, s, &avoid, &projected, lake);
     if let Some(ascent) = map.ascent {
-        let start = view.at(ascent.lift.bottom);
-        let (point, _) = ascent.position(game);
-        let at = view.at(DVec2::new(point.x, point.z));
-        let cable = [start, at];
-        p.line_segment(cable, Stroke::new(4.8 * s, INK));
-        p.line_segment(cable, Stroke::new(2.4 * s, MARK));
-        p.circle_filled(at, 15. * s, INK);
-        p.circle_stroke(at, 15. * s, Stroke::new(1.6 * s, PAPER));
-        p.line_segment([at - vec2(0., 10.) * s, at], Stroke::new(2. * s, MARK));
-        p.rect_filled(
-            Rect::from_center_size(at + vec2(0., 1.) * s, vec2(17., 14.) * s),
-            4.,
-            MARK,
-        );
-        for x in [-3.4, 3.4] {
+        let (a, b, t) = ascent.span(game);
+        let grip = view.at(a).lerp(view.at(b), t);
+        let at = grip + vec2(0., 12.) * s;
+        // Keep the grip on the line and the cabin hanging vertically.
+        p.line_segment([grip, at], Stroke::new(3. * s, INK));
+        p.circle_filled(grip, 3.4 * s, INK);
+        p.circle_filled(grip, 1.6 * s, MARK);
+        let body = Rect::from_center_size(at, vec2(22., 16.) * s);
+        p.rect_filled(body.translate(vec2(1., 2.) * s), 5., INK);
+        p.rect_filled(body, 5., MARK);
+        for x in [-4.5, 4.5] {
             p.rect_filled(
-                Rect::from_center_size(at + vec2(x, 0.) * s, vec2(5., 6.) * s),
-                1.,
+                Rect::from_center_size(at + vec2(x, -1.5) * s, vec2(7., 7.) * s),
+                1.5,
                 INK,
             );
         }

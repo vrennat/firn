@@ -10,16 +10,18 @@ struct Config {
     wind: vec4f,
     // Mean wind and integrated flake displacement (east, south).
     windDir: vec4f,
-    // The skier's hip and head from the eye. head.w is the radius in
-    // metres around this line where the snow in front thins out.
+    // The skier's hip from the eye.
     hip: vec4f,
-    head: vec4f,
     // Unit vectors: to the sun, and the way the camera looks.
     sun: vec4f,
+    // Camera direction in xyz, snowfall before detail scaling in w.
     ahead: vec4f,
     // How fast the skier goes.
     ride: vec4f,
     waves: array<vec4f, 4>,
+    // The boot centre on the base of each ski and half its length, the way it
+    // points and how far its ends turn up, and the way to its left.
+    skis: array<array<vec4f, 3>, 2>,
 }
 
 // See `Burst::seed`.
@@ -27,7 +29,7 @@ struct Seed {
     a: vec4f,
     b: vec4f,
     lastA: vec4f,
-    // w is 1 for an impact, 0 for ordinary spray, negative for the
+    // w is 1 for an impact, up to 2 as a fall begins, 0 for ordinary spray, negative for the
     // share that rides on top of the leading end.
     lastB: vec4f,
     v: vec4f,
@@ -90,6 +92,9 @@ const VEIL = .045;
 const HAZE = .05;
 // Optical depth that hides what is behind it.
 const BURIED = 3.;
+// Half the width of a ski, and how high above its base snow has to come in to be seen over
+// it, m. Seen from the helmet, any lower looks as if it came up through the top sheet.
+const SKI = vec2f(.065, .17);
 
 @group(0) @binding(0) var<uniform> cfg: Config;
 @group(0) @binding(1) var<storage, read> seeds: array<Seed>;
@@ -141,21 +146,6 @@ fn atLaunch(root: vec2f, age: f32) -> vec3f {
     let v = (mean * cos(turn) + vec2f(-mean.y, mean.x) * sin(turn))
         * (1. + strength * (sum + .5 * sum * sum));
     return vec3f(v.x, 0., v.y) * cfg.wind.w;
-}
-
-// Snow between the camera and the skier is drawn thin, so that the player always
-// sees what the skier does. The legs may go under.
-fn open(p: vec3f) -> f32 {
-    let middle = (cfg.hip.xyz + cfg.head.xyz) * .5;
-    let reach = length(middle);
-    let near = dot(p, middle) / max(reach, .01);
-    if near <= .05 || near > reach + .1 {
-        return 1.;
-    }
-    let q = p * reach / near;
-    let spine = cfg.head.xyz - cfg.hip.xyz;
-    let along = saturate(dot(q - cfg.hip.xyz, spine) / max(dot(spine, spine), .01));
-    return smoothstep(cfg.head.w, 1.35 * cfg.head.w + .4, length(q - cfg.hip.xyz - spine * along));
 }
 
 fn cell(at: vec3i) -> u32 {
@@ -212,7 +202,7 @@ fn few(p: vec3f, r: f32) -> f32 {
 
 // Share of the snow at a point that is drawn. Against the lens it would cover the screen.
 fn clear(p: vec3f) -> f32 {
-    return smoothstep(.7, 2.4, length(p)) * mix(.05, 1., open(p));
+    return smoothstep(.7, 2.4, length(p));
 }
 
 // A puff of radius `r`, drawn out by `half` to both ends.
@@ -234,7 +224,7 @@ fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, lo
     }
     // Of faint ones a few stand for the rest as well.
     // A curling lip can cross the ski tips at arm's length.
-    let visible = mix(clear(p), smoothstep(.54, 1.67, length(p)) * mix(.05, 1., open(p)), carried);
+    let visible = mix(clear(p), smoothstep(.54, 1.67, length(p)), carried);
     let faint = depth * (1. - lifted) * visible;
     let seen = max(faint, FAINT) * saturate(6. * few(p, sqrt(area)) * min(1., faint / FAINT) - 5. * fract(info.x * 61.7 + phase));
     if seen <= .01 || dot(p, cfg.ahead.xyz) < -r - long {
@@ -246,6 +236,30 @@ fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, lo
     } else {
         atomicSub(&indirect[1], 1u);
     }
+}
+
+// Whether this snow, thrown `t` seconds ago, is over a ski that it did not clear.
+fn pierces(p: vec3f, velocity: vec3f, t: f32) -> bool {
+    for (var i = 0; i < 2; i++) {
+        let ski = cfg.skis[i];
+        let ahead = ski[1].xyz;
+        let left = ski[2].xyz;
+        let frame = mat3x3f(left, cross(ahead, left), ahead);
+        let q = (p - ski[0].xyz) * frame;
+        let half = vec2f(SKI.x, ski[0].w);
+        if any(abs(q.xz) >= half) {
+            continue;
+        }
+        // Go back to where it came in over the side or the end.
+        let w = (velocity - cfg.ride.xyz) * frame;
+        let back = (half + q.xz * sign(w.xz)) / max(abs(w.xz), vec2f(.0001));
+        let since = min(t, min(back.x, back.y));
+        let along = abs(q.z - w.z * since) / max(half.y, .01);
+        if q.y - w.y * since < SKI.y + ski[1].w * along * along * along {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn emit(f: Flake, carried: f32) {
@@ -275,7 +289,8 @@ fn thrown(i: u32, copies: u32) {
     // A replay seek can load the same throws into different ring slots.
     // Anchor the powder (including the clumps stirring it) to the throw.
     var pattern = group * 64u;
-    let powder = grid.lean.z * saturate((seed.shares.z - seed.shares.y) * 20.);
+    let dry = saturate((seed.shares.z - seed.shares.y) * 20.);
+    let powder = grid.lean.z * dry;
     // An isolated High capture without the volume must throw the same snow.
     if grid.lean.w > 0. && seed.shares.z > seed.shares.y {
         pattern = bitcast<u32>(seed.a.w) ^ (bitcast<u32>(seed.a.x) * 7919u)
@@ -296,6 +311,8 @@ fn thrown(i: u32, copies: u32) {
     // A body breaks the snow into pieces rather than cutting it to grains.
     let impact = seed.lastB.w > .5;
     let carried = max(0., -seed.lastB.w);
+    // Dry snow that a body bursts up billows out and hangs in the air.
+    let billow = select(0., dry * load, impact);
     if impact && kind == GRAIN && r.z < .5 {
         kind = select(CLOD, PUFF, r.x < load);
     }
@@ -335,7 +352,7 @@ fn thrown(i: u32, copies: u32) {
     // lift, size or lifetime with their position along the base.
     let stray = (random(k + 73343u) - .5) * (.06 + .28 * travel);
     let along = select(saturate(section + select(stray, 0., sheet)), one.x, impact);
-    var root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
+    let root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
     // Snow lies in lumps, and a lump flies further than what is loose around it. Without that the
     // top of the sheet would be as even as a hedge.
     let lump = .4 * noise(root.xz * .9 + 7.) + .35 * noise(root.xz * 2.3) + .25 * noise(root.xz * 7.1 + 19.);
@@ -350,22 +367,24 @@ fn thrown(i: u32, copies: u32) {
     var ahead = 1.;
     var narrow = 1.;
     let own = random3(g + 90121u);
+    var scatter = vec3f(0.);
     if !impact {
-        // Snow comes up from under the whole width of the ski. In deep snow some of it rolls over
-        // the ski instead of going aside, falls behind and parts round the shins.
+        // The recorded strip is already on the cutting edge, 18 mm
+        // above the surface. Keep the noise anchored to that strip.
         let out = normalize(aside + .001 * axis);
-        root += out * .16 * (own.x - .7) + n * .05 * own.y;
+        let width = select(.11 * own.x, .16 * (own.x - .7), puffy);
+        scatter = out * width + n * .05 * own.y;
+        if puffy {
+            scatter += (r - .5) * vec3f(.16, .05, .16);
+        }
+        // Start at the edge. Only airborne snow spreads over the ski.
+        scatter = mix(.008 * out - .018 * n, scatter, smoothstep(0., .075, t));
         if own.z < seed.normal.w {
             aside *= 1.1 * own.x - .3;
             lift *= .55 + .4 * own.y;
             ahead = 1.35;
             narrow = .25;
         }
-    }
-    // Slow snow hardly draws itself out. The puffs of one finger must not lie on one spot, for
-    // together they look like a ball of cotton wool.
-    if !impact && puffy {
-        root += (r - .5) * vec3f(.16, .05, .16);
     }
     // From the slowest snow of the finger to the fastest.
     var far = (f32(sub % u32(STEPS)) + .5) / STEPS;
@@ -381,7 +400,7 @@ fn thrown(i: u32, copies: u32) {
     if impact {
         // A body bursts the snow outward all round.
         v = seed.v.xyz * (.6 + .9 * r.x) + jitter * (push * .6 + .1 + seed.more.z);
-        v.y += .3 * push * r.y;
+        v.y += (.3 + .7 * billow) * push * r.y;
     }
 
     if carried > 0. {
@@ -406,18 +425,30 @@ fn thrown(i: u32, copies: u32) {
         v = mix(v, release, carried);
     }
 
+    // A ski running straight at speed leaves a narrow, low wake
+    // until it starts sliding sideways. Measure the ski's sweep,
+    // since the shovel carries snow much faster than the tail.
+    var glide = 0.;
+    if !impact {
+        let motion = sweep / max(.0001, seed.lastA.w);
+        let run = abs(dot(motion, axis));
+        let skid = abs(dot(motion, cross(n, axis)));
+        glide = smoothstep(10., 24., run) * (1. - smoothstep(1.7, 5.2, skid));
+        v -= n * (.9 * glide * max(0., dot(v, n) - .85));
+    }
+
     // Exact path under gravity with linear drag.
     var tau = seed.sizes.w;
     var life = seed.more.y * (.65 + .7 * r.z);
     if kind == PUFF {
-        life = seed.sizes.x * (.75 + .5 * one.x);
+        life = seed.sizes.x * (.75 + .5 * one.x) * select(1., 1. + .4 * billow, impact);
     } else if kind == CLOD {
         tau = max(tau * 2.2, .8);
         life = 1.5;
     } else if kind == GRAIN {
         tau *= 1.2;
     }
-    tau *= 1. + .25 * carried;
+    tau *= 1. + .25 * carried + select(0., .8 * billow, puffy);
     var fall = 9.81 * tau;
     // The finest snow stops first, then hangs for a moment and drifts off.
     let fine = kind == DUST || (kind == GRAIN && r.z > .96 && seed.shares.z > seed.shares.y);
@@ -429,11 +460,22 @@ fn thrown(i: u32, copies: u32) {
     if t >= life {
         return;
     }
-    let terminal = select(.25, .4, fine) * atLaunch(root.xz, t) - vec3f(0., fall, 0.);
+    let wind = atLaunch(root.xz, t);
+    // A gust strips fines from a moving edge or basket. The drag time
+    // separates loose snow from slow-responding ice chips and wet clumps.
+    // Keep a stationary impact and the bow riding on the ski out of it.
+    let loose = 1. - smoothstep(.50, .80, seed.sizes.w);
+    let swept = select(1. - carried, smoothstep(0., .035, length(sweep)), impact);
+    let pickup = smoothstep(3.5, 10., length(wind)) * loose * swept;
+    let flying = .45 + .55 * smoothstep(.12, .80, far);
+    let blown = select(pickup * flying * (.45 + .55 * one.y), 0., kind == CLOD);
+    let alongSlope = wind - n * dot(wind, n);
+    v += blown * (2.35 * n + .19 * alongSlope);
+    let terminal = select(.25, .4, fine) * wind + (.47 * blown) * alongSlope - vec3f(0., fall, 0.);
     let decay = exp(-t / tau);
     let drag = tau * (1. - decay);
     let age = t / life;
-    var p = root - cfg.eye.xyz + v * drag + terminal * (t - drag);
+    var p = root - cfg.eye.xyz + scatter + v * drag + terminal * (t - drag);
     // Analytic curl-wake turbulence: powder plumes billow and swirl into eddies
     // behind the moving skier instead of expanding on sterile parabolas.
     if puffy {
@@ -446,6 +488,9 @@ fn thrown(i: u32, copies: u32) {
         let swirl = (.14 + .018 * min(rideSpeed, 25.)) * wake * (t + .25 * t * t);
         p += vec3f(n1 * 1.2 + n3 * .5, abs(n2) * .65 - .12 * n3, n3 * 1.2 - n1 * .5) * swirl;
     }
+    // The fallen skier slides along in the middle of the snow and has to be seen through
+    // it. Only the first of it bursts up thick, where they have slid out of it.
+    let hit = max(0., seed.lastB.w - 1.) * smoothstep(1.4, 3., length(p - cfg.hip.xyz)) * (1. - smoothstep(.15, .35, t));
     let velocity = mix(terminal, v, decay);
     let wet = min(seed.more.x, .98);
     if kind == DUST {
@@ -460,17 +505,26 @@ fn thrown(i: u32, copies: u32) {
         // It leaves the ski packed and white. The same snow over more room covers less.
         let first = mix(.28, .16, carried) * seed.shares.w;
         let spread = select(1., 1. + travel * mix(.45, .06, smoothstep(0., .45, age)), sheet);
-        let radius = first * (1. + 3.6 * sqrt(age)) * (.75 + .5 * r.y) * spread;
+        var radius = first * (1. + 3.6 * sqrt(age)) * (.75 + .5 * r.y) * spread
+            * (1. - .62 * glide * (1. - smoothstep(.08, .25, t)));
         let reach = .72 / STEPS;
         var half = .5 * drag * vigour * (leave(on, aside, n * lift, turn, far + reach)
             - leave(on, aside, n * lift, turn, far - reach));
         if impact {
-            half = velocity * .02;
+            // A fast hit draws a puff out by a little more than its own size.
+            // Any longer and it is a separate leaf instead of part of a
+            // cloud. The rest of the way makes the puff wider.
+            let way = .02 * length(velocity);
+            let long = min(way, 1.2 * radius);
+            half = velocity * (.02 * long / max(way, .0001));
+            radius += .3 * (way - long);
+            radius *= 1. + (1.7 + hit) * billow * smoothstep(0., .45, age);
         } else {
             // Cover the intervening section of edge as the snow peels
             // away. A glancing cut stretches back into a thin streamer.
             // A bow breaks into a low fan over the shovel. As pieces
             // fall behind they lose the long streak of a fast edge.
+            radius *= mix(.56, 1., smoothstep(0., .056, t));
             half = mix(half, .023 * drag * (v - alongSki), carried);
             half += (velocity - cfg.ride.xyz) * .003 - .22 * sweep / f32(fingers);
         }
@@ -479,12 +533,13 @@ fn thrown(i: u32, copies: u32) {
         // travel relative to the shovel controls when it thins out.
         let gone = length(v - alongSki * carried) * drag;
         // The veil of a hard cut is thicker, and a body breaks out more in one piece.
-        let veil = select(VEIL * mix(.7, 1.6, load), .16, impact);
+        let veil = select(VEIL * mix(.7, 1.6, load), mix(mix(.16, .2, billow), .5, hit), impact);
         let packed = veil + (1. - veil) * exp(-gone / select(PACKED, .5, impact) - 3. * t);
         let clumping = smoothstep(.2, .75, lump);
         let fill = select(clumping, .18 + .72 * clumping, sheet);
         let depth = min(seed.more.w * seed.v.w * load * mix(1.4, .6, far) * 2. * fill, .15 + .5 * load) * packed
-            * smoothstep(0., .02, t) * (1. - age * age);
+            * smoothstep(0., .02, t) * (1. - age * age)
+            * select(1., mix(.2, .5, hit), impact);
         let area = select(1., chance / (spread * spread * (1. + .35 * travel)), sheet);
         // A hard stop piles snow into a coherent fan. A fast moving
         // edge stretches and breaks the sheet into airborne fines.
@@ -494,6 +549,9 @@ fn thrown(i: u32, copies: u32) {
         let stagger = select(0., f32(sub % u32(STEPS)) / STEPS, sheet);
         soft(p, radius, depth * mix(area, 1., carried), vec3f(one.y, age, wet), half, carried,
             powder * fines * smoothstep(.075, .22, t), velocity, stagger);
+        return;
+    }
+    if pierces(p, velocity, t) {
         return;
     }
     // Grains thin out by number, not by turning to grey glass.
@@ -510,10 +568,6 @@ fn thrown(i: u32, copies: u32) {
             entrain(inGrid(p - velocity * min(.025, .5 * t)), velocity, 0., pull);
         }
     }
-    // Let a few chips pass in front, but don't seed a white spray across
-    // the back and shoulders. The ribbon at the feet stays fully visible.
-    let space = open(p);
-    let covers = mix(select(.035, .10, kind == CLOD || cfg.head.w > .3), 1., space);
     // Fine powder reads as a brief veil near the goggles. Keep
     // spilled lumps at their original size even on a heavy turn.
     let near = 1. - smoothstep(2.1, 4.5, length(p));
@@ -524,7 +578,7 @@ fn thrown(i: u32, copies: u32) {
     let chase = smoothstep(1.5, 3.2, length(cfg.hip.xyz));
     let inFocus = mix(1., smoothstep(1.15, 3.8, length(p)), chase);
     let diffuse = select(.42, .86, fine) * smoothstep(.12, .68, t);
-    let cover = covers * (1. - .25 * carried * (1. - near)) * inFocus * (1. - diffuse);
+    let cover = (1. - .25 * carried * (1. - near)) * inFocus * (1. - diffuse);
     let glint = seed.throwing.w * select(1., .62, fine) * (1. - .71 * carried);
     emit(Flake(vec4f(p, radius), vec4f(cover, kind + wet * .5, r.x, t),
         vec4f(velocity - .5 * cfg.ride.xyz * f32(kind == GRAIN), glint)), carried);
@@ -544,7 +598,6 @@ fn thrown(i: u32, copies: u32) {
     let r = random3(k);
     let time = cfg.eye.w;
     let wind = cfg.windDir.xy;
-    // Two depth layers: near sharp flakes (12 m) and mid soft flakes (30 m).
     let rate = vec2f(.5, .42) + .44 * r.zx;
     let phase = time * rate + r.yx * vec2f(20., 17.);
     let swirl = vec2f(cos(phase.x), sin(phase.y)) * .65;
@@ -558,17 +611,26 @@ fn thrown(i: u32, copies: u32) {
     let flow = vec3f(wind * share + drift, fall).xzy - cfg.ride.xyz;
     // Use the flake's own index. An odd number of spray grains ahead
     // of it in this dispatch must not swap the near and distant snow.
-    let nearLayer = (k & 1u) == 0u;
-    let box = select(30., 12., nearLayer);
-    let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
-    let radius = select(.007 + .008 * r.y, .004 + .005 * r.y, nearLayer) * cfg.wind.x;
+    let nearLayer = (k & 3u) == 0u;
+    // Reserve one in eight for the first few metres. Keep the volumes
+    // fixed as a squall builds or every crystal will slide sideways.
+    let close = (k & 7u) == 1u;
+    let heavy = smoothstep(.32, .74, cfg.ahead.w);
+    let box = select(select(30., 12., nearLayer), 5.10, close);
+    // Keep position independent of fall speed. Tying both to r.y
+    // compresses a whole layer into a horizontal band once per wrap.
+    let origin = random3(k + 65536u);
+    let p = (fract(origin + (gone - cfg.eye.xyz) / box) - .5) * box;
+    let size = select(.007 + .008 * r.y, .004 + .005 * r.y, nearLayer || close);
+    let cluster = smoothstep(.35, 1., fract(71.7 * r.x));
+    let radius = size * cfg.wind.x * (1. + heavy * (.23 + .84 * cluster));
     // Fade on both faces of the moving volume before wrapping. Even a
     // side-on flake can cross the field of view when the camera turns.
     let edge = max(max(abs(p.x), abs(p.y)), abs(p.z)) / box;
     // A crystal practically touching the lens is out of focus.
-    let cover = select(.68, .91, nearLayer) * (1. - smoothstep(.42, .5, edge))
-        * smoothstep(.14, .48, length(p));
-    emit(Flake(vec4f(p, radius), vec4f(cover, SNOWFALL, r.x, 0.), vec4f(flow, 0.)), 0.);
+    let cover = select(.68, .91, nearLayer || close) * (1. - smoothstep(.42, .5, edge))
+        * mix(.45, 1., smoothstep(.8, 2.5, length(p)));
+    emit(Flake(vec4f(p, radius), vec4f(cover, SNOWFALL, r.x, heavy), vec4f(flow, 0.)), heavy);
 }
 
 // The puffs are drawn far to near. Thin slices of the depth, thinner near the

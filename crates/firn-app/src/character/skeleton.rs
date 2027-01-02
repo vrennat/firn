@@ -77,20 +77,20 @@ pub enum Bone {
 
     Hood = 41,
 
-    Hair0 = 42,
-    Hair1 = 43,
-    Hair2 = 44,
-
     /// Fingers and thumb round the grip. They turn with the pole.
-    FistL = 45,
-    FistR = 46,
+    FistL = 42,
+    FistR = 43,
 
     /// Heel clamps rotate on the ski, independently of the boot.
-    HeelL = 47,
-    HeelR = 48,
+    HeelL = 44,
+    HeelR = 45,
+
+    /// Each pair of brake arms pivots under the heel of the boot.
+    BrakeL = 46,
+    BrakeR = 47,
 }
 
-pub const BONE_COUNT: usize = 49;
+pub const BONE_COUNT: usize = 48;
 
 const _: () = assert!(BONE_COUNT <= MAX_BONES);
 
@@ -138,13 +138,12 @@ impl Bone {
         Bone::Scarf2,
         Bone::Scarf3,
         Bone::Hood,
-        Bone::Hair0,
-        Bone::Hair1,
-        Bone::Hair2,
         Bone::FistL,
         Bone::FistR,
         Bone::HeelL,
         Bone::HeelR,
+        Bone::BrakeL,
+        Bone::BrakeR,
     ];
 
     #[inline]
@@ -207,14 +206,10 @@ impl Bone {
 
             Hood => Some(Spine3),
 
-            Hair0 => Some(Head),
-            Hair1 => Some(Hair0),
-            Hair2 => Some(Hair1),
-
             FistL => Some(HandL),
             FistR => Some(HandR),
-            HeelL => Some(SkiL3),
-            HeelR => Some(SkiR3),
+            HeelL | BrakeL => Some(SkiL3),
+            HeelR | BrakeR => Some(SkiR3),
         }
     }
 }
@@ -484,6 +479,9 @@ impl Skeleton {
             let ankle = bind[Bone::BootL.idx()].p.z;
             bind[heel.idx()] =
                 RigidTransform::new(DVec3::new(x, 0.052, ankle - 0.144), DQuat::IDENTITY);
+            let brake = [Bone::BrakeL, Bone::BrakeR][side_idx];
+            bind[brake.idx()] =
+                RigidTransform::new(DVec3::new(x, 0.033, ankle - 0.075), DQuat::IDENTITY);
         }
 
         // Small freeride backpack behind upper torso.
@@ -504,15 +502,6 @@ impl Skeleton {
 
         // Folded jacket hood resting behind the collar.
         bind[Bone::Hood.idx()] = RigidTransform::new(at(0.0, 1.54, -0.12), DQuat::IDENTITY);
-
-        // Hair that hangs from the back of the head: ponytail, braids, locks.
-        for (bone, y, z) in [
-            (Bone::Hair0, 1.69, -0.10),
-            (Bone::Hair1, 1.60, -0.13),
-            (Bone::Hair2, 1.50, -0.15),
-        ] {
-            bind[bone.idx()] = RigidTransform::new(at(0.0, y, z), DQuat::IDENTITY);
-        }
 
         let thigh_len = (bind[Bone::ShankL.idx()].p - bind[Bone::ThighL.idx()].p).length();
         let shank_len = (bind[Bone::BootL.idx()].p - bind[Bone::ShankL.idx()].p).length();

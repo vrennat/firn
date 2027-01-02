@@ -379,11 +379,15 @@ fn a_frame_crossing_a_crash_keeps_each_spray_batch_in_its_shot() {
 /// A fast traverse, a jump and two bends. The ideal shot can look fine even
 /// when the camera that actually gets drawn has fallen several metres behind.
 fn fast_line(hill: &dyn Terrain, lane: Lane) -> super::buffer::ReplayClip {
+    jump_line(hill, lane, 3., 4.6)
+}
+
+fn jump_line(hill: &dyn Terrain, lane: Lane, launch: f64, land: f64) -> super::buffer::ReplayClip {
     let mut buffer = ReplayBuffer::new(&ReplayConfig::default());
     let position = |t: f64| {
         let x = lane.centre() + (t * 1.4).sin() * 6.;
         let z = 55. + 32. * t;
-        let jump = (4.9 * (t - 3.0) * (4.6 - t)).max(0.);
+        let jump = (4.9 * (t - launch) * (land - t)).max(0.);
         DVec3::new(x, hill.height(x, z) + 0.85 + jump, z)
     };
     for tick in 0..=1320 {
@@ -396,7 +400,7 @@ fn fast_line(hill: &dyn Terrain, lane: Lane) -> super::buffer::ReplayClip {
             tick,
             com,
             velocity,
-            mode: if (3.0..4.6).contains(&time) {
+            mode: if (launch..land).contains(&time) {
                 SkierMode::Airborne
             } else {
                 SkierMode::Skiing
@@ -412,6 +416,90 @@ fn fast_line(hill: &dyn Terrain, lane: Lane) -> super::buffer::ReplayClip {
         buffer.record(&snap, &[], &[]);
     }
     buffer.freeze_clip()
+}
+
+#[test]
+fn director_holds_a_long_jump_from_the_lip_through_touchdown() {
+    use super::{ShotKind, director::Director};
+    let hill = TestHill::default();
+    for (launch, land) in [(2.85, 6.57), (6.8, 10.5)] {
+        let clip = jump_line(&hill, Lane::Groomed, launch, land);
+        let plan = Director::default().plan(&clip, &hill);
+        let shot = plan
+            .shots
+            .iter()
+            .find(|s| s.start_time <= launch - 0.3 && s.end_time >= land + 0.3)
+            .unwrap_or_else(|| panic!("jump {launch}–{land} split across {:?}", plan.shots));
+        assert!(!matches!(shot.kind, ShotKind::SkiTip | ShotKind::Helmet));
+        assert!(shot.verified_los);
+    }
+}
+
+#[test]
+fn director_opens_above_windblown_snow_on_a_distant_pan() {
+    use super::{ShotKind, director::Director};
+    let hill = TestHill::default();
+    let mut clip = jump_line(&hill, Lane::Groomed, 12., 13.);
+    for frame in &mut clip.snapshots {
+        if (6.85..7.).contains(&frame.record_time) {
+            frame.snapshot.skis[0].spray_rate = 80.;
+        }
+    }
+    let mut director = Director::default();
+    let calm = director.plan(&clip, &hill);
+    director.air.mean = DVec3::X * 14.;
+    let windy = director.plan(&clip, &hill);
+    assert_eq!(windy.shots.len(), calm.shots.len());
+    let mut checked = 0;
+    for (shot, original) in windy.shots.iter().zip(&calm.shots) {
+        assert_eq!(
+            (shot.kind, shot.start_time, shot.end_time),
+            (original.kind, original.start_time, original.end_time)
+        );
+        if !matches!(
+            shot.kind,
+            ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow
+        ) {
+            assert_eq!(shot.params.anchor_pos, original.params.anchor_pos);
+            continue;
+        }
+        let frame = clip.sample_snapshot(shot.start_time).unwrap();
+        let eye = director
+            .evaluate_ideal_camera(shot, shot.start_time, &frame.snapshot, &hill)
+            .position;
+        if eye.distance(frame.snapshot.com) > 32. {
+            checked += 1;
+            assert!(shot.verified_los);
+            assert!(shot.params.anchor_pos.y > original.params.anchor_pos.y);
+            assert!(
+                eye.y - hill.height(eye.x, eye.z) >= 2.,
+                "{:?} opened at {:.2} m",
+                shot.kind,
+                eye.y - hill.height(eye.x, eye.z)
+            );
+        }
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn director_keeps_a_short_slide_in_one_shot_between_impact_and_recovery() {
+    use super::director::Director;
+    let hill = TestHill::default();
+    let mut buffer = ReplayBuffer::new(&ReplayConfig::default());
+    for frame in fast_line(&hill, Lane::Groomed).snapshots {
+        let mut snap = frame.snapshot;
+        if (4.6..8.325).contains(&snap.time) {
+            snap.mode = SkierMode::Crashed;
+        }
+        buffer.record(&snap, &[], &[]);
+    }
+    let clip = buffer.freeze_clip();
+    let plan = Director::default().plan(&clip, &hill);
+    let shot = &plan.shots[plan.shot_index_at(5.)];
+    assert!((shot.start_time - 4.6).abs() < 1e-6);
+    assert!((shot.end_time - 8.325).abs() < 1e-6);
+    assert!(shot.verified_los);
 }
 
 #[test]
@@ -441,11 +529,9 @@ fn a_director_helmet_cut_clears_the_jacket_and_orbit_shows_the_skier_again() {
     let view = View::from_replay(&frame);
     assert!(view.direction.z > 0.65);
     assert_eq!(view.shot.worn, 1.);
-    assert!(view.shot.helmet);
     assert_eq!(cam.aperture, 0.);
     frame.free_orbit = true;
     assert_eq!(View::from_replay(&frame).shot.worn, 0.);
-    assert!(!View::from_replay(&frame).shot.helmet);
     frame.free_orbit = false;
     frame.shot_kind = ShotKind::SkiTip;
     assert_eq!(View::from_replay(&frame).shot.worn, 0.);
@@ -670,6 +756,43 @@ fn director_rejects_a_sightline_that_only_clears_the_torso() {
     let next = opening(&hill);
     assert!(clear(next.camera_position, chest));
     assert!(clear(next.camera_position, knees));
+}
+
+#[test]
+fn long_lens_clears_a_lip_flag_for_the_whole_shot() {
+    use super::director::{CameraSide, Director, ShotKind};
+    let ground = firn_sim::test_hill::Plane::preset(0., firn_sim::snow::SnowPreset::FirmGroomed);
+    let clip = fast_line(&ground, Lane::Groomed);
+    let director = Director::default();
+    let mut shot = director.plan(&clip, &ground).shots.remove(0);
+    shot.kind = ShotKind::LongLensFollow;
+    shot.entry_side = CameraSide::Left;
+    shot.end_time = 1.;
+    shot.params.lateral_m = 9.;
+    shot.params.ahead_m = 8.5;
+    shot.params.height_m = 2.6;
+    let t = 0.45;
+    let snap = clip.sample_snapshot(t).unwrap().snapshot;
+    let eye = |s| {
+        director
+            .evaluate_ideal_camera(s, t, &snap, &ground)
+            .position
+    };
+    let boots = snap.boots[0].p.midpoint(snap.boots[1].p);
+    let post = boots.lerp(eye(&shot), 0.55).with_y(0.);
+    let at_post = |s| boots.lerp(eye(s), 0.55).y;
+    assert!((1.56..2.26).contains(&at_post(&shot)));
+
+    let mut clear = shot.clone();
+    director.clear_lip_flags(&mut clear, &clip, &ground, &[post - DVec3::X * 12.]);
+    assert_eq!(clear, shot);
+    director.clear_lip_flags(&mut clear, &clip, &ground, &[post]);
+    assert!(at_post(&clear) > 2.26);
+    assert!(clear.verified_los);
+    assert_eq!(clear.params.lateral_m, shot.params.lateral_m);
+    assert_eq!(clear.params.ahead_m, shot.params.ahead_m);
+    assert_eq!(clear.start_time, shot.start_time);
+    assert_eq!(clear.end_time, shot.end_time);
 }
 
 #[test]

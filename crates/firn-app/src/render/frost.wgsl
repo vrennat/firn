@@ -22,26 +22,52 @@ fn frostArms(p:vec2f, pixel:f32) -> vec2f {
     return vec2f(flake,barb+inset)*end;
 }
 
-// Carve branching crystals into the banks in world space. An attack
-// travels along each branch, with earlier bands farther from the run.
-fn frostField(w:vec3f, x:f32, foot:f32, band:vec2f, front:vec2f) -> vec3f {
-    let open=smoothstep(1.7,4.3,x)*(1.-smoothstep(30.,43.,x));
-    if open<.001 || foot>.58 {return vec3f(0.);}
-    let side=sign(w.x-axisX(w.z));
-    let bank=floor(x/15.);
-    let grid=vec2f(x/15.,w.z/22.+bank*.42+side*.09);
+// Keep the landing and each scoring stripe distinct: 0 on them, 1 on open
+// snow. Fade with the gate so the pattern never pops on a miss.
+fn openSnow(point:vec2f) -> f32 {
+    let swell=song.swell;
+    // The bank sets under the landing. Quiet all of it, so its own sheen reads
+    // from the air.
+    let away=point-swell.xy;
+    let bank=1.-smoothstep(.35,1.25,dot(away,away)*swell.w);
+    var clear=1.-smoothstep(.0,.2,abs(swell.z))*bank;
+    for(var i=0u;i<GATE_PAIRS;i++) {
+        let g=song.gates[i][0];
+        if g.z>0. && abs(point.y-g.y)<11. {
+            let margin=max(abs(point.x-g.x)-g.z,.5*abs(point.y-g.y));
+            clear*=1.-abs(g.w)*(1.-smoothstep(1.,5.5,margin));
+        }
+    }
+    return clear;
+}
+
+// A few loose crystals of different sizes lie across the snow. They drift,
+// turn and breathe with the music, each at its own pace. An attack travels
+// along the branches.
+const FLAKE_CELL=24.;
+fn frostField(across:f32, point:vec2f, foot:f32, band:vec2f, front:vec2f, clear:f32) -> vec3f {
+    let lane=floor(across/FLAKE_CELL);
+    let grid=vec2f(across/FLAKE_CELL,point.y/(1.3*FLAKE_CELL)+lane*.42);
     let row=floor(grid);
     let seed=prismNoise(row+song.prism.z*37.);
-    let centre=vec2f(.51+(seed-.5)*.089,.50);
-    let offset=(fract(grid)-centre)*2.17;
-    let theta=(seed-.5)*1.05;
+    // Leave a good third of the cells empty.
+    if seed<.38 {return vec3f(0.);}
+    let kind=(seed-.38)/.62;
+    let more=fract(seed*61.7);
+    let beat=song.sky[0].w*(.35+.4*more)+more*6.28;
+    let size=mix(2.4,8.4,kind)*(1.+.24*sin(beat*1.3));
+    // Stay inside the cell however far it drifts.
+    let room=FLAKE_CELL*.5-size;
+    let centre=vec2f(sin(beat),cos(beat*.83+more*9.))*room*.8;
+    let offset=((fract(grid)-.5)*FLAKE_CELL-centre)/size;
+    let theta=6.28*more+.5*sin(beat*.6);
     let rot=vec2f(cos(theta),sin(theta));
     let p=vec2f(dot(offset,rot),dot(offset,vec2f(-rot.y,rot.x)));
     let r=length(p);
     if r>1.07 {return vec3f(0.);}
     let pulse=song.timing.w;
     let level=song.music.x;
-    let shape=frostArms(p,foot*.067);
+    let shape=frostArms(p,foot/size);
     let grow=smoothstep(.03,.8,band.x+.33*level);
     let sweep=brush(r-(.14+.92*song.sky[1].w+.24*band.y),.126+foot*.19);
     let lit=shape.x*(.29+.39*level+.36*grow+.82*sweep+.41*front.x);
@@ -49,7 +75,7 @@ fn frostField(w:vec3f, x:f32, foot:f32, band:vec2f, front:vec2f) -> vec3f {
     let dye=polarDye(.22+.67*seed+.17*(r-.5));
     let ice=mix(dye,vec3f(.53,.89,1.12),.11+.48*sweep);
     let fade=(1.-smoothstep(.092,.58,foot))*(1.-smoothstep(.88,1.04,r));
-    return (lit*ice+trim*polarDye(1.-seed))*fade*open;
+    return (lit*ice+trim*polarDye(1.-seed))*fade*clear;
 }
 
 // The small attacks between turns travel over the surface, then up the
@@ -71,33 +97,48 @@ fn percussion(u:f32, width:f32) -> vec2f {
     return min(lines,vec2f(1.));
 }
 
-// The feet move about 36 metres in a second. Let the forward lobes
-// reach past the bindings before the contact leaves the chase view.
-// Keep the centre behind the skier and the original mark in the snow.
-fn frostHit(w:vec2f, foot:f32, hit:vec4f, force:f32, pickup:bool) -> vec3f {
-    let clock=hit.z;
-    let travel=song.along.xy;
-    let across=vec2f(travel.y,-travel.x);
+// The snare has a colour of its own. Two jagged lines run out from the
+// skier over the snow, and the ice on both sides answers when they arrive.
+fn snareInk() -> vec3f { return vec3f(1.45,.24,.66); }
+
+fn snareSnow(w:vec2f, foot:f32) -> f32 {
+    let age=song.snare.x;
+    let away=abs(w.x-song.body.x);
+    let ahead=w.y-song.body.z;
+    let teeth=abs(fract(ahead/11.)-.5)*5.;
+    let front=1.5+118.*age+teeth;
+    let width=.16+.9*age+foot*.34;
+    let line=brush(away-front,width)+.45*brush(away-.72*front,width*.6);
+    let reach=smoothstep(-14.,0.,ahead)*(1.-smoothstep(45.,105.,ahead));
+    let life=smoothstep(0.,.035,age)*(1.-smoothstep(.2,.5,age));
+    return .95*line*reach*life*song.snare.y*song.timing.y;
+}
+
+fn snareIce() -> f32 {
+    let age=song.snare.x;
+    return smoothstep(.1,.19,age)*(1.-smoothstep(.26,.58,age))*song.snare.y*song.timing.y;
+}
+
+// Leave the crystal rooted at the scored crossing. Stretch the forward
+// lobes down the fall line so they reach the chase view at skiing speed.
+fn gateStrike(w:vec2f, foot:f32, hit:vec4f) -> vec3f {
     let delta=w-hit.xy;
-    let at=vec2f(dot(delta,across),dot(delta,travel));
-    let radius=select(.53+clock*(11.+17.*force),.6+16.*clock,pickup);
-    let lead=clock*song.feet.w;
-    let local=vec2f(at.x,(at.y-.86*lead)*.67);
-    let dist=length(local);
-    let outer=1.-smoothstep(.89,1.31,dist/radius);
-    let width=.04+.065*force+foot*.3+clock*.17;
-    let echo=brush(length(at)-radius,.7*width);
+    let p=vec2f(delta.x,.38*delta.y);
+    // Start outside the central cutout, then join the expanding rim.
+    let radius=1.1+hit.z*17.-.55*smoothstep(.0,.08,hit.z);
+    let dist=length(p);
+    if dist>1.3*radius {return vec3f(0.);}
+    let width=.083+foot*.31+hit.z*.16;
     let wall=brush(dist-.82*radius,width);
     let glow=brush(dist-.81*radius,width*3.9);
-    let angle=sector(local);
+    let angle=sector(p);
     let crest=brush(angle.x-radius*.57,.73*width);
-    let area=outer*frostArms(local/radius,foot*.37/radius);
-    let relief=smoothstep(.52,1.3,dist);
-    let shade=select(polarDye(.71+.23*sign(at.x)),vec3f(1.32,.54,.055),pickup);
-    let rim=select(vec3f(.42,.86,1.),vec3f(1.13,.96,.49),pickup);
-    let core=area.x*.79+area.y*.56+crest*.54;
-    let trace=wall*.54+glow*.22+echo*.34;
-    return hit.w*(.25+.75*force)*(shade*trace+rim*core)*relief;
+    let area=frostArms(p/radius,foot*.37/radius);
+    let fade=smoothstep(.46,1.07,dist)*(1.-smoothstep(.92,1.29,dist/radius));
+    let amber=vec3f(1.26,.46,.038);
+    let ice=vec3f(.81,1.04,.76);
+    let core=area.x*.52+area.y*.38+crest*.37;
+    return hit.w*fade*(amber*(wall*.52+glow*.17)+ice*core);
 }
 
 // The quick stroke is shorter than the bright trace travelling up
@@ -135,7 +176,7 @@ fn bankSpire(index:u32, local:u32, side:f32, beat:vec4f, base:vec4f) -> Glider {
     let fold=mix(.65+13.*level+3.5*strike+advance,7.6+1.2*level,song.music.w);
     let tilt=1.1+5.7*u+2.7*seed+mix(3.*level,1.,song.music.w);
     let load=song.touchdown;
-    let at=vec2f(axisX(z)+side*x,z);
+    let at=vec2f(midX(z)+side*x,z);
     // The crest nearest the impact folds first. Keep the light travelling
     // outward on the rims as it reaches the higher notes.
     let age=load.z-distance(at,load.xy)/135.;
@@ -236,7 +277,7 @@ fn iceFan(index:u32) -> Glider {
     let z=root.x+u*8.5-2.5*top+3.8*bend-2.4*crest*top;
     let terrain=mix(root.z,root.w,saturate((gap-17.3)/10.5));
     let y=terrain-.58+top*h+bend*silk*(3.6+5.*crest)*span;
-    let p=vec3f(axisX(z)+side*r,y,z);
+    let p=vec3f(midX(z)+side*r,y,z);
     let show=smoothstep(.05,.48,beat.x)*(1.-smoothstep(1.59,2.35,beat.x));
     // The narrow travelling stripe changes colour faster than the
     // section palette. Open a little dark space behind each stroke.

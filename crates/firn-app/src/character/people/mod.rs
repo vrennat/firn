@@ -44,7 +44,7 @@ use super::look::{Body, Look, PARTS, Part};
 use super::skeleton::Skeleton;
 use body::Form;
 pub(crate) use body::face_defaults;
-pub(super) use body::{Hold, head_and_hand_scale};
+pub(super) use body::head_and_hand_scale;
 pub use closet::Closet;
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub use closet::build;
@@ -54,9 +54,12 @@ pub(super) use coat::{Held, skirt, sleeve_room};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
 pub(super) use gear::{NO_POLES, RACE as RACE_POLE, basket_radius, pole_length};
-pub(super) use hair::draped;
-pub use hair::{DRAPED, plaited};
+pub use hair::HANGING;
+pub(super) use hair::locks;
+#[cfg(test)]
+pub(super) use material::Slot as DrawnSlot;
 use material::{Material, SLOTS, Slot};
+pub use pack::has_pack;
 use sew::Piece;
 use std::sync::OnceLock;
 

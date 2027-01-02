@@ -2,13 +2,14 @@
 //! Keep the texture on the GPU between turns of the map.
 use super::*;
 use crate::ui::relief::Relief;
+use crate::{game::places::Place, ride::Hill};
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use glam::Vec3;
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct Sheet {
-    id: String,
+    id: &'static str,
     pub model: Arc<Relief>,
     pub texture: TextureHandle,
 }
@@ -21,10 +22,16 @@ pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
     {
         return sheet;
     }
-    let texture = ctx.load_texture("mountain relief", raster(game), TextureOptions::LINEAR);
+    let place = game.mapped_place();
+    let image = chart(place, &game.ride.hill);
+    let texture = ctx.load_texture(
+        "mountain relief",
+        egui::ImageData::Color(image),
+        TextureOptions::LINEAR,
+    );
     // Retain just the last sheet, even after touring every resort.
     let sheet = Sheet {
-        id: id.to_owned(),
+        id: &place.id,
         texture,
         model: game
             .mapped_place()
@@ -39,14 +46,14 @@ pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
 // A new mountain can be skied before xtask has made its .map file.
 fn unbaked(game: &GameSession) -> Arc<Relief> {
     let width = 129;
-    let step = game.map.size.x / (width - 1) as f64;
-    let rows = (game.map.size.y / step).round() as usize + 1;
+    let step = game.mapped_place().size.x / (width - 1) as f64;
+    let rows = (game.mapped_place().size.y / step).round() as usize + 1;
+    let bounds = game.ride.hill.bounds();
     let heights = (0..rows * width)
         .map(|i| {
-            let p = game
-                .map
-                .terrain(DVec2::new((i % width) as f64, (i / width) as f64) * step);
-            game.ride.hill.height(p.x, p.y) as f32
+            let x = bounds.min_x + (i % width) as f64 * step;
+            let z = bounds.min_z + (i / width) as f64 * step;
+            game.ride.hill.height(x, z) as f32
         })
         .collect();
     let ground = firn_world::Miniature {
@@ -71,7 +78,11 @@ fn sample(world: &firn_world::World, x: f32, z: f32) -> f32 {
 }
 
 pub(super) fn interval(game: &GameSession) -> f32 {
-    let (low, high) = game.mapped_place().heights;
+    spacing(game.mapped_place())
+}
+
+fn spacing(place: &Place) -> f32 {
+    let (low, high) = place.heights;
     if high - low > 800. {
         25.
     } else if high - low > 300. {
@@ -81,11 +92,43 @@ pub(super) fn interval(game: &GameSession) -> f32 {
     }
 }
 
-fn raster(game: &GameSession) -> ColorImage {
-    let size = game.map.size.as_vec2();
-    let world = game.ride.hill.world();
-    let shapes = game.ride.hill.shapes();
-    let width = if world.is_some() { 1024. } else { 384. };
+pub(super) const LAKE: DVec2 = DVec2::new(2500., 2800.);
+
+// Depth is measured in the connected basin. Low ground at Icehouse
+// and dry islands retain their ordinary shading and contours.
+fn lake(depth: f32) -> Vec3 {
+    let shallows = Vec3::new(93., 184., 190.);
+    let deep = Vec3::new(35., 97., 147.);
+    shallows.lerp(deep, (depth / 24.).clamp(0., 1.).sqrt())
+}
+
+// Both maps use the same contour texture. Bake it once on the loading
+// thread so dropping in does not start a million terrain samples.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn prepare_chart(hill: &Hill) {
+    if let Some(world) = hill.world()
+        && let Some(place) = crate::game::places::places()
+            .iter()
+            .find(|p| p.id == world.mountain().id)
+    {
+        chart(place, hill);
+    }
+}
+
+fn chart(place: &Place, hill: &Hill) -> Arc<ColorImage> {
+    place
+        .chart
+        .get_or_init(|| Arc::new(raster(place, hill)))
+        .clone()
+}
+
+fn raster(place: &Place, hill: &Hill) -> ColorImage {
+    let size = place.size.as_vec2();
+    let world = hill.world();
+    let shapes = hill.shapes();
+    let origin = hill.bounds();
+    // Resolve the terrain grid even on a zoomed-in high DPI disc.
+    let width = if world.is_some() { 2048. } else { 384. };
     let dims = (size * (width / size.max_element())).round();
     let [w, h] = [dims.x as usize, dims.y as usize];
     let step = size.x / dims.x;
@@ -109,14 +152,14 @@ fn raster(game: &GameSession) -> ColorImage {
                     }
                 }
                 None => {
-                    let p = game.map.terrain(DVec2::new(x.into(), z.into()));
-                    game.ride.hill.height(p.x, p.y) as f32
+                    hill.height(origin.min_x + f64::from(x), origin.min_z + f64::from(z)) as f32
                 }
             };
             heights.push(y);
         }
     }
-    let spacing = interval(game);
+    let spacing = spacing(place);
+    let horseshoe = place.id == "horseshoe";
     let mut pixels = Vec::with_capacity(w * h);
     // Low northwesterly light. A second, coarser normal makes the large
     // folds readable even when individual rolls are smaller than a pixel.
@@ -135,7 +178,9 @@ fn raster(game: &GameSession) -> ColorImage {
                 Vec3::new(dx, 1., dz)
             };
             let fine = slope(1);
-            let n = fine.lerp(slope(8), 0.42).normalize();
+            let n = fine
+                .lerp(slope(if world.is_some() { 16 } else { 8 }), 0.42)
+                .normalize();
             let light = n.dot(Vec3::new(0.74, 0.59, 0.32));
             let cast = ((upwind - y) / (step * 5.)).clamp(0., 1.);
             upwind = std::mem::replace(previous, y.max(upwind) - 0.74 * step);
@@ -158,12 +203,23 @@ fn raster(game: &GameSession) -> ColorImage {
             let distance = (y - level * spacing).abs();
             let rise = (fine.x.abs() + fine.z.abs()) * step;
             let major = level as i32 % 4 == 0;
-            let ink = if major { 0.32 } else { 0.15 };
+            let ink = if major { 0.45 } else { 0.24 };
             let contour = (1. - distance / rise.max(0.01)).clamp(0., 1.)
                 * ink
                 * (rise / 0.10).min(1.)
                 * (spacing / (rise * 3.).max(0.01)).min(1.);
             let c = color.lerp(Vec3::new(38., 68., 87.), contour);
+            let c = if horseshoe
+                && let Some(m) = world
+                && let Some(water) = firn_sim::terrain::Terrain::water(
+                    m,
+                    (i as f64 + 0.5) * f64::from(step),
+                    (j as f64 + 0.5) * f64::from(step),
+                ) {
+                lake(water.depth as f32)
+            } else {
+                c
+            };
             pixels.push(Color32::from_rgb(c.x as u8, c.y as u8, c.z as u8));
         }
     }
@@ -181,4 +237,12 @@ fn raster(game: &GameSession) -> ColorImage {
         }
     }
     ColorImage::new([w, h], pixels)
+}
+
+#[test]
+fn lake_shelves_are_lighter_than_deep_water() {
+    let shallow = lake(0.5);
+    let deep = lake(32.);
+    assert!(shallow.y > deep.y && deep.z > deep.y && deep.y > deep.x);
+    assert_eq!(lake(48.), deep);
 }

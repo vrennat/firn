@@ -37,8 +37,10 @@ const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const SUBSTEP_HZ: f32 = 90.0;
 const WARMUP_STEPS: usize = 72;
 
-/// Distance at which world flags fade out, m (matching `objects.rs` poles).
-const WORLD_FLAG_FAR: f32 = 500.0;
+// All three pairs on Big Air are visible together from the gate.
+pub(crate) fn marker_range(big_air: bool) -> f32 {
+    if big_air { 850. } else { 500. }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct TrussClearance {
@@ -643,6 +645,7 @@ impl PennantCloth {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorldFlagKind {
     Kicker,
+    BigAir,
     Cliff,
     Gate,
     LaterGate,
@@ -668,6 +671,14 @@ struct WorldFlagCloth {
 impl WorldFlagCloth {
     fn from_desc(desc: WorldFlagDesc) -> Self {
         let (hoist_y, pole_r, length, shape, pattern, radius) = match desc.kind {
+            WorldFlagKind::BigAir => (
+                [1.25, 2.96],
+                0.036,
+                2.55,
+                PennantShape::Blaze,
+                PennantPattern::Solid([1.0, 0.13, 0.005, 0.0]),
+                4.4,
+            ),
             WorldFlagKind::Kicker => (
                 [1.56, 2.26],
                 0.028,
@@ -732,10 +743,18 @@ impl WorldFlagCloth {
     }
 
     fn update(&mut self, branches: &Branches, air: &Air, time: f64) {
-        if matches!(self.kind, WorldFlagKind::Kicker | WorldFlagKind::Cliff) {
+        if matches!(
+            self.kind,
+            WorldFlagKind::Kicker | WorldFlagKind::Cliff | WorldFlagKind::BigAir
+        ) {
+            let tall = if self.kind == WorldFlagKind::BigAir {
+                3.
+            } else {
+                2.3
+            };
             let lean = branches.lean_at(self.foot);
-            let bot = bent_pole_point(self.hoist_y[0], lean, 2.3);
-            let top = bent_pole_point(self.hoist_y[1], lean, 2.3);
+            let bot = bent_pole_point(self.hoist_y[0], lean, tall);
+            let top = bent_pole_point(self.hoist_y[1], lean, tall);
             self.cloth.set_hoist(bot, top);
         }
         match self.last_time {
@@ -859,7 +878,7 @@ impl WorldFlags {
         for flag in self.markers.iter_mut().chain(&mut self.route) {
             let rel = (flag.foot - eye).as_vec3();
             let dist = rel.length();
-            if dist >= WORLD_FLAG_FAR {
+            if dist >= marker_range(flag.kind == WorldFlagKind::BigAir) {
                 continue;
             }
             let center = rel + Vec3::Y * (0.5 * (flag.hoist_y[0] + flag.hoist_y[1]));

@@ -133,6 +133,17 @@ static bool writeFrame(void *handle, const uint8_t *rgba, size_t length,
                 }
             }
             CVPixelBufferUnlockBaseAddress(frame, 0);
+            // The renderer supplies sRGB pixels. Propagate the transfer curve
+            // and the HD matrix so players needn't guess how to decode the colour.
+            CVBufferSetAttachment(frame, kCVImageBufferColorPrimariesKey,
+                                  kCVImageBufferColorPrimaries_ITU_R_709_2,
+                                  kCVAttachmentMode_ShouldPropagate);
+            CVBufferSetAttachment(frame, kCVImageBufferTransferFunctionKey,
+                                  kCVImageBufferTransferFunction_sRGB,
+                                  kCVAttachmentMode_ShouldPropagate);
+            CVBufferSetAttachment(frame, kCVImageBufferYCbCrMatrixKey,
+                                  kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                                  kCVAttachmentMode_ShouldPropagate);
             CMTime time = CMTimeMake(movie.count, movie.rate);
             ok = valid && [movie.pixels appendPixelBuffer:frame withPresentationTime:time]
                        && writeAudio(movie, pcm, count, time);

@@ -1,8 +1,12 @@
 # How the skis meet the snow
 
-In **Choose a run → Skis & light**, try **Ultra-compact** on a gentle
-groomer, then **Twin tip** and **Flat tail** on the same powder run. Pivot
-to switch and follow the end that now leads the turn.
+From **Mountain map**, open **Run setup → Skis & light**. Try **Ultra-compact**
+on a gentle groomer, then **Twin tip** and **Flat tail** on the same powder
+run. Pivot to switch and watch the end that now leads the turn.
+
+If you’re earning gear, Twin tip is in the starter kit. Flat tail unlocks at
+16 marks and Ultra-compact at 24. Height and build change your appearance.
+The simulation uses the same 87 kg with equipment for every new skier.
 
 | Pair | Length | Waist | Sidecut radius | Front / rear rise | What to watch |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -62,26 +66,26 @@ study establishes a powder calibration for these skis.
 
 ## Comparing the same inputs
 
-I ran all three pairs through the manoeuvres in the
-[equipment tests](../crates/firn-sim/tests/all/equipment.rs). Each
-simulation starts on fresh snow at the listed speed and lasts 2.3 seconds.
+These runs use the manoeuvres in the
+[equipment tests](../crates/firn-sim/tests/all/equipment.rs). Each simulation
+starts on fresh snow at the listed speed and lasts 2.3 seconds. The table
+averages the left and right inputs for each pair.
 
 | Test | Ultra-compact | Twin tip | Flat tail |
 | --- | ---: | ---: | ---: |
 | Change of heading on a 5° groomer at 6 m/s | 42.9° | 27.5° | 28.0° |
 | Lateral slip on the same run at 10 m/s | 0.91 m/s | 0.11 m/s | 0.12 m/s |
-| Height of the leading tail in switch on 18° cold powder at 12 m/s | −14.0 cm | +2.4 cm | −9.1 cm |
+| Height of the leading tail in switch on 18° cold powder at 12 m/s | −14.1 cm | +2.7 cm | −8.6 cm |
 
 For the turn, steer at 80% for the last second. For switch, pivot half
-a second in. Average slip and height over both feet for the final half
-second. Negative heights put the end of the ski below the undisturbed
-surface.
+a second in and steer at 20% for 0.1 seconds. Average slip and height over
+both feet for the final half second. Negative heights put the end of the
+ski below the undisturbed surface.
 
 The short pair's tighter turn disappears by 10 m/s, as its edges start
 to slip. On the powder slope the twin tails rode 10.3 cm higher than the
-flat tails on average across four matches at 8, 12, 16 and 20 m/s
-(population standard deviation 1.0 cm). Even the twins ran below the
-surface at 8 m/s.
+flat tails on average at 8, 12, 16 and 20 m/s (population standard deviation
+0.9 cm across the four means). Even the twins ran below the surface at 8 m/s.
 
 ## Keeping pairs distinct
 

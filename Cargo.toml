@@ -19,7 +19,6 @@ serde = { version = "1.0.230", default-features = false, features = ["derive", "
 ron = { version = "0.12.3", default-features = false, features = ["std", "integer128"] }
 log = "0.4.35"
 png = "0.18.1"
-tiff = "0.11.3"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
 [workspace.lints.rust]

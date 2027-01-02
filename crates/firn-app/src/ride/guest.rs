@@ -12,7 +12,7 @@ const DRAWN: usize = 20_000;
 /// until then. Skis that run take one to three steps.
 const STEPS: u32 = 12;
 
-/// What happens to the snow between two ticks, apart from the player's own skis.
+/// What changes between ticks, apart from the player's own input.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub enum Change {
@@ -20,10 +20,13 @@ pub enum Change {
     Track(Strip),
     /// The player cleared all tracks.
     Clear,
+    /// A collision with another skier.
+    Bump(Bump),
 }
 
 #[derive(Default)]
 pub(super) struct Guest {
+    pub(super) bump: Option<Bump>,
     /// Those that are felt change the snow, the others are only drawn.
     // The seat is local queue metadata. Only the strip enters the run log.
     waiting: VecDeque<(Strip, bool, u8)>,
@@ -38,6 +41,7 @@ pub(super) struct Guest {
 impl Guest {
     /// For fresh snow. What the latest frame did has still to be written down.
     pub fn clear(&mut self) {
+        self.bump = None;
         self.waiting.clear();
         self.bands.clear();
     }
@@ -54,6 +58,33 @@ impl Guest {
 }
 
 impl Ride {
+    /// A meeting is resolved only once, even in a pile-up. Do not mix a
+    /// live visitor into a playback or apply a bump to a new start.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn bump(&mut self, bump: Bump) -> bool {
+        if self.guest.bump.is_some() || self.is_playing_back() || !bump.sound() {
+            return false;
+        }
+        self.guest.bump = Some(bump);
+        true
+    }
+
+    pub(super) fn bump_due(&mut self) -> Option<Bump> {
+        if let Some(pb) = &mut self.playback {
+            return pb
+                .bumps
+                .pop_front_if(|(at, _)| *at == pb.cursor)
+                .map(|(_, hit)| hit);
+        }
+        let hit = self.guest.bump.take()?;
+        let tick = self.inputs.iter().map(|(_, n)| n).sum();
+        self.guest.pressed.push((tick, Change::Bump(hit)));
+        if let Some(rec) = &mut self.recording {
+            rec.bumps.push((rec.length, hit));
+        }
+        Some(hit)
+    }
+
     /// Another number whenever all snow is fresh again.
     pub fn snow_age(&self) -> u64 {
         self.snow_age

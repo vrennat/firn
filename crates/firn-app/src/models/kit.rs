@@ -26,9 +26,7 @@ pub const SHUTTER_GREEN: Colour = [0.032, 0.115, 0.062, 0.05];
 pub const SHUTTER_RED: Colour = [0.38, 0.042, 0.028, 0.05];
 pub const IRON: Colour = [0.045, 0.048, 0.056, 0.05];
 pub const HEMP: Colour = [0.34, 0.24, 0.12, 0.04];
-pub const BELL_BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
-pub const BELL_RING: Colour = [0.74, 0.48, 0.14, 0.02];
-pub const BELL_DARK: Colour = [0.16, 0.095, 0.038, 0.02];
+pub const GILT: Colour = [0.74, 0.48, 0.14, 0.02];
 pub const ROOF_SLATE: Colour = [0.09, 0.095, 0.11, 0.25];
 pub const PLASTER: Colour = [0.72, 0.66, 0.54, 0.1];
 pub const STEEL: Colour = [0.17, 0.22, 0.3, 0.3];
@@ -41,7 +39,9 @@ pub const GLASS: Colour = [0.03, 0.06, 0.12, 0.];
 pub const BLACK: Colour = [0.012, 0.012, 0.018, 0.];
 /// A lit window and a lamp.
 pub const WINDOW: Colour = [1., 0.5, 0.13, -2.6];
-pub const LAMP: Colour = [1., 0.44, 0.09, -7.];
+/// `objects.wgsl` knows a lamp and a paper lantern by the strength of their glow.
+pub const LAMP: Colour = [1., 0.44, 0.09, -6.75];
+pub const PAPER_LAMP: Colour = [1., 0.36, 0.12, -2.25];
 pub const BEACON: Colour = [1., 0.05, 0.02, -7.];
 
 pub fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -58,6 +58,9 @@ fn spin(yaw: f32) -> Mat3 {
 fn mat_for(colour: Colour) -> PropMat {
     if colour == SNOW {
         PropMat::Snow
+    } else if colour == YELLOW {
+        // Paint and cloth. By its colour alone it would pass for wood.
+        PropMat::Plain
     } else if colour == BARK || colour == TWIG || colour == SILVER {
         PropMat::Bark
     } else if colour == TIMBER
@@ -78,9 +81,7 @@ fn mat_for(colour: Colour) -> PropMat {
         || colour == RUST
         || colour == BRONZE
         || colour == IRON
-        || colour == BELL_BRONZE
-        || colour == BELL_RING
-        || colour == BELL_DARK
+        || colour == GILT
     {
         PropMat::Metal
     } else {
@@ -801,14 +802,21 @@ impl Kit {
         // Close by, the snow is a layer of its own on the bare stone.
         let capped = self.blob == 80 && snow == SNOW;
         let mut cap = Vec::new();
+        let mut rim = vec![false; positions.len()];
+        let start = self.mesh.vertices.len();
         for &[ia, ib, ic] in &tris {
             let pa = positions[ia];
             let pb = positions[ib];
             let pc = positions[ic];
             let fn_unit = (pb - pa).cross(pc - pa).normalize_or(Vec3::Y);
             let avg_y = (pa.y + pb.y + pc.y) / 3.0;
-            let is_snow_ledge = fn_unit.y > 0.64 && avg_y > mid.y;
+            let is_snow_ledge = fn_unit.y > 0.58 && avg_y > mid.y;
             let g = (grains[ia] + grains[ib] + grains[ic]) / 3.0;
+            if is_snow_ledge {
+                for i in [ia, ib, ic] {
+                    rim[i] = true;
+                }
+            }
             if capped && is_snow_ledge {
                 cap.push([ia, ib, ic]);
             }
@@ -824,7 +832,7 @@ impl Kit {
             } else {
                 (stone(g), base_mat)
             };
-            let blend = if is_ice { 0.40 } else { 0.52 };
+            let blend = if is_ice { 0.40 } else { 0.22 };
             let na = (smooth_n[ia] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
             let nb = (smooth_n[ib] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
             let nc = (smooth_n[ic] * blend + fn_unit * (1.0 - blend)).normalize_or(fn_unit);
@@ -839,6 +847,15 @@ impl Kit {
                 mat,
                 0.0,
             );
+        }
+        // Shared corners under the rolled edge see less of the sky.
+        for (vertex, &i) in self.mesh.vertices[start..]
+            .iter_mut()
+            .zip(tris.iter().flatten())
+        {
+            if rim[i] && vertex.meta[2] == PropMat::Stone as u8 as f32 {
+                vertex.meta[0] *= 0.55;
+            }
         }
         if !cap.is_empty() {
             let cuts = 3_usize.saturating_sub(subdiv).clamp(1, 2);
@@ -1428,9 +1445,14 @@ impl Kit {
             }
         }
 
-        // Single outward-facing recessed glass plane with clean 0..1 UVs for parallax interior.
-        let right = up.cross(out).normalize_or(across);
-        let gc = at + out * glass_off;
+        self.glass(at + out * glass_off, out, w, h, colour);
+    }
+
+    /// Outward-facing glass with a full interior view on each pane.
+    pub fn glass(&mut self, gc: Vec3, out: Vec3, w: f32, h: f32, colour: Colour) {
+        let (hw, hh) = (w * 0.5, h * 0.5);
+        let up = Vec3::Y;
+        let right = up.cross(out).normalize();
         let pts = [
             gc - right * hw - up * hh,
             gc + right * hw - up * hh,

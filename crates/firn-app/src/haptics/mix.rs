@@ -13,7 +13,6 @@ use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
 use super::config::HapticsConfig;
-use super::support::Support;
 use super::triggers::{TriggerFeel, TriggerMix};
 
 /// Dual-band motor intensities for one side of the controller, each in `0.0..=1.0`.
@@ -131,8 +130,9 @@ pub struct HapticMix {
     /// Rolling average of total output intensity for quiet-language budget control.
     rolling_avg: f32,
     rail_phase: f32,
+    falling: bool,
+    floating: bool,
     triggers: TriggerMix,
-    feet: Option<[Support; 2]>,
     trigger_gain: f32,
 }
 
@@ -154,23 +154,23 @@ impl HapticMix {
             bed: [SideRumble::ZERO; 2],
             rolling_avg: 0.0,
             rail_phase: 0.,
+            falling: false,
+            floating: false,
             triggers: TriggerMix::default(),
-            feet: None,
             trigger_gain: 1.,
         }
     }
 
     /// Resets transient envelopes and phase accumulators (e.g. on restart or pause).
     pub fn reset(&mut self) {
-        let (feet, gain) = (self.feet.is_some(), self.trigger_gain);
+        let gain = self.trigger_gain;
         *self = Self::new();
-        self.set_triggers(feet, gain);
+        self.set_triggers(gain);
     }
 
-    pub(super) fn set_triggers(&mut self, per_ski: bool, gain: f32) {
+    pub(super) fn set_triggers(&mut self, gain: f32) {
         let gain = clamp01(gain);
-        if per_ski != self.feet.is_some() || gain != self.trigger_gain {
-            self.feet = per_ski.then_some([Support::default(); 2]);
+        if gain != self.trigger_gain {
             self.triggers = TriggerMix::default();
             self.trigger_gain = gain;
         }
@@ -197,6 +197,20 @@ impl HapticMix {
         })
     }
 
+    /// The ridge uses the same ski pressure as free skiing but supplies
+    /// its own short handle pulses instead of continuous snow vibration.
+    pub(crate) fn trigger_response(
+        &mut self,
+        snap: &Snapshot,
+        dt: f32,
+        config: &HapticsConfig,
+        strength: f32,
+    ) -> [TriggerFeel; 2] {
+        let dt = finite_or_zero(dt).clamp(0., 0.1);
+        let pull = clamp01(strength) * self.trigger_gain;
+        self.triggers.step(snap, &config.triggers, pull, dt)
+    }
+
     /// Evaluates one frame of controller haptics from `snap` (including `snap.events`),
     /// frame step `dt` (seconds), `config`, and user strength override (`0.0..=1.0`, or
     /// `config.strength` when `strength_override` is `None`).
@@ -212,6 +226,17 @@ impl HapticMix {
         if strength <= 1e-4 {
             self.reset();
             return HapticFrame::ZERO;
+        }
+
+        // Clear even a landing or a binding pulse already in progress.
+        // A fall can begin in mid-air, without hitting anything.
+        let falling = snap.mode == SkierMode::Crashed;
+        if falling != self.falling {
+            self.reset();
+            self.falling = falling;
+        }
+        if falling {
+            return self.fall(snap, dt, config, strength);
         }
 
         // 1. Ingest discrete simulation events.
@@ -282,19 +307,11 @@ impl HapticMix {
                     self.impact_pulses[0].trigger(low * wl, high * wl, config.impacts.obstacle_ms);
                     self.impact_pulses[1].trigger(low * wr, high * wr, config.impacts.obstacle_ms);
                 }
-                SimEvent::Crash { energy } => {
-                    let e = (finite_or_zero(energy as f32).max(0.0)
-                        / config.impacts.crash_energy_ref_j.max(100.0))
-                    .clamp(0.2, 2.0);
-                    let mag = (e / (1.0 + 0.45 * e)).clamp(0.0, 1.0);
-                    let low = config.impacts.crash_low_gain * mag;
-                    let high = config.impacts.crash_high_gain * mag;
-                    for i in 0..2 {
-                        self.impact_pulses[i].trigger(low, high, config.impacts.crash_ms);
-                    }
-                }
+                SimEvent::Crash { .. } => {}
                 SimEvent::BodyImpact { position, speed } => {
-                    let mag = (finite_or_zero(speed as f32).max(0.0) / 10.0).clamp(0.1, 1.0);
+                    let mag = (finite_or_zero(speed as f32).max(0.0) / 10.0)
+                        .sqrt()
+                        .clamp(0.2, 1.0);
                     let (wl, wr) = lateral_weights(snap, position);
                     self.impact_pulses[0].trigger(
                         config.impacts.body_impact_low * mag * wl,
@@ -307,6 +324,7 @@ impl HapticMix {
                         config.impacts.body_impact_ms,
                     );
                 }
+                SimEvent::WaterEntry { .. } => {} // In a fall only.
                 SimEvent::BindingRelease { ski } => {
                     let idx = ski.min(1);
                     self.impact_pulses[idx].trigger(
@@ -375,7 +393,7 @@ impl HapticMix {
         let mut target_beds = [SideRumble::ZERO; 2];
         if !airborne && snap.mode == SkierMode::Skiing && snap.grind.on {
             target_beds = self.rail_bed(&snap.grind, dt);
-        } else if !airborne && snap.mode != SkierMode::Crashed {
+        } else if !airborne {
             for i in 0..2 {
                 target_beds[i] = self.compute_ski_bed(i, &snap.skis[i], speed, dt, config);
             }
@@ -426,16 +444,8 @@ impl HapticMix {
             };
         }
 
-        let pull = if airborne {
-            0.
-        } else {
-            strength * self.trigger_gain
-        };
-        let triggers = if let Some(feet) = &mut self.feet {
-            [0, 1].map(|i| feet[i].step(i, snap, &config.triggers, pull, dt))
-        } else {
-            self.triggers.step(snap, &config.triggers, pull, dt)
-        };
+        let triggers =
+            self.trigger_response(snap, dt, config, if airborne { 0. } else { strength });
         let frame = HapticFrame {
             left: sides[0],
             right: sides[1],
@@ -452,6 +462,68 @@ impl HapticMix {
         self.rolling_avg += (frame.mean() - self.rolling_avg) * avg_alpha;
 
         frame
+    }
+
+    /// Only the contact solver can tell a blow from a tumbling body
+    /// changing speed in free flight. Combine simultaneous hits into one.
+    fn fall(
+        &mut self,
+        snap: &Snapshot,
+        dt: f32,
+        config: &HapticsConfig,
+        strength: f32,
+    ) -> HapticFrame {
+        let mut hit = 0.;
+        let mut at = snap.com;
+        let mut water = None;
+        for &event in &snap.events {
+            let (speed, point) = match event {
+                SimEvent::BodyImpact { speed, position }
+                | SimEvent::ObstacleHit {
+                    speed, position, ..
+                } => (speed, position),
+                SimEvent::Landing { speed } => (speed, snap.com),
+                SimEvent::WaterEntry { velocity, .. } => {
+                    water = Some(clamp01(finite_or_zero(velocity.length() as f32) / 20.).sqrt());
+                    continue;
+                }
+                _ => continue,
+            };
+            if speed.is_finite() && speed > hit {
+                hit = speed;
+                at = point;
+            }
+        }
+        let gains = &config.impacts;
+        if let Some(water) = water {
+            self.floating = true;
+            // Give the splash priority over a simultaneous strike on the bottom.
+            for pulse in &mut self.impact_pulses {
+                pulse.clear();
+                pulse.trigger(
+                    gains.body_impact_low * water * strength,
+                    0.3 * gains.body_impact_high * water * strength,
+                    2.5 * gains.body_impact_ms,
+                );
+            }
+        } else if !self.floating && hit > 0. {
+            let (left, right) = lateral_weights(snap, at);
+            // A short impulse that still distinguishes hard impacts.
+            let gain = strength * (hit / (hit + 6.)) as f32;
+            for (pulse, weight) in self.impact_pulses.iter_mut().zip([left, right]) {
+                pulse.clear();
+                pulse.trigger(
+                    gains.body_impact_low * weight * gain,
+                    gains.body_impact_high * weight * gain,
+                    65.,
+                );
+            }
+        }
+        HapticFrame {
+            left: self.impact_pulses[0].sample_and_advance(dt),
+            right: self.impact_pulses[1].sample_and_advance(dt),
+            ..HapticFrame::ZERO
+        }
     }
 
     fn compute_ski_bed(

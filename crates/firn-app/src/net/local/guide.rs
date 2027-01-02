@@ -13,10 +13,18 @@ use firn_sim::{
 };
 use glam::{DVec2, DVec3, Vec3Swizzles};
 
+// Give the skier time to come into view over a roll. Leave room for
+// a faster one to pull away before releasing their simulation.
+pub(super) const ARRIVAL: f64 = 280.;
+pub(super) const DEPARTURE: f64 = 460.;
+
 pub(super) struct Piste {
+    pub park: bool,
+    pub laps: Option<super::laps::Laps>,
     path: Vec<DVec2>,
     directions: Vec<DVec2>,
     takeoffs: Vec<Takeoff>,
+    bypass: Option<(f64, f64)>,
 }
 
 struct Takeoff {
@@ -27,24 +35,22 @@ struct Takeoff {
 }
 
 impl Takeoff {
-    fn contains(&self, p: DVec2) -> bool {
+    fn contains(&self, p: DVec2, room: f64) -> bool {
         let gap = self.lip - p;
-        (-7. ..=self.length + 5.).contains(&gap.dot(self.forward))
-            && gap.dot(self.forward.perp()).abs() < self.half_width + 2.5
+        (-7. - room..=self.length + 5. + room).contains(&gap.dot(self.forward))
+            && gap.dot(self.forward.perp()).abs() < self.half_width + 2.5 + room
     }
 }
 
 impl Piste {
     pub fn for_run(hill: &Hill, drop: usize) -> Option<Self> {
+        let mut park = false;
         let path: Vec<_> = match hill.world() {
             Some(w) => {
                 let m = w.mountain();
                 let start = m.drops.get(drop)?;
-                if !start.is_groomed()
-                    || start.freestyle
-                    || m.kind == firn_world::Kind::Park
-                    || m.courses.iter().any(|c| c.plan.drop == drop)
-                {
+                park = start.freestyle;
+                if (!start.is_groomed() && !park) || m.courses.iter().any(|c| c.plan.drop == drop) {
                     return None;
                 }
                 std::iter::once(start.at)
@@ -68,9 +74,14 @@ impl Piste {
         // Jumps can belong to a different line sharing this strip of
         // groomed snow. Calculate their approach once when joining.
         let mut takeoffs = Vec::new();
+        let mut bypass = None;
         if let Some(w) = hill.world() {
             let m = w.mountain();
             for jump in m.jumps() {
+                if park && jump.line == drop && jump.side == 0. {
+                    let (width, last) = bypass.unwrap_or((0_f64, 0_f64));
+                    bypass = Some((width.max(jump.width), last.max(jump.at as f64)));
+                }
                 let (lip, forward) = m.lip(jump);
                 takeoffs.push(Takeoff {
                     lip: lip.into(),
@@ -80,10 +91,16 @@ impl Piste {
                 });
             }
         }
+        let laps = hill
+            .world()
+            .and_then(|world| super::laps::Laps::new(world, path[0], *path.last()?));
         Some(Self {
+            park,
+            laps,
             path,
             directions,
             takeoffs,
+            bypass,
         })
     }
 
@@ -117,7 +134,19 @@ impl Piste {
 
     /// Smooth the metre samples through a bend. The Bell House terrace
     /// continues straight uphill from the start of Bell Run.
-    pub fn line(&self, metres: f64, lane: f64) -> DVec2 {
+    pub fn line(&self, metres: f64, lane: f64, turn: f64) -> DVec2 {
+        // Keep passing skiers on the shoulders of Big Air through all
+        // three landings. Leave six metres for the flags and the skier,
+        // then bring the lanes back together beyond the last jump.
+        let lane = if let Some((width, last)) = self.bypass
+            && lane != 0.
+        {
+            let outside = (width + 6.).copysign(lane) + lane * 0.5;
+            let merge = firn_sim::math::smoothstep(last + 205., last + 285., metres);
+            outside + (lane - outside) * merge
+        } else {
+            lane
+        } + turn;
         let sample = |at: f64| {
             if at < 0. {
                 return self.offset(0, lane) + self.direction(0) * at;
@@ -129,16 +158,29 @@ impl Piste {
         (sample(metres - 4.) + sample(metres) * 2. + sample(metres + 4.)) * 0.25
     }
 
+    pub fn passing(&self, at: usize, s: &Snapshot) -> Style {
+        Style {
+            lane: (s.com.xz() - self.path[at]).dot(self.direction(at).perp()),
+            skis: s.skis[0].preset.unwrap_or(CRUISER.skis),
+            speed: s.velocity.length(),
+            ..CRUISER
+        }
+    }
+
     pub fn available(&self, hill: &Hill, p: DVec2) -> bool {
-        !self.takeoffs.iter().any(|jump| jump.contains(p))
+        self.clearance(hill, p, 0.)
+    }
+
+    pub fn clearance(&self, hill: &Hill, p: DVec2, room: f64) -> bool {
+        !self.takeoffs.iter().any(|jump| jump.contains(p, room))
             && !hill.rails().iter().any(|rail| {
                 let (centre, radius) = rail.ball();
-                if p.distance_squared(centre.xz()) >= (radius + 4.).powi(2) {
+                if p.distance_squared(centre.xz()) >= (radius + 4. + room).powi(2) {
                     return false;
                 }
                 let ski = glam::DVec3::new(p.x, hill.height(p.x, p.y), p.y);
                 let edge = rail.at(rail.nearest(ski, None));
-                p.distance_squared(edge.p.xz()) < (3. + rail.plan.width * 0.5).powi(2)
+                p.distance_squared(edge.p.xz()) < (3. + room + rail.plan.width * 0.5).powi(2)
             })
     }
 
@@ -162,21 +204,34 @@ impl Piste {
         player: &Snapshot,
         mixed: bool,
         occupied: &[Option<DVec2>],
+        scheduled: Option<usize>,
     ) -> Option<(usize, Spawn, Style)> {
-        // At speed even the racer belongs downhill. Only the two
-        // immediate starters may join close to the player.
+        // Training partners can join on either shoulder. A passenger
+        // from a lift is already on the piste and cannot skip ahead.
         let grid = first && style.delay == 0;
-        let behind = !grid
-            && style.speed > 17.
-            && (!mixed || player.velocity.xz().dot(self.direction(from)) < style.speed);
-        let place = if behind {
-            from.saturating_sub(32)
-        } else if grid {
-            from + style.ahead
-        } else {
-            from + style.join
-        };
+        let behind = scheduled.map_or_else(
+            || {
+                !grid
+                    && style.speed > 17.
+                    && (!mixed || player.velocity.xz().dot(self.direction(from)) < style.speed)
+            },
+            |k| k < from,
+        );
+        let solo = first && mixed && hill.world().is_some();
+        let distant = mixed && hill.world().is_some() && !behind && !grid && player.tick > 50;
+        let place = scheduled.unwrap_or_else(|| {
+            if behind {
+                from.saturating_sub(32)
+            } else if grid {
+                from + style.ahead + if solo { 55 } else { 0 }
+            } else {
+                from + style.join + if distant { ARRIVAL as usize - 60 } else { 0 }
+            }
+        });
         for add in [0, 5, 12, 20] {
+            if scheduled.is_some() && add > 0 {
+                break;
+            }
             let k = if behind {
                 place.saturating_sub(add)
             } else {
@@ -188,7 +243,13 @@ impl Piste {
             let f = self.direction(k);
             for shift in [style.lane, -style.lane, 0.] {
                 let p = self.offset(k, shift);
-                let minimum = if behind {
+                // A rider already underway at the hub needs the same
+                // clearance whether we dropped here or skied in.
+                let minimum = if distant {
+                    ARRIVAL
+                } else if solo || scheduled.is_some() && !behind {
+                    45.
+                } else if behind {
                     20.
                 } else if grid {
                     7.
@@ -212,7 +273,7 @@ impl Piste {
                     continue;
                 }
                 let surface = hill.surface(p.x, p.y);
-                if mixed && (player.com.y - surface.height).hypot(distance) > 150. {
+                if mixed && (player.com.y - surface.height).hypot(distance) > DEPARTURE - 10. {
                     continue;
                 }
                 // On a steep traverse, fill the empty place in Mixed with
@@ -220,7 +281,11 @@ impl Piste {
                 let normal = surface.normal().y;
                 let pilot = if normal >= style.max_pitch.to_radians().cos() {
                     style
-                } else if mixed && !grid && normal >= CRUISER.max_pitch.to_radians().cos() {
+                } else if scheduled.is_none()
+                    && mixed
+                    && !grid
+                    && normal >= CRUISER.max_pitch.to_radians().cos()
+                {
                     Style {
                         lane: style.lane,
                         look: style.look,
@@ -235,7 +300,11 @@ impl Piste {
                         x: p.x,
                         z: p.y,
                         heading: DVec3::new(f.x, 0., f.y),
-                        speed: pilot.launch,
+                        speed: if scheduled.is_some() {
+                            pilot.speed
+                        } else {
+                            pilot.launch
+                        },
                     },
                     pilot,
                 ));
@@ -257,7 +326,7 @@ pub(super) struct Style {
     join: usize,
     lane: f64,
     launch: f64,
-    speed: f64,
+    pub speed: f64,
     /// Steepest pitch this skier will start on, in degrees.
     max_pitch: f64,
     preview: usize,
@@ -318,7 +387,7 @@ const RACER: Style = Style {
 
 pub(super) fn styles(mode: LocalSkiers) -> &'static [Style] {
     match mode {
-        LocalSkiers::Off => &[],
+        LocalSkiers::Off | LocalSkiers::Quiet => &[],
         LocalSkiers::Learner => &[LEARNER],
         LocalSkiers::Cruiser => &[CRUISER],
         LocalSkiers::Racer => &[Style {
@@ -326,7 +395,7 @@ pub(super) fn styles(mode: LocalSkiers) -> &'static [Style] {
             ahead: 14,
             ..RACER
         }],
-        LocalSkiers::Mixed => &[
+        LocalSkiers::Mixed | LocalSkiers::Busy => &[
             Style {
                 join: 98,
                 ..LEARNER
@@ -468,7 +537,7 @@ impl Guide {
         let control = control * (1. - over);
         let steer = stick.steer() * (1. - control) + correction * control;
         self.held = InputFrame::from_axes(steer, stick.stance(), go, braking, stick.buttons)
-            .with_feet(-steer * style.weight, 0., 0.);
+            .with_pressure(-steer * style.weight);
         self.held
     }
 

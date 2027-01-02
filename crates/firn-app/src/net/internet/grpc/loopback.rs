@@ -5,7 +5,7 @@
 //! For the on-demand headless hour soak, run only the stall case:
 //! ```sh
 //! FIRN_PRIVATE_LOOPBACK_SOAK=1 cargo test --locked --offline -p firn-app \
-//!   --features rhythm --lib silent_both_directions_reseat_without_moving_the_host \
+//!   --lib silent_both_directions_reseat_without_moving_the_host \
 //!   -- --nocapture
 //! ```
 use super::super::{Event, Invite, Link, Message, POLL, Room, Worker, group, guest};

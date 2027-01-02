@@ -8,28 +8,25 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::SkierTuning;
-use firn_world::park::trial::share;
+use firn_world::share;
 use firn_world::{Mountain, World};
 use glam::DVec3;
 
 const MIDDLE: f64 = 160.0;
 
 fn hill(pitch: f64) -> World {
-    let drop = 600.0 * pitch.to_radians().tan();
     let text = format!(
-        "(name: \"Weave\", about: \"Even poles\", kind: Park, size: 640, heights: (1600, {}), seed: 1,
-          trees: (full: 0, none: 1),
-          ground: Lanes((
-            build: (start: 24, push: 9, friction: (0.055, 0.085), press: (1.2, 0.9),
-              range: (0.8, 1.05, 1.35), late: 2.3, steady: (0.5, 4.5), step: 0.12, shoulder: 0.6),
-            ridge: 0, sides: 2,
-            lanes: [(name: \"a\", tagline: \"\", level: Red, x: {MIDDLE}, half: 60, drop: {}, parts: [Slope({pitch}, 600)])],
-          )))",
-        1600.0 + drop + 20.0,
-        drop
+        "(name: \"Weave\", about: \"Even poles\", size: 640, heights: (1600, {}), seed: 1,
+          trees: (full: 0, none: 1), relief: (detail: 0, rock: 0),
+          drops: [(name: \"a\", note: \"\", at: ({MIDDLE}, 0), line: [({MIDDLE}, 640)],
+            run: Some((width: 60, bank: 0, even: 20, groomed: true)))])",
+        1600.0 + 640.0 * pitch.to_radians().tan(),
     );
+    // Falls evenly to the south, a height every 8 m.
+    let slope = (0..81 * 81_u32).map(|k| ((80 - k / 81) * 65_535 / 80) as u16);
+    let heights: Vec<u8> = slope.flat_map(u16::to_le_bytes).collect();
     World::build(&Arc::new(
-        Mountain::parse("weave", &text, &[]).expect("a hill"),
+        Mountain::parse("weave", &text, &heights).expect("a hill"),
     ))
     .expect("a world")
 }

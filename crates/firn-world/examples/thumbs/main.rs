@@ -11,13 +11,15 @@
 //! `DETAIL=1` prints how each came down and `TRACE=1,0,0.85,0.5` one flight step by step:
 //! the stick to the right and forward, how far it goes over, and when it is let go.
 //! `PUSH=0.8` pushes the stick only that long after the lip, s.
-//! `SIZE=102` is the skier's weight, kg, and `PLACE=skyline` takes all jumps of that
-//! mountain or park instead, in the weather `WEATHER` and at `SPEED`, m/s, off a natural one.
+//! `EVERY=1` takes every jump of the mountain instead, in the weather `WEATHER` and at
+//! `SPEED`, m/s.
 //! `LOG=file` skis approaches with recorded input instead, and with `TRACE=1` those that
 //! `SITE` picks step by step. `AGAIN=2` skis each also 1 and 2 % slower and faster, as one
 //! flight at the edge of a fall says little. `KEYS=1` is a player with a keyboard, see [`keys`].
 
 mod keys;
+#[path = "../place/mod.rs"]
+mod place;
 
 use std::sync::Arc;
 
@@ -29,9 +31,8 @@ use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
-use firn_world::park::line::Sort;
-use firn_world::park::trial::share;
-use firn_world::{Mountain, World, mountain};
+use firn_world::leaps::{self, Leap, leaps};
+use firn_world::{Mountain, World, mountain, share};
 use glam::DVec3;
 
 /// How far a thumb is off, s.
@@ -43,7 +44,6 @@ struct Site {
     name: String,
     world: Arc<World>,
     setup: Setup,
-    size: f64,
     spawn: Spawn,
     /// When the skis leave the snow with hands off, s.
     lip: f64,
@@ -69,8 +69,8 @@ fn world(place: &Arc<Mountain>, weather: usize) -> Arc<World> {
     Arc::new(world)
 }
 
-/// The gains of the game with those of `TUNE` laid over them. Read by themselves some that
-/// are left out would be off, as they were in the oldest run logs.
+/// The gains of the game with those of `TUNE` laid over them. A name that no gain has
+/// stops it, where reading a log passes over it.
 fn gains() -> SkierTuning {
     fn lay(over: ron::Value, all: &mut ron::Value) {
         match (over, all) {
@@ -92,42 +92,17 @@ fn gains() -> SkierTuning {
     all.into_rust().expect("TUNE")
 }
 
-fn start(world: &World, spawn: Spawn, setup: Setup, size: f64) -> Sim {
-    let tune = SkierTuning {
-        size: size.into(),
-        ..gains()
-    };
-    Sim::with_tuning(world, spawn, setup, tune)
+fn start(world: &World, spawn: Spawn, setup: Setup) -> Sim {
+    Sim::with_tuning(world, spawn, setup, gains())
 }
 
-/// A part of a terrain park, 1.6 s before its lip, for a skier who glides or has tucked.
-fn part(world: &World, name: &str, tuck: bool) -> Spawn {
-    let tracks = world.park().expect("a park").tracks();
-    let mut all = tracks
-        .iter()
-        .flat_map(|t| t.features().iter().enumerate().map(move |(i, f)| (t, i, f)));
-    let (track, i, feature) = all.find(|(_, _, f)| f.name == name).expect(name);
-    let pace = |z: f64| if tuck { track.fast(z) } else { track.pace(z) };
-    let z = feature.at - 1.6 * pace(feature.at);
+/// 1.6 s before the lip of a jump.
+fn hit(jump: &Leap, speed: f64) -> Spawn {
+    let from = jump.lip - jump.ahead * (1.6 * speed);
     Spawn {
-        x: track.way(z),
-        z,
-        heading: track.run_in(i).heading,
-        speed: pace(z),
-    }
-}
-
-/// A jump on a mountain, 1.6 s before its lip.
-fn hit(place: &Mountain, line: usize, at: usize, speed: f64) -> Spawn {
-    let mut jumps = place.jumps().iter();
-    let jump = jumps
-        .find(|j| (j.line, j.at) == (line, at))
-        .expect("a jump");
-    let ((x, z), (dx, dz)) = place.lip(jump);
-    Spawn {
-        x: x - dx * 1.6 * speed,
-        z: z - dz * 1.6 * speed,
-        heading: DVec3::new(dx, 0.0, dz),
+        x: from.x,
+        z: from.z,
+        heading: jump.ahead,
         speed,
     }
 }
@@ -138,12 +113,11 @@ fn site(name: &str, world: &Arc<World>, spawn: Spawn) -> Site {
         name: name.into(),
         world: world.clone(),
         setup: Setup::default(),
-        size: number("SIZE", 87.0),
         spawn,
         lip: 0.0,
         air: 0.0,
     };
-    let mut sim = start(&site.world, spawn, site.setup, site.size);
+    let mut sim = start(&site.world, spawn, site.setup);
     let mut up = None;
     for tick in 0..12_000 {
         let input = Try::glide(1.0).press(f64::from(tick) * TICK, 1.0e9);
@@ -164,65 +138,28 @@ fn site(name: &str, world: &Arc<World>, spawn: Spawn) -> Site {
     site
 }
 
-/// The jumps that go by these names, or all of the `PLACE`, of those `SITE` asks for.
-/// "Large table, tuck" is the same jump at the speed of a skier in a tuck.
-fn sites(names: &[&str]) -> Vec<Site> {
+/// The jumps so many metres down a run, at a speed in m/s, or `EVERY` one of the
+/// mountain, of those `SITE` asks for.
+fn sites(jumps: &[(&str, usize, f64)]) -> Vec<Site> {
     let only = std::env::var("SITE").unwrap_or_default().to_lowercase();
-    let asked = |name: &str| name.to_lowercase().contains(&only);
-    if let Ok(id) = std::env::var("PLACE") {
-        let place = mountain(&id).expect("a place");
-        let world = world(place, number("WEATHER", 0.0) as usize);
-        let natural = place.jumps().iter().map(|j| {
-            let name = format!("line {} at {}", j.line, j.at);
-            (name, hit(place, j.line, j.at, number("SPEED", 19.0)))
-        });
-        let tracks = world.park().map(|park| park.tracks());
-        let built = (tracks.iter().flat_map(|t| t.iter()))
-            .flat_map(|t| t.features())
-            .filter(|f| matches!(f.sort, Sort::Jump(_)))
-            .map(|f| (f.name.to_string(), part(&world, &f.name, false)));
-        return (natural.chain(built))
-            .filter(|(name, _)| asked(name))
-            .map(|(name, spawn)| site(&name, &world, spawn))
-            .collect();
-    }
-    let mut worlds: Vec<(&str, Arc<World>)> = Vec::new();
-    let mut sites = Vec::new();
-    for &name in names {
-        if !asked(name) {
-            continue;
-        }
-        let (jump, tuck) = match name.strip_suffix(", tuck") {
-            Some(jump) => (jump, true),
-            None => (name, false),
+    let world = world(place::home(), number("WEATHER", 0.0) as usize);
+    let runs = &world.mountain().drops;
+    let all: Vec<(String, Spawn)> = if std::env::var("EVERY").is_ok() {
+        let speed = number("SPEED", 19.0);
+        let name = |j: &Leap| format!("{}, {}", runs[j.line].name, j.name);
+        let every = leaps(&world).into_iter();
+        every.map(|j| (name(&j), hit(&j, speed))).collect()
+    } else {
+        let one = |&(run, at, speed): &(&str, usize, f64)| {
+            let jump = leaps::on(&world, run, at).expect("a jump");
+            (format!("{run} {at} at {speed:.0}"), hit(&jump, speed))
         };
-        let id = match jump {
-            "Big Bang" => "supernova",
-            "Flywheel, second hit" | "Flywheel, step down" => "cinderbank",
-            "Firn, natural lip" => "firn",
-            "The Cannonball" => "skyline",
-            _ => "park",
-        };
-        let place = mountain(id).expect("a place");
-        if !worlds.iter().any(|(k, _)| *k == id) {
-            worlds.push((id, world(place, usize::from(id == "cinderbank"))));
-        }
-        let world = &worlds.iter().find(|(k, _)| *k == id).unwrap().1;
-        let spawn = match jump {
-            "Flywheel, second hit" => hit(place, 1, 704, 19.0),
-            "Flywheel, step down" => hit(place, 1, 988, 19.0),
-            // Where the player took off on 25 December.
-            "Firn, natural lip" => Spawn {
-                x: 1229.0,
-                z: 1615.8,
-                heading: DVec3::new(-0.030, 0.0, 1.0),
-                speed: 25.7,
-            },
-            _ => part(world, jump, tuck),
-        };
-        sites.push(site(name, world, spawn));
-    }
-    sites
+        jumps.iter().map(one).collect()
+    };
+    (all.into_iter())
+        .filter(|(name, _)| name.to_lowercase().contains(&only))
+        .map(|(name, spawn)| site(&name, &world, spawn))
+        .collect()
 }
 
 /// One try: thumbs in seconds from the lip.
@@ -286,7 +223,7 @@ fn fly(
     seconds: f64,
     mut press: impl FnMut(&Sim, usize, &Told) -> InputFrame,
 ) -> Told {
-    let mut sim = start(&site.world, site.spawn, site.setup, site.size);
+    let mut sim = start(&site.world, site.spawn, site.setup);
     let mut told = Told::default();
     for tick in 0..(seconds / TICK) as usize {
         let input = press(&sim, tick, &told);
@@ -409,17 +346,16 @@ fn main() {
         return keys::run(&kind);
     }
     let sites = sites(&[
-        "The Cannonball, tuck",
-        "Big Bang, tuck",
-        "Big Bang",
-        "Flywheel, second hit",
-        "Flywheel, step down",
-        "Large table, tuck",
-        "Large table",
-        "Medium table, tuck",
-        "Medium table",
-        "Small table, tuck",
-        "Firn, natural lip",
+        ("Big Air", 113, 31.0),
+        ("Big Air", 113, 24.0),
+        ("Big Air", 359, 24.0),
+        ("Big Air", 639, 27.0),
+        ("Freight Yard", 618, 21.0),
+        ("Freight Yard", 455, 21.0),
+        ("Freight Yard", 315, 17.0),
+        ("Freight Yard", 192, 15.0),
+        ("Juniper Park", 380, 15.0),
+        ("Copper Road", 752, 19.0),
     ]);
     let only = std::env::var("ONLY").ok();
     if let Ok(text) = std::env::var("TRACE") {
@@ -574,7 +510,6 @@ fn logged(file: &str) {
                     wind: DVec3::new(n(5), 0.0, n(6)),
                     ..Setup::default()
                 },
-                size: number("SIZE", n(4)),
                 spawn: Spawn {
                     x: n(7),
                     z: n(8),

@@ -299,6 +299,35 @@ impl Bank {
         }
     }
 
+    // Rock stops the limb sharply. Keep the dull blow through the
+    // clothing under a much shorter knock from the exposed stone.
+    fn rock_fall(&mut self, force: f32, pan: f32, close: f32, c: &ImpactsConfig) {
+        // Compare input strength before compressing the playback gain.
+        // A heavier blow can follow a glancing contact within 70 ms.
+        if !self.admit(Kind::Rock, c.rock * force, pan) {
+            return;
+        }
+        let weight = force.sqrt() * (0.8 + 0.2 * force);
+        let Some((hit, take)) = self.after(
+            0.,
+            Kind::Rock,
+            c.rock * weight,
+            pan,
+            Some(3900. + 4600. * close),
+        ) else {
+            return;
+        };
+        hit.cut([21., 4., 9.][take], 60. + 75. * force, 0.96);
+        let centre = pan * (1. - 0.5 * close);
+        let body = c.body * weight;
+        if let Some((jacket, take)) = self.after(0., Kind::Body, body, centre, Some(1600.)) {
+            jacket.cut([20., 23., 11.][take], 185., 0.90);
+        }
+        if let Some((thud, _)) = self.after(0., Kind::Clack, body * 0.85, centre, Some(460.)) {
+            thud.cut(0., 66., 0.80);
+        }
+    }
+
     fn tumble(&mut self, force: f32, soft: f32, pan: f32, close: f32, c: &ImpactsConfig) {
         let hit = c.body * force;
         let hard = 1. - soft;
@@ -444,6 +473,9 @@ impl Bank {
                     );
                 }
             }
+            SoundEvent::BodyOnRock { speed, pan } => {
+                self.rock_fall(strength(speed, c.impact_speed), pan, close, c);
+            }
             SoundEvent::BodyImpact {
                 speed,
                 softness,
@@ -479,7 +511,8 @@ impl Bank {
             SoundEvent::CrustBreak { .. }
             | SoundEvent::TrackCatch { .. }
             | SoundEvent::Rail { .. }
-            | SoundEvent::Finish
+            | SoundEvent::Splash { .. }
+            | SoundEvent::Ashore
             | SoundEvent::Ui(_) => {}
         }
     }

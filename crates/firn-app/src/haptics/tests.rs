@@ -1,4 +1,3 @@
-use crate::settings::SkiControls;
 use firn_sim::math::Pose;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
@@ -8,42 +7,6 @@ use super::config::HapticsConfig;
 use super::mix::{HapticFrame, HapticMix};
 use super::sink::{HapticsController, HapticsSink};
 use super::triggers::TriggerFeel;
-
-#[test]
-fn a_light_ski_rolls_through_the_transfer_without_switching_off() {
-    use TriggerFeel::*;
-    let cfg = HapticsConfig::default();
-    for hz in [30, 60, 120, 240] {
-        let mut mixer = HapticMix::new();
-        mixer.set_triggers(true, 1.);
-        let ice = base_ski(SurfaceKind::Ice, 0.98);
-        let mut s = snap_with_skis(ice, ice, 19.6);
-        let mut read = |newtons| {
-            s.skis[1].load = newtons;
-            mixer.step(&s, 1. / hz as f32, &cfg, Some(0.85)).triggers
-        };
-        // The inside boot is still resting on the snow. A brief dip
-        // below 25 N should not reset the filtered pull in that hand.
-        for _ in 0..hz / 2 {
-            read(300.);
-        }
-        let last = read(82.);
-        let next = read(16.);
-        assert_eq!(last[0], next[0]);
-        let (Firm(a), Firm(b)) = (last[1], next[1]) else {
-            panic!("{hz} Hz: {last:?} -> {next:?}");
-        };
-        assert!(
-            a[1] >= b[1] && a[1] - b[1] <= 0.101,
-            "{hz} Hz: {last:?} -> {next:?}"
-        );
-        // Lose contact entirely, and resistance must release immediately.
-        assert_eq!(read(0.)[1], Loose);
-        for _ in 0..hz {
-            assert_eq!(read(7.)[1], Loose);
-        }
-    }
-}
 
 fn base_ski(surface: SurfaceKind, hardness: f64) -> SkiSnap {
     SkiSnap {
@@ -100,44 +63,6 @@ fn rock_contact_rumbles_in_the_loaded_boot_without_slip() {
 }
 
 #[test]
-fn a_rut_pulls_only_the_loaded_finger_then_lets_go() {
-    let cfg = HapticsConfig::default();
-    let snow = base_ski(SurfaceKind::Powder, 0.2);
-    let mut snap = snap_with_skis(snow, snow, 16.);
-    for hz in [30, 60, 120] {
-        for ski in 0..2 {
-            let mut mix = HapticMix::new();
-            mix.set_triggers(true, 1.);
-            let mut sample = |s: &Snapshot| mix.step(s, 1. / hz as f32, &cfg, Some(1.));
-            for _ in 0..hz {
-                sample(&snap);
-            }
-            let before = sample(&snap);
-            snap.events.push(SimEvent::TrackCatch {
-                ski,
-                strength: 0.85,
-            });
-            let hit = sample(&snap);
-            let low = [hit.left.low, hit.right.low];
-            assert!(low[ski] > low[1 - ski] + 0.18);
-            assert_eq!(hit.triggers[1 - ski], before.triggers[1 - ski]);
-            let [a, b] = hit.triggers.map(|x| match x {
-                TriggerFeel::Firm(p) => p[1],
-                _ => panic!("missing contact"),
-            });
-            assert!([a, b][ski] > [a, b][1 - ski] + 0.16);
-            snap.events.clear();
-            for _ in 0..hz / 8 {
-                sample(&snap);
-            }
-            let after = sample(&snap);
-            assert_eq!(after.triggers, before.triggers);
-            assert!((after.left.low - after.right.low).abs() < 0.01);
-        }
-    }
-}
-
-#[test]
 fn packed_snow_skids_add_texture_without_changing_the_load_signal() {
     let cfg = HapticsConfig::default();
     for hz in [30, 60, 120, 240] {
@@ -159,80 +84,7 @@ fn packed_snow_skids_add_texture_without_changing_the_load_signal() {
 }
 
 #[test]
-fn each_trigger_reports_support_bite_washout_and_release() {
-    use TriggerFeel::*;
-    let cfg = HapticsConfig::default();
-    let firm = |feel| match feel {
-        Firm(pair) => pair,
-        _ => panic!("expected support, got {feel:?}"),
-    };
-    for hz in [30, 60, 120] {
-        let mut mix = HapticMix::new();
-        mix.set_triggers(true, 1.);
-        let mut step = |s: &Snapshot| mix.step(s, 1. / hz as f32, &cfg, Some(1.)).triggers;
-        let ice = base_ski(SurfaceKind::Ice, 0.98);
-        let mut s = snap_with_skis(ice, ice, 15.);
-        s.skis[0].load = 140.;
-        for _ in 0..hz / 2 {
-            step(&s);
-        }
-        let load = step(&s);
-        assert!(firm(load[0])[1] + 0.3 < firm(load[1])[1]);
-        s.skis[1].side_force = 230.;
-        s.skis[1].grip_used = 0.98;
-        for _ in 0..hz / 4 {
-            step(&s);
-        }
-        let warning = step(&s);
-        assert_eq!(warning[0], load[0]);
-        assert!(firm(warning[1])[0] > firm(load[1])[0] + 0.15);
-        for (slip, buzz) in [(2.8, false), (-3.1, true), (2.5, true), (1.8, false)] {
-            s.skis[1].slip_speed = slip;
-            let felt = step(&s);
-            assert_eq!(felt[0], load[0]);
-            assert_eq!(matches!(felt[1], Shake(..)), buzz);
-        }
-        s.skis[1].load = 0.;
-        assert_eq!(step(&s), [load[0], Loose]);
-        s.skis.swap(0, 1);
-        s.skis[1].slip_speed = 5.;
-        assert!(matches!(step(&s), [Loose, Shake(..)]));
-        s.skis[1].attached = false;
-        assert_eq!(step(&s), [Loose; 2]);
-        s.skis = [ice; 2];
-        for _ in 0..hz / 3 {
-            step(&s);
-        }
-        s.events.push(SimEvent::CrustBreak { ski: 0 });
-        let crust = step(&s);
-        assert!(firm(crust[0])[0] > firm(crust[1])[0] + 0.25);
-        s.events.clear();
-        for _ in 0..hz / 8 {
-            step(&s);
-        }
-        let after = step(&s);
-        assert_eq!(after[0], after[1]);
-        s.skis[0].hardness = 0.08;
-        s.skis[0].slip_speed = 5.;
-        s.skis[0].sinkage = 0.2;
-        for _ in 0..hz / 3 {
-            step(&s);
-        }
-        let powder = step(&s);
-        assert!(firm(powder[0])[1] + 0.14 < firm(powder[1])[1]);
-        s.grind.on = true;
-        s.grind.load = [0., 600.];
-        assert!(matches!(step(&s), [Loose, Firm(_)]));
-        s.grind.on = false;
-        for mode in [SkierMode::Airborne, SkierMode::Crashed] {
-            s.mode = mode;
-            assert_eq!(step(&s), [Loose; 2]);
-        }
-    }
-}
-
-#[test]
-fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
+fn trigger_comfort_survives_pause_focus_and_hotplug() {
     use TriggerFeel::*;
     let fake = FakeHapticDevice {
         connected: true,
@@ -243,18 +95,9 @@ fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
     ice.slip_speed = 4.;
     let s = snap_with_skis(SkiSnap::default(), ice, 18.);
     let active = |c: &mut HapticsController<FakeHapticDevice>| {
-        assert!(matches!(c.update(&s, 0.02).triggers, [Loose, Shake(..)]));
+        assert!(matches!(c.update(&s, 0.02).triggers, [Shake(..), Firm(_)]));
     };
-    for layout in [SkiControls::Classic, SkiControls::TwoFeet] {
-        ctrl.set_triggers(layout, false, 1.);
-        assert!(matches!(
-            ctrl.update(&s, 0.02).triggers,
-            [Shake(..), Firm(_)]
-        ));
-    }
-    ctrl.set_triggers(SkiControls::TriggerTurns, false, 1.);
-    assert!(matches!(ctrl.update(&s, 0.02).triggers, [Shake(..), Loose]));
-    ctrl.set_triggers(SkiControls::TriggerTurns, true, 1.);
+    ctrl.set_triggers(1.);
     active(&mut ctrl);
     ctrl.set_focused(false);
     assert!(ctrl.sink().last_sent.is_silent());
@@ -268,19 +111,15 @@ fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
     assert!(ctrl.update(&s, 0.02).is_silent());
     ctrl.sink_mut().connected = true;
     active(&mut ctrl);
-    ctrl.set_triggers(SkiControls::TwoFeet, false, 0.);
+    ctrl.set_triggers(0.);
     let grip = ctrl.update(&s, 0.02);
     assert_eq!(grip.triggers, [Loose; 2]);
     assert!(grip.mean() > 0.);
     ctrl.set_paused(true);
     ctrl.set_paused(false);
     assert_eq!(ctrl.update(&s, 0.02).triggers, [Loose; 2]);
-    ctrl.set_triggers(SkiControls::Classic, false, 1.);
-    assert!(matches!(
-        ctrl.update(&s, 0.02).triggers,
-        [Shake(..), Firm(_)]
-    ));
-    ctrl.set_triggers(SkiControls::TriggerTurns, true, 1.);
+    ctrl.set_triggers(1.);
+    active(&mut ctrl);
     ctrl.set_strength(0.);
     assert!(ctrl.sink().last_sent.is_silent());
     ctrl.set_strength(0.5);
@@ -384,7 +223,7 @@ fn a_carve_cannot_keep_buzzing_through_pause_map_and_title() {
         },
         HapticsConfig::default(),
     );
-    ctrl.set_triggers(SkiControls::TwoFeet, false, 1.);
+    ctrl.set_triggers(1.);
     let ski = base_ski(SurfaceKind::Ice, 0.96);
     let mut s = snap_with_skis(ski, ski, 20.);
     s.skis[1].slip_speed = 5.;
@@ -513,5 +352,100 @@ fn glide_along_the_groomer_is_quiet_until_the_skis_cross_the_ribs() {
         }
         let f = mix.step(&straight, dt, &cfg, None);
         assert!(f.left.high < 0.005 && f.right.high < 0.005);
+    }
+}
+
+#[test]
+fn a_fall_only_pulses_on_impact() {
+    let cfg = HapticsConfig::default();
+    let ski = base_ski(SurfaceKind::Powder, 0.1);
+    for hz in [30, 60, 240] {
+        let dt = 1. / hz as f32;
+        let mut mix = HapticMix::new();
+        let mut snap = snap_with_skis(ski, ski, 20.);
+        let read = |mix: &mut HapticMix, s: &Snapshot| mix.step(s, dt, &cfg, Some(1.));
+        snap.events = vec![SimEvent::Landing { speed: 6. }];
+        assert!(!read(&mut mix, &snap).is_silent());
+        snap.mode = SkierMode::Crashed;
+        snap.events = vec![
+            SimEvent::Crash { energy: 8000. },
+            SimEvent::BindingRelease { ski: 0 },
+        ];
+        assert!(read(&mut mix, &snap).is_silent());
+        snap.events.clear();
+        for i in 0..hz {
+            snap.time += f64::from(dt);
+            snap.velocity =
+                DVec3::Z * 20. - DVec3::Y * if i < hz / 2 { snap.time * 9.8 } else { 0. };
+            assert!(read(&mut mix, &snap).is_silent());
+        }
+        let mut peak = 0.;
+        for event in [
+            SimEvent::BodyImpact {
+                position: snap.com,
+                speed: 3.,
+            },
+            SimEvent::ObstacleHit {
+                position: snap.com,
+                speed: 9.,
+                rock: true,
+            },
+            SimEvent::BodyImpact {
+                position: snap.com,
+                speed: 19.,
+            },
+        ] {
+            snap.events.push(event);
+            let hit = read(&mut mix, &snap);
+            assert!(hit.mean() > peak);
+            peak = hit.mean();
+            snap.events.clear();
+            for i in 1..=hz / 4 {
+                let frame = read(&mut mix, &snap);
+                if i as f32 * dt >= 0.07 {
+                    assert!(frame.is_silent(), "{hz} Hz, frame {i}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_water_entry_takes_precedence_over_a_blow_on_the_bottom() {
+    let cfg = HapticsConfig::default();
+    let ski = base_ski(SurfaceKind::Powder, 0.1);
+    let mut s = snap_with_skis(ski, ski, 10.);
+    s.mode = SkierMode::Crashed;
+    let splash = SimEvent::WaterEntry {
+        position: s.com,
+        velocity: -DVec3::Y * 5.,
+        depth: 4.,
+        flat: 0.5,
+    };
+    let bottom = SimEvent::BodyImpact {
+        position: s.com + DVec3::X,
+        speed: 25.,
+    };
+    for pair in [[splash, bottom], [bottom, splash]] {
+        let mut m = HapticMix::new();
+        s.events = pair.to_vec();
+        let hit = m.step(&s, 0.01, &cfg, Some(1.));
+        assert_eq!(hit.left, hit.right);
+        assert_eq!(hit.left.low, 0.5 * cfg.impacts.body_impact_low);
+        assert_eq!(hit.left.high, 0.15 * cfg.impacts.body_impact_high);
+        s.events.clear();
+        for tick in 1..50 {
+            if tick == 10 || tick == 41 {
+                s.events.push(bottom);
+            }
+            let pulse = m.step(&s, 0.01, &cfg, Some(1.));
+            s.events.clear();
+            if tick == 25 {
+                assert!(!pulse.is_silent());
+            }
+            if tick >= 40 {
+                assert!(pulse.is_silent());
+            }
+        }
     }
 }

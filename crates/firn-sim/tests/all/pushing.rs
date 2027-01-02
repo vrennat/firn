@@ -59,6 +59,138 @@ fn pushing(
     (speeds, strokes)
 }
 
+#[test]
+fn a_held_brake_stops_on_the_flat_until_the_next_push() {
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+    for snow in [
+        SnowPreset::FirmGroomed,
+        SnowPreset::Crust,
+        SnowPreset::SettledPowder,
+    ] {
+        let hill = Plane::preset(0., snow);
+        let mut sim = stand(&hill, 2., SkiPreset::AllMountain);
+        for _ in 0..3500 {
+            sim.step(&hill, &brake);
+        }
+        let at = sim.snapshot().com;
+        assert!(at.z > 0.5);
+        for _ in 0..1000 {
+            sim.step(&hill, &brake);
+            let s = sim.snapshot();
+            assert!((s.com - at).with_y(0.).length() < 1e-8, "{snow:?}");
+            assert!(s.velocity.with_y(0.).length() < 1e-8, "{snow:?}");
+        }
+        let (speed, _) = pushing(&mut sim, &hill, 2, |_| true);
+        assert!(speed[1] > 0.5, "{snow:?} {speed:?}");
+    }
+}
+
+#[test]
+fn a_full_brake_holds_on_a_runout_wherever_the_skis_point() {
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+    for (snow, heading) in [
+        (SnowPreset::Crust, DVec3::Z),
+        (SnowPreset::FirmGroomed, DVec3::X),
+        (SnowPreset::ColdPowder, (DVec3::Z - DVec3::X).normalize()),
+        (SnowPreset::SettledPowder, -DVec3::Z),
+    ] {
+        let hill = Plane::preset(8., snow);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading,
+                speed: 3.,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        for _ in 0..3000 {
+            sim.step(&hill, &brake);
+        }
+        let at = sim.snapshot().com;
+        for _ in 0..1000 {
+            sim.step(&hill, &brake);
+            let s = sim.snapshot();
+            assert!((s.com - at).with_y(0.).length() < 1e-8, "{snow:?}");
+            assert!(s.velocity.with_y(0.).length() < 1e-8, "{snow:?}");
+        }
+        if heading == DVec3::Z {
+            for _ in 0..1500 {
+                sim.step(&hill, &InputFrame::default());
+            }
+            assert!(sim.snapshot().velocity.z > 0.1);
+        }
+    }
+}
+
+#[test]
+fn a_full_brake_sets_both_edges_across_a_steep_slope() {
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+    for (snow, heading, holds) in [
+        (SnowPreset::ColdPowder, DVec3::X, true),
+        (SnowPreset::ColdPowder, -DVec3::X, true),
+        (SnowPreset::FirmGroomed, DVec3::X, true),
+        (SnowPreset::Crust, -DVec3::X, true),
+        (SnowPreset::Ice, DVec3::X, false),
+        (SnowPreset::ColdPowder, DVec3::Z, false),
+    ] {
+        // On this ice the static edge holds at 31 degrees but slips at 39.
+        let pitch = if snow == SnowPreset::Ice { 39. } else { 31.4 };
+        let hill = Plane::preset(pitch, snow);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading,
+                speed: 0.,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        for _ in 0..3000 {
+            sim.step(&hill, &brake);
+        }
+        let at = sim.snapshot().com;
+        for _ in 0..1000 {
+            sim.step(&hill, &brake);
+        }
+        let movement = (sim.snapshot().com - at).with_y(0.).length();
+        assert_eq!(movement < 0.01, holds, "{snow:?} {heading:?} {movement}");
+        if holds {
+            let at = sim.snapshot().com;
+            for _ in 0..1000 {
+                sim.step(&hill, &InputFrame::default());
+            }
+            assert!((sim.snapshot().com - at).with_y(0.).length() > 0.1);
+        }
+    }
+}
+
+#[test]
+fn on_ice_a_stop_needs_enough_purchase_to_stay_put() {
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+    for pitch in [4., 8.] {
+        let hill = Plane::preset(pitch, SnowPreset::Ice);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::X,
+                speed: 2.,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        for _ in 0..4000 {
+            sim.step(&hill, &brake);
+        }
+        let slide = sim.snapshot().velocity.with_y(0.).length();
+        if pitch == 4. {
+            assert!(slide < 1e-8, "{slide}");
+        } else {
+            assert!(slide > 0.5, "{slide}");
+        }
+    }
+}
+
 /// Holding the button has to get a skier moving wherever a run can end.
 #[test]
 fn holding_the_button_gets_you_across_the_flat() {

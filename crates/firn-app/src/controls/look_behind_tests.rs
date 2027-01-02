@@ -4,6 +4,7 @@ use crate::{
     game::{GameSession, Screen, UiCommand},
     settings::CameraPreset,
 };
+use firn_sim::sim::{Sim, Spawn};
 use glam::DVec3;
 
 const DT: f64 = 1. / 60.;
@@ -30,11 +31,7 @@ fn step(c: &mut Controls, g: &mut GameSession, pad: PadSnapshot) -> MenuActions 
 
 #[test]
 fn clicking_does_not_change_turns_pop_grabs_or_manual_look() {
-    for layout in [
-        SkiControls::Classic,
-        SkiControls::TriggerTurns,
-        SkiControls::TwoFeet,
-    ] {
+    for layout in [SkiControls::Classic, SkiControls::Advanced] {
         let mut held = test_controls(HashSet::new());
         let mut plain = test_controls(HashSet::new());
         for (aloft, ry, lb) in [
@@ -106,11 +103,53 @@ fn every_lens_cuts_both_ways_and_resumes_the_moving_camera() {
                 assert!(view.direction.dot(travel) < -0.8, "{preset:?}");
                 assert!(view.eye.y > g.ride.hill.height(view.eye.x, view.eye.z));
                 assert_eq!(view.roll, 0.);
+                if matches!(mode, Mode::Chase | Mode::Action | Mode::Drone | Mode::Ski) {
+                    let distance = view.eye.distance(at);
+                    let front = forward.eye.distance(at);
+                    assert!(
+                        (distance - front).abs() < 0.3,
+                        "{preset:?} {distance} vs {front}"
+                    );
+                    assert!((view.eye - at).dot(travel) > 1., "{preset:?}");
+                    let (u, v) = view.project_uv(at, 16. / 9.).unwrap();
+                    assert!(
+                        (0.04..0.96).contains(&u) && (0.04..0.96).contains(&v),
+                        "{preset:?} {u} {v}"
+                    );
+                }
                 let (u, v) = view
                     .project_uv(at - travel * 8. + DVec3::Y * 1.4, 16. / 9.)
                     .unwrap();
                 assert!((0.1..0.9).contains(&u) && (0.1..0.9).contains(&v));
-                assert!(view.project_uv(at + travel * 8., 16. / 9.).is_none());
+                let ahead = if mode == Mode::Drone {
+                    // A follower beyond the arm still fits from boots to helmet.
+                    let reach = (view.eye - at).dot(travel);
+                    assert!((8. ..12.).contains(&reach), "Drone reach {reach}");
+                    let p = at - travel * 12.;
+                    let spawn = Spawn {
+                        x: p.x,
+                        z: p.z,
+                        heading: travel,
+                        speed: 8.,
+                    };
+                    let follower = Sim::new(&*g.ride.hill, spawn, Default::default());
+                    let s = follower.snapshot();
+                    let head = s.upper.p + s.upper.up() * 0.46;
+                    for point in [s.boots[0].p, s.boots[1].p, head] {
+                        let (u, v) = view.project_uv(point, 16. / 9.).unwrap();
+                        assert!((0.1..0.9).contains(&u) && (0.1..0.9).contains(&v));
+                    }
+                    // The 8 m point is between the skier and the Drone.
+                    reach
+                } else {
+                    8.
+                };
+                let under = view.project_uv(at + travel * ahead, 16. / 9.);
+                assert!(
+                    under.is_none_or(|(u, v)| !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v)),
+                    "{preset:?} {under:?}"
+                );
+                assert!(view.project_uv(at + travel * 12., 16. / 9.).is_none());
             } else {
                 assert_eq!(view.eye, forward.eye);
                 assert_eq!(view.direction, forward.direction);
@@ -143,7 +182,7 @@ fn held_click_cannot_leak_through_pause_map_photo_or_replay() {
         g.apply_command(command);
         assert_ne!(g.screen, Screen::Skiing);
         let actions = step(&mut c, &mut g, held);
-        assert!(!actions.map_start && !g.playback.exporting());
+        assert!(!actions.action_g && !g.replay.playback.exporting());
         if g.screen == Screen::Pause {
             c.key_event(KeyV, true);
             step(&mut c, &mut g, held);
@@ -160,8 +199,8 @@ fn held_click_cannot_leak_through_pause_map_photo_or_replay() {
     }
     g.apply_command(UiCommand::EnterReplay);
     step(&mut c, &mut g, idle);
-    assert!(step(&mut c, &mut g, held).map_start);
-    assert!(g.playback.exporting());
+    assert!(step(&mut c, &mut g, held).action_g);
+    assert!(g.replay.playback.exporting());
 }
 
 #[test]

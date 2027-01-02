@@ -1,24 +1,10 @@
 //! Private pairs and a separate public mountain. The game never waits
 //! for a handshake or socket shutdown. The network thread keeps talking to
 //! the room while a player switches windows to send the code.
-#[cfg(all(not(feature = "grpc"), target_os = "macos"))]
-mod macos;
-#[cfg(all(not(feature = "grpc"), target_os = "windows"))]
-mod windows;
-#[cfg(all(not(feature = "grpc"), target_os = "macos"))]
-use macos::Socket;
-#[cfg(all(not(feature = "grpc"), target_os = "windows"))]
-use windows::Socket;
-
-#[cfg(feature = "grpc")]
 mod group;
-#[cfg(feature = "grpc")]
 mod grpc;
-#[cfg(feature = "grpc")]
 mod guest;
-#[cfg(feature = "grpc")]
 mod mountain;
-#[cfg(feature = "grpc")]
 use grpc::Socket;
 
 use super::{
@@ -48,7 +34,6 @@ const POLL: Duration = Duration::from_millis(3);
 /// Outstanding packets on a private connection.
 const RELAY_WINDOW: usize = 256;
 /// Public room for 15 other skiers plus arrivals, leaves and PINGs.
-#[cfg(feature = "grpc")]
 const PUBLIC_WINDOW: usize = 512;
 /// Frames the game can hand off while the network thread is busy.
 const OUTBOX: usize = 64;
@@ -56,7 +41,6 @@ static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 /// Only the headless host owns the entire process. After dropping its room,
 /// let the worker send END and flush before the CLI exits. Never wait in Drop.
-#[cfg(feature = "grpc")]
 pub(super) fn drain_robot_host() {
     let until = Instant::now() + Duration::from_secs(3);
     while WORKERS.load(Relaxed) != 0 && Instant::now() < until {
@@ -69,16 +53,12 @@ enum Packet {
     Text(String),
     Binary(Vec<u8>),
     /// Local end marker. Never decoded from a relay control string.
-    #[cfg(feature = "grpc")]
     Unavailable,
 }
 
 enum Notice {
-    #[cfg(feature = "grpc")]
     Rejoining(SyncSender<Vec<u8>>),
-    #[cfg(feature = "grpc")]
     Seat(u8),
-    #[cfg(feature = "grpc")]
     Public(Vec<u8>),
     Invitation(Invite),
     Game(Event),
@@ -88,11 +68,8 @@ enum Notice {
 struct State {
     stop: AtomicBool,
     sent: AtomicU64,
-    #[cfg(feature = "grpc")]
     pair: std::sync::OnceLock<std::sync::Mutex<group::Inbox>>,
-    #[cfg(feature = "grpc")]
     public_pending: AtomicUsize,
-    #[cfg(feature = "grpc")]
     discard_until_rejoin: AtomicBool,
 }
 
@@ -113,27 +90,17 @@ impl Drop for Worker {
 }
 
 impl Room {
-    #[cfg(feature = "grpc")]
     pub(super) fn join(code: Invite) -> Result<Self, String> {
         Self::start(1, move |_, _, state, worker| {
             guest::run(&code, state, worker)
         })
     }
 
-    #[cfg(not(feature = "grpc"))]
-    pub(super) fn open(code: Option<Invite>) -> Result<Self, String> {
-        Self::start(RELAY_WINDOW, move |outgoing, notify, state, worker| {
-            run(code, outgoing, notify, state, worker)
-        })
-    }
-
-    #[cfg(feature = "grpc")]
     pub(super) fn group() -> Result<Self, String> {
         // Only the invitation and terminal failure outlive a guest.
         Self::start(2, group::run)
     }
 
-    #[cfg(feature = "grpc")]
     pub(super) fn shared() -> Result<Self, String> {
         Self::start(PUBLIC_WINDOW, mountain::run)
     }
@@ -199,7 +166,6 @@ impl Link for Room {
     }
 
     fn invitation(&self) -> Option<&str> {
-        #[cfg(feature = "grpc")]
         if let Some(inbox) = self.state.pair.get()
             && (self.open
                 || !inbox
@@ -214,7 +180,6 @@ impl Link for Room {
     fn next(&mut self) -> Option<Event> {
         while !self.state.stop.load(Relaxed) {
             match self.receive.try_recv() {
-                #[cfg(feature = "grpc")]
                 Ok(Notice::Rejoining(post)) => {
                     self.state.discard_until_rejoin.store(false, Relaxed);
                     self.post = post;
@@ -222,7 +187,6 @@ impl Link for Room {
                     self.open = false;
                     return Some(Event::Rejoining);
                 }
-                #[cfg(feature = "grpc")]
                 Ok(Notice::Seat(seat)) => {
                     if self.state.discard_until_rejoin.load(Relaxed) {
                         continue;
@@ -231,7 +195,6 @@ impl Link for Room {
                     self.open = true;
                     return Some(Event::Opened);
                 }
-                #[cfg(feature = "grpc")]
                 Ok(Notice::Public(data)) => {
                     self.state.public_pending.fetch_sub(1, Relaxed);
                     if self.state.discard_until_rejoin.load(Relaxed) {
@@ -250,7 +213,6 @@ impl Link for Room {
                     return Some(event);
                 }
                 Err(TryRecvError::Empty) => {
-                    #[cfg(feature = "grpc")]
                     if let Some(inbox) = self.state.pair.get() {
                         return inbox.try_lock().ok()?.next(&mut self.open, &mut self.post);
                     }
@@ -344,14 +306,6 @@ impl Session {
         }
         let mut ack = false;
         let notice = match (self.phase, packet) {
-            #[cfg(not(feature = "grpc"))]
-            (Phase::Host, Packet::Text(s)) => {
-                let raw = s.strip_prefix("INVITE ").ok_or(UNAVAILABLE)?;
-                let code = issued(raw)?;
-                self.phase = Phase::Waiting;
-                self.until = now + Duration::from_secs(120);
-                Notice::Invitation(code)
-            }
             (Phase::Joining | Phase::Waiting, Packet::Text(s)) if s == "PAIRED" => {
                 self.phase = Phase::Paired;
                 self.until = now + Duration::from_secs(65);
@@ -454,53 +408,6 @@ impl Outbox {
     }
 }
 
-#[cfg(not(feature = "grpc"))]
-fn run(
-    code: Option<Invite>,
-    outgoing: &Receiver<Vec<u8>>,
-    notify: &SyncSender<Notice>,
-    state: &State,
-    _worker: &Arc<Worker>,
-) -> &'static str {
-    let mut session = Session::new(code.is_some(), Instant::now());
-    let Ok(mut socket) = Socket::connect(HOST, code.as_ref().map(|s| s.0.as_str())) else {
-        return session.failure();
-    };
-    drop(code);
-    let mut outbox = Outbox::default();
-    while !state.stop.load(Relaxed) && session.accepts(Instant::now()) {
-        let pending = match socket.read() {
-            Ok(Some(packet)) => {
-                match session.accept(packet, Instant::now(), notify) {
-                    Ok(true) => {
-                        if socket.send(Packet::Text("ACK".into())).is_err() {
-                            return LOST;
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(reason) => return reason,
-                }
-                true
-            }
-            Ok(None) => false,
-            Err(()) => return session.failure(),
-        };
-        if session.phase == Phase::Paired {
-            match outbox.forward(outgoing, Instant::now(), state, |p| {
-                socket.send(p).map(|()| true)
-            }) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(reason) => return reason,
-            }
-        }
-        if !pending {
-            thread::sleep(POLL);
-        }
-    }
-    session.failure()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,54 +433,6 @@ mod tests {
         ] {
             assert!(Way::internet_join(bad).is_err());
         }
-    }
-
-    #[cfg(not(feature = "grpc"))]
-    #[test]
-    fn invite_clears_on_pair_and_closure_cannot_reconnect() {
-        let (notify, receive) = sync_channel(8);
-        let (post, _outgoing) = sync_channel(4);
-        let mut room = Room {
-            state: Arc::default(),
-            receive,
-            post,
-            code: None,
-            seat: None,
-            open: false,
-        };
-        let now = Instant::now();
-        let mut session = Session::new(false, now);
-        let code = "b1".repeat(16);
-        assert_eq!(
-            session.accept(Packet::Text(format!("INVITE {code}")), now, &notify),
-            Ok(false)
-        );
-        assert_eq!(room.next(), None);
-        assert_eq!(room.invitation(), Some(code.as_str()));
-        assert!(!session.accepts(now + Duration::from_secs(120)));
-        assert_eq!(
-            session.accept(Packet::Text("PAIRED".into()), now, &notify),
-            Ok(false)
-        );
-        assert_eq!(room.next(), Some(Event::Opened));
-        assert_eq!(room.invitation(), None);
-        // While the host is switching back from a chat app the network still runs.
-        let later = now + Duration::from_secs(45);
-        assert_eq!(
-            session.accept(Packet::Binary(hello()), later, &notify),
-            Ok(true)
-        );
-        assert_eq!(room.next(), Some(Event::Message(hello())));
-        assert!(session.accepts(later + Duration::from_secs(2)));
-        assert!(!session.accepts(later + Duration::from_secs(13)));
-        notify
-            .try_send(Notice::Game(Event::Failed(LOST)))
-            .ok()
-            .unwrap();
-        notify.try_send(Notice::Game(Event::Opened)).ok().unwrap();
-        assert_eq!(room.next(), Some(Event::Failed(LOST)));
-        assert_eq!(room.next(), None);
-        assert!(!room.open);
     }
 
     #[test]

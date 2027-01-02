@@ -3,18 +3,12 @@
 use super::{Cancel, Recording};
 use bytes::Bytes;
 use http::{Request, Response, StatusCode, Version, header};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpStream, lookup_host},
     runtime::Builder,
     time::timeout,
 };
-use tokio_rustls::{
-    TlsConnector,
-    rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::ServerName},
-};
-
 const HOST: &str = "firn-music.vrennat.com";
 const OPEN: Duration = Duration::from_secs(8);
 const IDLE: Duration = Duration::from_secs(6);
@@ -25,7 +19,7 @@ pub(super) fn download(entry: &Recording, cancel: &Cancel) -> Option<Vec<u8>> {
     let result = runtime.block_on(async {
         let get = async {
             let opening = async {
-                let tls = connect().await?;
+                let tls = crate::net::https::connect(HOST).await?;
                 cancel.check().ok()?;
                 request(tls, entry).await
             };
@@ -37,32 +31,6 @@ pub(super) fn download(entry: &Recording, cancel: &Cancel) -> Option<Vec<u8>> {
     // The system resolver may still be in a blocking lookup after timeout.
     runtime.shutdown_background();
     result
-}
-
-async fn connect() -> Option<impl AsyncRead + AsyncWrite + Unpin + Send + 'static> {
-    let addresses = lookup_host((HOST, 443)).await.ok()?;
-    let mut tcp = None;
-    for address in addresses {
-        if let Ok(Ok(stream)) =
-            timeout(Duration::from_millis(1200), TcpStream::connect(address)).await
-        {
-            tcp = Some(stream);
-            break;
-        }
-    }
-    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .ok()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec()];
-    let name = ServerName::try_from(HOST).ok()?;
-    let tls = TlsConnector::from(Arc::new(config))
-        .connect(name, tcp?)
-        .await
-        .ok()?;
-    (tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice())).then_some(tls)
 }
 
 async fn request(

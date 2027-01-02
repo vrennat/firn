@@ -10,8 +10,14 @@ use egui::Painter;
 use glam::DVec2;
 
 mod ink;
+mod near;
+pub(super) use near::draw as minimap;
 mod key;
 mod relief;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use relief::prepare_chart;
+mod stretch;
+use stretch::steepest;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
@@ -101,7 +107,7 @@ pub(super) fn bearing(ctx: &egui::Context, theme: &UiTheme, g: &GameSession, s: 
     let side = d.rot90();
     let anchor = at - d * 24. * s;
     let text = p.layout_no_wrap(
-        g.settings.units.distance_text(dist),
+        g.settings.ui.units.distance_text(dist),
         FontId::proportional(14. * s),
         ink::MARK,
     );
@@ -147,16 +153,14 @@ pub(super) fn draw(
         key.left_bottom() - vec2(24. * s, 0.),
     );
     let sheet = relief::sheet(ctx, game);
-    let view = Projection::fit(
-        room,
-        &sheet.model,
-        game.map.centre,
-        game.map.zoom,
-        game.map.turn,
-    );
+    let (centre, zoom) = game
+        .map
+        .ascent
+        .map_or((game.map.centre, game.map.zoom), |ride| ride.framing());
+    let view = Projection::fit(room, &sheet.model, centre, zoom, game.map.turn);
     let paint = p.with_clip_rect(room);
     view.paint(&paint, sheet.texture.id());
-    let mut cmd = if let Some(hit) = ink::paint(&paint, game, &view, s) {
+    let mut cmd = if let Some(hit) = ink::paint(&paint, game, &view, s, theme.accent_warm()) {
         hit
     } else if game.confirm.is_none() && game.map.ascent.is_none() {
         pointer(ctx, room, &mut game.map, &sheet.model, &view)
@@ -225,7 +229,7 @@ pub(super) fn draw(
         };
         actions.push((PromptGlyph::Confirm, label, start));
     } else {
-        actions.push((PromptGlyph::Confirm, mark, UiCommand::MapMark));
+        actions.push((PromptGlyph::MapMark, mark, UiCommand::MapMark));
     }
     if game.can_set_up_run() {
         actions.push((PromptGlyph::ActionX, "Run setup", UiCommand::GoOverview));

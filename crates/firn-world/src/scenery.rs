@@ -2,6 +2,18 @@
 //! crags, huts, lifts, birds. A place lists it under `scenery`, by rule or one
 //! by one. `docs/scenery.md` explains how.
 mod contact;
+pub mod dock;
+mod groomer;
+pub mod head;
+pub mod hut;
+mod night;
+mod outcrop;
+pub mod perch;
+mod towers;
+pub mod trunk;
+pub use night::tiller_path;
+pub mod granite;
+pub mod rocks;
 pub use contact::{FallenLog, SIGN_BOARDS, fallen_log, lumps, scree};
 
 use crate::{
@@ -12,13 +24,31 @@ use crate::{
 use firn_sim::{
     math::{Pcg32, cos, hypot, lerp, sin, smoothstep},
     snow::SnowPreset,
-    terrain::{Contact, Obstacle, ObstacleKind, Terrain},
+    terrain::{Contact, Obstacle, ObstacleKind, SurfacePoint, Terrain},
 };
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
+/// Height and pitch of the snow on The Perch, in model coordinates.
+/// A curved toe joins the straight takeoff without a step.
+pub fn perch_cap(x: f64) -> (f64, f64) {
+    let run = (1.5 - x).max(0.);
+    let t = run.min(0.6);
+    // Bury the toe in the approach. The bed at this end sits just
+    // below the foot at the centre of the stone.
+    let u = (run / 0.4).min(1.);
+    let rise = 0.016 + 0.024 * smoothstep(0., 1., u);
+    (
+        rise + 0.4 * (run - t + t * t / 1.2),
+        -0.4 * t / 0.6 - 0.36 * u * (1. - u),
+    )
+}
+
 /// Plants, rocks and ice are one metre high at size 1. Things people made have
 /// their real size at size 1.
+///
+/// The number of a model seeds its shape, and its solids are fitted to that
+/// shape. Keep the numbers as they are. A gap does no harm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Model {
     // Plants.
@@ -31,14 +61,13 @@ pub enum Model {
     OldPine,
     Birch,
     Log,
-    Stump,
     // Rock and ice.
-    Crag,
+    Crag = 10,
     Fin,
     Needle,
     Chalk,
-    Lava,
-    Icefall,
+    PerchRock,
+    Icefall = 15,
     Serac,
     // Shelter.
     Hut,
@@ -48,27 +77,28 @@ pub enum Model {
     Chalet,
     Church,
     // Signs of people.
-    Bell,
-    Mast,
+    Mast = 24,
     Cairn,
     Cross,
     Sign,
     Pole,
     Lantern,
     PaperLantern,
-    SnowBridge,
-    SlatFence,
-    Footbridge,
     // Lifts.
-    Station,
-    Pylon,
-    Chair,
-    FallenChair,
-    GondolaTower,
+    Station = 34,
+    Chair = 36,
+    GondolaTower = 38,
     Cabin,
     /// A few lumps that the wind broke out of the crust.
     Lumps,
     Floodlight,
+    Groomer,
+    WestDock,
+    EastDock,
+    Icehouse,
+    Sugarhouse,
+    Crowbar,
+    CrowbarHut,
 }
 
 /// A part of a model that stops a skier, in units of the model.
@@ -81,6 +111,14 @@ pub enum Solid {
 }
 
 impl Model {
+    /// Two boarding decks flanking a through lane on snow.
+    pub fn has_platforms(self) -> bool {
+        matches!(
+            self,
+            Self::WestDock | Self::EastDock | Self::Icehouse | Self::Sugarhouse | Self::Crowbar
+        )
+    }
+
     pub const ALL: [Self; 42] = {
         use Model::*;
         [
@@ -93,12 +131,11 @@ impl Model {
             OldPine,
             Birch,
             Log,
-            Stump,
             Crag,
             Fin,
             Needle,
             Chalk,
-            Lava,
+            PerchRock,
             Icefall,
             Serac,
             Hut,
@@ -107,7 +144,6 @@ impl Model {
             Barn,
             Chalet,
             Church,
-            Bell,
             Mast,
             Cairn,
             Cross,
@@ -115,30 +151,40 @@ impl Model {
             Pole,
             Lantern,
             PaperLantern,
-            SnowBridge,
-            SlatFence,
-            Footbridge,
             Station,
-            Pylon,
             Chair,
-            FallenChair,
             GondolaTower,
             Cabin,
             Lumps,
             Floodlight,
+            Groomer,
+            WestDock,
+            EastDock,
+            Icehouse,
+            Sugarhouse,
+            Crowbar,
+            CrowbarHut,
         ]
     };
+    /// The leaning block on the second serac turns a square corner
+    /// out past the round centre, most visibly where it meets a
+    /// steep slope. The other mesh turns that corner inwards.
+    pub fn serac_toe(self, variant: u32) -> Option<Solid> {
+        (self == Self::Serac && variant % 2 == 1).then_some(Solid::Ball(0.517, 0., 0.173, 0.118))
+    }
+
     /// Static solids. The forest, yielding props and lift carriers have their own shapes.
+    /// For the jagged rocks this is only the room they need. What is hit is [`rocks::balls`].
     pub fn solids(self) -> &'static [Solid] {
         use Solid::{Ball, Post};
         match self {
             // A fir is an ordinary tree. The rest of this row bends or crumbles.
             Self::Fir | Self::Sapling | Self::Bush | Self::Straw | Self::Pole | Self::Lumps => &[],
-            Self::Chair | Self::Cabin => &[],
+            Self::Chair | Self::Cabin | Self::Groomer => &[],
             Self::Dwarf => &[Post(0., 0., 0.08, 0.75)],
             Self::Snag => &[Post(0., 0., 0.045, 0.9)],
-            Self::OldPine => &[Post(0., 0., 0.035, 0.8)],
-            Self::Birch => &[Post(0., 0., 0.016, 0.9)],
+            Self::OldPine => &[Post(0., 0., 0.035, trunk::ELBOW)],
+            Self::Birch => &[Post(0., 0., 0.016, trunk::FORK.y)],
             Self::Log => &[
                 Ball(-3.2, 0.25, 0., 0.33),
                 Ball(-2.4, 0.25, 0., 0.33),
@@ -150,8 +196,7 @@ impl Model {
                 Ball(2.4, 0.25, 0., 0.33),
                 Ball(3.2, 0.25, 0., 0.33),
             ],
-            Self::Stump => &[Post(0., 0., 0.34, 0.6)],
-            Self::Crag | Self::Lava => &[
+            Self::Crag => &[
                 Ball(-0.42, 0.22, 0., 0.46),
                 Ball(0.42, 0.22, 0., 0.46),
                 Ball(0., 0.3, 0., 0.56),
@@ -181,26 +226,21 @@ impl Model {
                 Ball(0., 0.78, 0., 0.105),
                 Ball(0., 0.93, 0., 0.08),
             ],
+            // The slab has the same triangular walls as the mesh.
+            Self::PerchRock => &[],
+            // Each spring sits on a wider pedestal with the same centre
+            // in plan. The pedestals overlap across both notches.
             Self::Icefall => &[
-                // The frozen columns bow out in front of the rock, up to
-                // z = .47 at the centre. stand() extends each down to snow.
-                Ball(-0.64, 0.68, 0.17, 0.19),
-                Ball(-0.43, 0.72, 0.23, 0.20),
-                Ball(-0.22, 0.74, 0.26, 0.21),
-                Ball(0., 0.74, 0.27, 0.21),
-                Ball(0.22, 0.74, 0.26, 0.21),
-                Ball(0.43, 0.72, 0.23, 0.20),
-                Ball(0.64, 0.68, 0.17, 0.19),
-                Ball(-0.68, 0.1, 0., 0.24),
-                Ball(-0.34, 0.1, 0., 0.27),
-                Ball(0., 0.1, 0., 0.28),
-                Ball(0.34, 0.1, 0., 0.27),
-                Ball(0.68, 0.1, 0., 0.24),
-                Ball(-1., 0.05, -0.12, 0.25),
-                Ball(1., 0.05, -0.12, 0.25),
-                Ball(-0.5, 0.1, -0.45, 0.36),
-                Ball(0.2, 0.1, -0.48, 0.4),
-                Ball(0.72, 0.05, -0.44, 0.32),
+                Ball(-0.54, 0.48, 0.025, 0.32),
+                Ball(-0.06, 0.58, 0.025, 0.39),
+                Ball(0.46, 0.455, 0.025, 0.31),
+                Ball(-0.54, 0.15, 0.025, 0.355),
+                Ball(-0.06, 0.16, 0.025, 0.4),
+                Ball(0.46, 0.15, 0.025, 0.36),
+                Ball(-0.96, 0.11, -0.11, 0.285),
+                Ball(0.94, 0.145, -0.085, 0.309),
+                Ball(0.095, 0.115, -0.396, 0.4),
+                Ball(0.766, 0.165, -0.37, 0.35),
             ],
             // The tower, the block that leans on it, and the two low ones.
             Self::Serac => &[
@@ -250,12 +290,6 @@ impl Model {
                 Post(3., 0., 3.1, 8.),
                 Post(5.6, 0., 3., 8.),
             ],
-            Self::Bell => &[
-                Post(-1.45, 0., 0.24, 4.6),
-                Post(1.45, 0., 0.24, 4.6),
-                Ball(-1.45, 0., 0., 0.85),
-                Ball(1.45, 0., 0., 0.85),
-            ],
             // Lattice tower and the equipment shed next to it.
             Self::Mast => &[Post(0., 0., 0.95, 30.), Post(2.2, -1.8, 1.12, 2.45)],
             Self::Cairn => &[Ball(0., 0.2, 0., 0.7), Ball(0., 0.9, 0., 0.45)],
@@ -263,50 +297,34 @@ impl Model {
             Self::Sign => &[Post(0., 0., 0.075, 2.8)],
             Self::Lantern => &[Post(0., 0., 0.085, 2.9)],
             Self::PaperLantern => &[Post(0., 0., 0.05, 1.9)],
-            Self::SnowBridge => &[
-                Post(-1.7, 0., 0.3, 3.),
-                Post(-0.85, 0., 0.3, 3.),
-                Post(0., 0., 0.3, 3.),
-                Post(0.85, 0., 0.3, 3.),
-                Post(1.7, 0., 0.3, 3.),
-            ],
-            Self::SlatFence => &[
-                Post(-1.4, 0., 0.12, 1.4),
-                Post(-0.7, 0., 0.12, 1.4),
-                Post(0., 0., 0.12, 1.4),
-                Post(0.7, 0., 0.12, 1.4),
-                Post(1.4, 0., 0.12, 1.4),
-            ],
-            Self::Footbridge => &[
-                Ball(-5.6, 0.3, 0., 1.1),
-                Ball(-3.8, 0.8, 0., 1.),
-                Ball(-1.9, 1.05, 0., 1.),
-                Ball(0., 1.15, 0., 1.),
-                Ball(1.9, 1.05, 0., 1.),
-                Ball(3.8, 0.8, 0., 1.),
-                Ball(5.6, 0.3, 0., 1.1),
-            ],
+            Self::WestDock => &dock::POSTS,
+            Self::EastDock | Self::Icehouse | Self::Sugarhouse | Self::Crowbar => &head::POSTS,
+            Self::CrowbarHut => &[],
             Self::Station => &[
-                Post(-2.4, -2.6, 0.35, 6.),
-                Post(2.4, -2.6, 0.35, 6.),
-                Post(-2.4, 2.6, 0.35, 6.),
-                Post(2.4, 2.6, 0.35, 6.),
+                Post(-STATION_POST, -2.6, 0.35, 6.),
+                Post(STATION_POST, -2.6, 0.35, 6.),
+                Post(-STATION_POST, 2.6, 0.35, 6.),
+                Post(STATION_POST, 2.6, 0.35, 6.),
                 Post(3.6, -3.8, 1.7, 3.4),
             ],
-            Self::Pylon => &[Post(0., 0., 0.4, 11.)],
             Self::Floodlight => &[Post(0., 0., 0.26, 10.)],
-            Self::FallenChair => &[Ball(-0.4, 0.3, 0., 0.45), Ball(0.4, 0.3, 0., 0.45)],
             Self::GondolaTower => &[Post(0., 0., 0.75, 20.)],
         }
     }
     /// Clear ground around it, in units of the model, where no tree grows.
     fn room(self) -> f64 {
         match self {
+            Self::WestDock => dock::PAD,
+            Self::EastDock => head::EAST_DOCK.pad(),
+            Self::Icehouse => head::ICEHOUSE.pad(),
+            Self::Sugarhouse => head::SUGARHOUSE.pad(),
+            Self::Crowbar => head::CROWBAR.pad(),
+            Self::CrowbarHut => 4.5,
             Self::Refuge | Self::Church => 13.,
-            Self::Hut | Self::RimeHut | Self::Chalet | Self::Station | Self::Footbridge => 8.5,
-            Self::Barn | Self::Mast => 5.,
-            Self::Icefall => 1.6,
-            Self::Crag | Self::Lava | Self::Fin => 1.1,
+            Self::Hut | Self::RimeHut | Self::Chalet | Self::Station => 8.5,
+            Self::Barn | Self::Mast | Self::Groomer => 5.,
+            Self::Icefall | Self::PerchRock => 1.6,
+            Self::Crag | Self::Fin => 1.1,
             Self::Needle | Self::Chalk | Self::OldPine => 0.55,
             _ => {
                 if self.solids().is_empty() {
@@ -322,17 +340,18 @@ impl Model {
     pub(crate) fn foot(self) -> DVec2 {
         let (x, z) = match self {
             Self::Fir | Self::Sapling | Self::Chair | Self::Cabin => (0., 0.),
-            Self::Pylon | Self::GondolaTower => (0., 0.),
+            Self::GondolaTower => (0., 0.),
             Self::Snag | Self::OldPine | Self::Birch => (0.07, 0.07),
             Self::Sign | Self::Pole | Self::Lantern | Self::PaperLantern => (0.1, 0.1),
             Self::Floodlight => (0.26, 0.26),
+            Self::Groomer => (2.5, 4.2),
             Self::Dwarf => (0.6, 0.3),
             Self::Bush | Self::Straw => (0.28, 0.28),
             Self::Log => (4., 0.85),
-            Self::Stump => (0.72, 0.72),
-            Self::Crag | Self::Lava => (0.97, 0.67),
+            Self::Crag => (0.97, 0.67),
             Self::Fin => (0.9, 0.4),
             Self::Needle | Self::Chalk => (0.28, 0.25),
+            Self::PerchRock => (1.5, 0.36),
             Self::Icefall => (1.3, 1.27),
             Self::Serac => (0.76, 0.5),
             Self::Lumps => (5.2, 2.45),
@@ -341,24 +360,22 @@ impl Model {
             Self::Barn => (2.7, 2.),
             Self::Chalet => (4.8, 4.),
             Self::Church => (9.1, 3.2),
-            Self::Bell => (2.45, 1.),
             Self::Mast => (12., 12.),
             Self::Cairn => (1., 0.9),
             Self::Cross => (1., 1.),
-            Self::SnowBridge => (2.2, 2.2),
-            Self::SlatFence => (1.6, 0.1),
-            Self::Footbridge => (7.2, 1.4),
             Self::Station => (4.8, 5.),
-            Self::FallenChair => (0.85, 0.65),
+            Self::WestDock => (6.2, 16.),
+            Self::EastDock => head::EAST_DOCK.foot(),
+            Self::Icehouse => head::ICEHOUSE.foot(),
+            Self::Sugarhouse => head::SUGARHOUSE.foot(),
+            Self::Crowbar => head::CROWBAR.foot(),
+            Self::CrowbarHut => (2.85, 2.10),
         };
         DVec2::new(x, z)
     }
     /// Whether it lies on the slope. Everything else stands upright on it.
     pub fn lies(self) -> bool {
-        matches!(
-            self,
-            Self::Log | Self::Lumps | Self::FallenChair | Self::Dwarf
-        )
+        matches!(self, Self::Log | Self::Lumps | Self::Dwarf | Self::Groomer)
     }
     /// The mouth of its chimney, if somebody keeps a fire there.
     fn chimney(self) -> Option<DVec3> {
@@ -372,6 +389,12 @@ impl Model {
     /// Half of the level ground that is dug out for it, in units of the model.
     pub(crate) fn pad(self) -> Option<f64> {
         Some(match self {
+            Self::WestDock => dock::PAD,
+            Self::EastDock => head::EAST_DOCK.pad(),
+            Self::Icehouse => head::ICEHOUSE.pad(),
+            Self::Sugarhouse => head::SUGARHOUSE.pad(),
+            Self::Crowbar => head::CROWBAR.pad(),
+            Self::CrowbarHut => 4.5,
             Self::Refuge => 10.,
             Self::Church => 9.,
             Self::Chalet => 5.5,
@@ -408,6 +431,9 @@ pub enum Spot {
 #[serde(deny_unknown_fields)]
 pub struct Place {
     pub what: Model,
+    /// A second entrance in the uphill gable of the lodge.
+    #[serde(default)]
+    pub lift_entrance: bool,
     pub at: Spot,
     /// Which way its front looks, degrees to the right of straight down the line,
     /// or of south for a spot that is not beside a line.
@@ -486,24 +512,49 @@ pub enum Shape {
     Creek(usize, usize, usize, f64, f64, f64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LiftKind {
-    /// Rusty, still, with old chairs on it.
-    Disused,
-    /// Cabins go up on one side and down on the other.
-    Gondola,
+/// The terminal at either end is independent of the mountain and cable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Terminal {
+    #[default]
+    Station,
+    WestDock,
+    EastDock,
+    Icehouse,
+    Sugarhouse,
+    Crowbar,
 }
+
+impl Terminal {
+    pub(crate) fn model(self) -> Model {
+        match self {
+            Self::Station => Model::Station,
+            Self::WestDock => Model::WestDock,
+            Self::EastDock => Model::EastDock,
+            Self::Icehouse => Model::Icehouse,
+            Self::Sugarhouse => Model::Sugarhouse,
+            Self::Crowbar => Model::Crowbar,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lift {
-    pub kind: LiftKind,
+    #[serde(default)]
+    pub from_station: Terminal,
+    #[serde(default)]
+    pub to_station: Terminal,
     pub from: (f64, f64),
     pub to: (f64, f64),
     pub towers: usize,
+    /// Spacing along the cable and the first cabin's distance from its
+    /// station at time zero, in metres. Offset neighbouring departures.
+    #[serde(default = "usual_cabins")]
+    pub cabins: (f64, f64),
     /// Height of the rope at a tower, m.
     pub height: f64,
     /// Minimum distance from marked lines to the centre of a tower, m.
-    /// A lift over a wide piste can require more than the usual margin.
+    /// By default follow the clearing requested by each piste.
     #[serde(default)]
     pub setback: f64,
 }
@@ -519,30 +570,14 @@ pub struct Flock {
     pub birds: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Haze {
-    /// Thin and grey from a chimney.
-    Smoke,
-    /// White and thick, from warm water or a vent.
-    Steam,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Plume {
-    pub what: Haze,
-    pub at: Spot,
-    /// Metres above the snow.
-    #[serde(default)]
-    pub height: f64,
-    #[serde(default = "one")]
-    pub size: f64,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Scenery {
     pub scatter: Vec<Scatter>,
     pub places: Vec<Place>,
+    /// Vacant slots in the original shape sequence. Keep the rest of the
+    /// mountain and its collision geometry stable when removing a prop.
+    pub variant_gaps: Vec<usize>,
     pub rows: Vec<Row>,
     pub shapes: Vec<Shape>,
     /// Ellipses of worked snow, in laying order. Centre, radii along
@@ -550,7 +585,6 @@ pub struct Scenery {
     pub patches: Vec<(Spot, f64, f64, SnowPreset)>,
     pub lifts: Vec<Lift>,
     pub flocks: Vec<Flock>,
-    pub plumes: Vec<Plume>,
     /// Height of the drifts that the wind lays beside the marked lines, m.
     pub drifts: f64,
 }
@@ -621,7 +655,15 @@ impl Scenery {
             }
         }
         for l in &self.lifts {
-            if l.from == l.to || l.height <= 5. || !l.setback.is_finite() || l.setback < 0. {
+            let (spacing, lead) = l.cabins;
+            if !spacing.is_finite()
+                || spacing < 10.
+                || !(0. ..spacing).contains(&lead)
+                || l.from == l.to
+                || l.height <= 5.
+                || !l.setback.is_finite()
+                || l.setback < 0.
+            {
                 return bad(l);
             }
         }
@@ -630,13 +672,12 @@ impl Scenery {
                 return bad(f);
             }
         }
-        for p in &self.plumes {
-            if !found(&p.at) || p.size <= 0. {
-                return bad(p);
-            }
-        }
         Ok(())
     }
+}
+
+fn usual_cabins() -> (f64, f64) {
+    (74., 9.)
 }
 
 fn one() -> f64 {
@@ -691,8 +732,6 @@ impl Thing {
         }
     }
     /// A wind-bent fir that hardly reaches the chest gives way like the bushes.
-    /// another tester fell over the same one three times
-    /// (run-02ef2 at 276.8 s).
     fn brushed(&self) -> bool {
         self.model == Model::Dwarf && self.size < 2.
     }
@@ -746,68 +785,224 @@ impl Thing {
     }
 }
 
+/// Distance from the station centreline to the uprights inside the two cabin lanes.
+pub const STATION_POST: f64 = 1.7;
+
+/// Platform rails, centre and full dimensions in station space. The
+/// opening between the two uprights faces the cabin door.
+pub fn station_rails() -> impl Iterator<Item = (DVec3, DVec3)> {
+    [-1.51, 1.51].into_iter().flat_map(|x| {
+        [-1., 1.].into_iter().flat_map(move |end| {
+            [
+                (DVec3::new(x, 0.74, end * 0.84), DVec3::new(0.08, 1., 0.08)),
+                (
+                    DVec3::new(x, 1.23, end * 1.72),
+                    DVec3::new(0.08, 0.08, 1.84),
+                ),
+            ]
+        })
+    })
+}
+
+/// Cable length behind the end of travel, to the drive housing in the station.
+pub const STATION_LEAD: f64 = 1.9;
+
 /// Metres from a station of a lift to its nearest tower.
 pub const RAMP: f64 = 26.;
 /// Most that a tower grows to carry its ropes over a rise, for one of 1 m.
 const HIGHER: f64 = 0.6;
+/// Height of a full-size gondola tower model up to its cable.
+const TOWER: f64 = 18.;
+
+/// Distance over which a grip turns from one cable segment to the next.
+pub const GRIP_TURN: f64 = 0.9;
+
+/// The evenly spaced cable samples can skip the sharp crest of a tower.
+/// Keep every support on the line used by contacts, both meshes and moving grips.
+pub fn gondola_line(posts: &[DVec3], samples: impl Iterator<Item = DVec3>) -> Vec<DVec3> {
+    let along = (posts[posts.len() - 1] - posts[0]).with_y(0.);
+    let mut line = Vec::with_capacity(posts.len() + samples.size_hint().0);
+    let mut samples = samples.peekable();
+    line.push(posts[0]);
+    for &[a, b] in posts.array_windows() {
+        while let Some(p) = samples.next_if(|p| (*p - b).dot(along) < 0.) {
+            // A sample almost on a support would make two turns overlap.
+            if p.distance_squared(a).min(p.distance_squared(b)) >= GRIP_TURN * GRIP_TURN {
+                line.push(p);
+            }
+        }
+        line.push(b);
+    }
+    line
+}
+
+/// How far a cabin reaches down from the ropes, m.
+const HANG: f64 = 4.6;
 
 /// A lift with its rope in place.
 #[derive(Clone, Debug)]
 pub struct Rope {
-    pub kind: LiftKind,
     /// The middle between both ropes at the stations and towers, from the bottom.
     pub posts: Vec<DVec3>,
     /// How far each of those is above the snow, m.
     tops: Vec<f64>,
-    /// By how much each tower is higher than the lift asks for, m.
+    cabins: (f64, f64),
+    /// Adjustment from the specified tower height, negative at a low ramp, m.
     raised: Vec<f64>,
+    /// The buildings and towers for these posts in the scenery.
+    supports: std::ops::Range<usize>,
 }
 impl Rope {
     /// Metres from the middle to either rope.
-    pub fn gauge(&self) -> f64 {
-        match self.kind {
-            LiftKind::Disused => 2.1,
-            LiftKind::Gondola => 3.4,
-        }
+    pub const GAUGE: f64 = 3.4;
+    /// A short lead-out can need a support before the main climb.
+    fn at_loading_bay(&self, post: DVec3) -> bool {
+        (post - self.posts[0]).with_y(0.).length_squared() < RAMP * RAMP * 0.25
     }
-    /// How far a chair or a cabin reaches down from the ropes, m.
-    fn hang(&self) -> f64 {
-        match self.kind {
-            LiftKind::Disused => 3.,
-            LiftKind::Gondola => 4.6,
+    fn adjust(&mut self, k: usize, metres: f64) {
+        self.posts[k].y += metres;
+        self.raised[k] += metres;
+        self.tops[k] += metres;
+    }
+    /// Refit the drive to the snow on both lanes. Always start at the
+    /// original heights, including when changing weather on the same lift.
+    fn settle(&mut self, height: &dyn Fn(f64, f64) -> f64, things: &mut [Thing]) {
+        for (post, top) in self.posts.iter_mut().zip(&self.tops) {
+            post.y = height(post.x, post.z) + top;
+        }
+        let last = self.posts.len() - 1;
+        for (end, next) in [(0, 1), (last, last - 1)] {
+            let (a, b) = (self.posts[end], self.posts[next]);
+            let run = (b - a).with_y(0.).length().max(0.01);
+            let up = self.along() * if end == 0 { 1. } else { -1. };
+            let side = DVec2::new(-up.y, up.x);
+            // On a bank beyond the platform share the rise with the
+            // adjacent mast. Never add pitch beyond a 1:1 ramp.
+            let base = self.tops[next] - self.raised[next];
+            let limit = if last > 1 {
+                let tallest = height(b.x, b.z) + base * (1. + HIGHER);
+                ((a.y + run).min(tallest) - b.y).max(0.)
+            } else {
+                0.
+            };
+            // Bound the sag even at the steepest new pitch. The cabin
+            // can touch a bank with its bevel before its centre arrives.
+            let span = hypot(run, (b.y - a.y).abs().max(run));
+            let sag = self.sag(self.posts[end.min(next)], span);
+            let (mut drive, mut mast) = (0_f64, 0_f64);
+            for i in 0..=32 {
+                let d = f64::from(i) * 0.5;
+                if d > 0.8 * run {
+                    break;
+                }
+                let t = d / run;
+                let p = DVec2::new(a.x, a.z) + up * d;
+                // The lower rim and sill, including yaw. Leave 7 cm
+                // under the 4.45 m floor even at the edge of the box.
+                let mut ground = f64::NEG_INFINITY;
+                for lane in [-Self::GAUGE, Self::GAUGE] {
+                    for x in [-1.05, 0., 1.05] {
+                        for z in [-1.15, 0., 1.15] {
+                            let q = p + side * (lane + x) + up * z;
+                            ground = ground.max(height(q.x, q.y));
+                        }
+                    }
+                }
+                let need = ground + 4.52 + 4. * sag * t * (1. - t) - lerp(a.y, b.y, t);
+                // At this point the drive contributes 1-t of its rise
+                // and the tower t. The drive alone sets boarding height.
+                drive = drive.max((need - t * limit) / (1. - t));
+                if t > 0. {
+                    mast = mast.max((need - (1. - t) * drive) / t);
+                }
+            }
+            self.posts[end].y += drive;
+            self.posts[next].y += mast.min(limit);
+        }
+        // Keep each drive housing and its approach rollers on the cable.
+        // A support outside the playable square has no placed model.
+        for k in [0, 1, last - 1, last] {
+            let p = self.posts[k];
+            if let Some(t) = things
+                .iter_mut()
+                .find(|t| t.position.x == p.x && t.position.z == p.z)
+            {
+                let seat = if t.model == Model::Station || t.model.has_platforms() {
+                    4.6
+                } else {
+                    TOWER * t.size
+                };
+                t.sink = seat - (p.y - height(p.x, p.z));
+            }
         }
     }
     /// Raises the towers where the ground between them comes too near to what
     /// hangs on the ropes. A skier passes under it, higher where a line crosses.
     fn lift_over(&mut self, lines: &Lines, height: &dyn Fn(f64, f64) -> f64, most: f64) {
-        let aside = DVec2::new(-self.along().y, self.along().x) * self.gauge();
+        let aside = DVec2::new(-self.along().y, self.along().x) * Self::GAUGE;
         let last = self.posts.len() - 1;
+        // Ease out of the loading bay before climbing to full tower height.
+        // Keep the crossarms at their full width, shortening only the masts.
+        let first = self.posts[1] - self.posts[0];
+        if first.y > 0.6 * first.with_y(0.).length() {
+            for k in 1..last.min(3) {
+                let d = self.posts[k] - self.posts[0];
+                let run = d.with_y(0.).length();
+                // Gain half a metre above ground per metre out of the
+                // station, enough to pass over the village finish arch.
+                let top = self.tops[0] + 0.5 * run;
+                let lower = (self.tops[k] - top.max(9.)).max(0.);
+                self.adjust(k, -lower);
+            }
+        }
+        // Where the summit rolls away behind the last tower, a full mast
+        // can send the rope through the shoulder of a cabin. Leave room
+        // for sag below the roof limit (1.90), then check the runs below.
+        if last > 1 {
+            let span = self.posts[last - 1] - self.posts[last];
+            let excess = (span.y - 1.7 * span.with_y(0.).length()).max(0.);
+            let room = (self.tops[last - 1] - 9.).max(0.);
+            self.adjust(last - 1, -excess.min(room));
+        }
         for _ in 0..24 {
             let mut start = 0.;
             for k in 0..last {
+                let loading =
+                    self.at_loading_bay(self.posts[k]) && (k == 0 || self.raised[k + 1] < most);
                 let span = self.posts[k].distance(self.posts[k + 1]);
                 let (mut worst, mut at) = (0., 0.);
                 for i in 1..(span / 3.) as usize {
-                    let p = self.point(start + i as f64 * 3.);
+                    let distance = start + i as f64 * 3.;
+                    if loading && distance < 5. {
+                        continue; // Inside the station.
+                    }
+                    let p = self.point(distance);
                     for q in [DVec2::new(p.x, p.z) + aside, DVec2::new(p.x, p.z) - aside] {
                         let room = if lines.off(q.x, q.y) < OPEN + 4. {
                             6.
                         } else {
                             4.
                         };
-                        let lack = height(q.x, q.y) + room + self.hang() - p.y;
+                        // Cabins leave at platform height. Reach the full
+                        // clearance by 30 m, with a little extra room for
+                        // the leading edge of a cabin climbing a steep bank.
+                        let room = lerp(0.65, room, (distance / 30.).min(1.));
+                        let lack = height(q.x, q.y) + room + HANG - p.y;
                         if lack > worst {
                             (worst, at) = (lack, i as f64 * 3. / span);
                         }
                     }
                 }
-                // The slopes behind the stations are for getting on and off.
-                if worst > 0. && k > 0 && k + 1 < last {
+                if worst > 0. && (k > 0 || loading) && k + 1 < last {
                     for (post, share) in [(k, 1. - at), (k + 1, at)] {
-                        let more = (worst * share + 0.05).min(most - self.raised[post]).max(0.);
-                        self.raised[post] += more;
-                        self.posts[post].y += more;
-                        self.tops[post] += more;
+                        if loading && post == k {
+                            continue;
+                        }
+                        // Leave the station fixed. Beyond a short lead-out
+                        // raise the far end first so the ramp stays gentle.
+                        let lift = if loading { worst / at } else { worst * share };
+                        let more = (lift + 0.05).min(most - self.raised[post]).max(0.);
+                        self.adjust(post, more);
                     }
                 }
                 start += self.posts[k].distance(self.posts[k + 1]);
@@ -822,14 +1017,23 @@ impl Rope {
     pub fn length(&self) -> f64 {
         self.posts.windows(2).map(|w| w[0].distance(w[1])).sum()
     }
+    fn sag(&self, start: DVec3, span: f64) -> f64 {
+        let sag = span * span * 0.0002;
+        // Keep tension coming off the station, even where a piste
+        // pushes the first usable support a long way uphill.
+        if self.at_loading_bay(start) {
+            sag.min(0.75)
+        } else {
+            sag
+        }
+    }
     /// The middle between the ropes `at` metres from the bottom.
     pub fn point(&self, mut at: f64) -> DVec3 {
         for w in self.posts.windows(2) {
             let span = w[0].distance(w[1]);
             if at <= span {
                 let t = (at / span).clamp(0., 1.);
-                // A slack rope hangs lower the longer the span.
-                let sag = span * span * 0.0002;
+                let sag = self.sag(w[0], span);
                 return w[0].lerp(w[1], t) - DVec3::Y * (4. * sag * t * (1. - t));
             }
             at -= span;
@@ -868,7 +1072,7 @@ impl Lines {
         };
         let ways = mountain.ways.iter().map(|w| metres(w.path[0], &w.path));
         // An itinerary is ink on the map. A new route between existing
-        // banks must not move a drift, a tree or the snow in an older run.
+        // banks must not move a drift, a tree or the snow.
         let drops = (0..mountain.drops.len())
             .filter(|&i| !mountain.drops[i].itinerary)
             .map(|i| mountain.route(i));
@@ -972,17 +1176,19 @@ const BIN: f64 = 32.;
 /// Everything from a [`Scenery`], put down on one mountain.
 #[derive(Default)]
 pub(crate) struct Props {
+    night_shift: bool,
     pub things: Vec<Thing>,
     /// Indices of the few buildings with a walkable snow deck.
     decks: Vec<usize>,
+    slab: Option<usize>,
+    pub(crate) faces: Vec<[DVec3; 3]>,
     /// What a skier can hit.
     pub solids: Vec<Obstacle>,
     pub ropes: Vec<Rope>,
-    /// Feet of flocks and plumes on the snow.
+    /// Feet of flocks on the snow.
     pub flocks: Vec<(Flock, DVec3)>,
-    pub plumes: Vec<(Plume, DVec3)>,
-    /// How many plumes come from the data. Smoke from chimneys follows them.
-    open: usize,
+    /// Chimneys with a fire under them, and the size of the smoke.
+    pub smoke: Vec<(DVec3, f64)>,
     /// Circles that the forest keeps out of, and strips under lifts.
     rooms: Vec<(DVec2, f64)>,
     side: usize,
@@ -993,6 +1199,7 @@ pub(crate) struct Props {
     /// Those of the solids that are whole trees, drawn with the forest.
     tree_bins: Vec<Vec<u32>>,
     widest: f64,
+    granite_radius: f64,
 }
 
 impl Props {
@@ -1012,6 +1219,10 @@ impl Props {
             ..Self::default()
         };
         let mut rng = Pcg32::new(seed, 91);
+        let mut variants = (0..).filter_map(|slot| {
+            let shape = rng.next_u32() >> 1;
+            (!scenery.variant_gaps.contains(&slot)).then_some(shape)
+        });
         let inside = |p: DVec2| p.min_element() > 2. && p.max_element() < size - 2.;
         let mut put = |p: &mut Self, model: Model, at: DVec2, front, size, sink| {
             if !inside(at) {
@@ -1019,14 +1230,22 @@ impl Props {
             }
             p.rooms.push((at, model.room() * size));
             let position = DVec3::new(at.x, 0., at.y);
+            // Equipment has one shape. Parking it must not reroll the
+            // scenery and its matching collision shapes further down.
+            let variant = if model == Model::Groomer {
+                0
+            } else {
+                variants.next().unwrap()
+            };
             p.things.push(Thing {
                 sink,
-                ..Thing::new(model, position, front, size, rng.next_u32() >> 1)
+                ..Thing::new(model, position, front, size, variant)
             });
         };
         let lines = Lines::new(mountain, world.side.m());
         for place in &scenery.places {
             let (at, down) = place.at.find(mountain);
+            let index = p.things.len();
             put(
                 &mut p,
                 place.what,
@@ -1035,6 +1254,11 @@ impl Props {
                 place.size,
                 place.sink,
             );
+            if place.what == Model::Refuge
+                && let Some(thing) = p.things.get_mut(index)
+            {
+                thing.variant = u32::from(place.lift_entrance);
+            }
         }
         for row in &scenery.rows {
             for (k, at) in (row.from..row.to).step_by(row.every.max(1)).enumerate() {
@@ -1072,13 +1296,11 @@ impl Props {
             p.flocks
                 .push((*f, DVec3::new(at.x, height(at.x, at.y), at.y)));
         }
-        for f in &scenery.plumes {
-            let (at, _) = f.at.find(mountain);
-            p.plumes
-                .push((*f, DVec3::new(at.x, height(at.x, at.y), at.y)));
-        }
-        p.open = p.plumes.len();
-        for (k, t) in p.things.iter().enumerate() {
+        for (k, t) in p.things.iter_mut().enumerate() {
+            if granite::shapes(t.model) != 0 {
+                outcrop::fit(t, mountain);
+                p.granite_radius = p.granite_radius.max(t.size);
+            }
             p.bins[bin(side, t.position)].push(k as u32);
         }
         p.stand(world);
@@ -1094,44 +1316,37 @@ impl Props {
     ) {
         let (a, b) = (DVec2::from(lift.from), DVec2::from(lift.to));
         let up = (b - a).normalize_or(DVec2::NEG_Y);
-        let (tower, tall) = match lift.kind {
-            LiftKind::Disused => (Model::Pylon, 10.),
-            LiftKind::Gondola => (Model::GondolaTower, 18.),
-        };
         let (mut posts, mut tops) = (vec![], vec![]);
-        let last = lift.towers + 1;
         let long = a.distance(b);
-        for k in 0..=last {
+        let sites = towers::sites(long, lift.towers, |along| {
+            let p = a + up * along;
+            lines.off(p.x, p.y) > (OPEN + 2.).max(lift.setback)
+                && (lift.setback > 0. || !lines.clear(p.x, p.y))
+                && lines.free(p.x, p.y) > 0.9
+        });
+        if sites.len() != lift.towers {
+            eprintln!(
+                "lift {:?} to {:?} has room for {} of {} towers",
+                lift.from,
+                lift.to,
+                sites.len(),
+                lift.towers
+            );
+        }
+        let last = sites.len() + 1;
+        for (k, along) in std::iter::once(0.).chain(sites).chain([long]).enumerate() {
             let ends = k == 0 || k == last;
-            // The first and the last tower lift the ropes right behind the stations.
-            let along = match k {
-                0 => 0.,
-                k if k == last => long,
-                k => lerp(RAMP, long - RAMP, (k - 1) as f64 / (last - 2).max(1) as f64),
-            };
-            // A tower steps along the ropes until it stands clear of every line
-            // and jump. Where it finds no room there is a longer span.
-            let steps = (0..=12).flat_map(|i| [f64::from(i) * 4., f64::from(i) * -4.]);
-            let spot = |step: f64| a + up * (along + step);
-            let clear = |p: &DVec2| {
-                lines.off(p.x, p.y) > (OPEN + 2.).max(lift.setback) && lines.free(p.x, p.y) > 0.9
-            };
-            let at = match ends {
-                true => spot(0.),
-                false => match steps.map(spot).find(clear) {
-                    Some(at) => at,
-                    None => continue,
-                },
-            };
+            let at = a + up * along;
             let top = if ends { 4.6 } else { lift.height };
             tops.push(top);
             posts.push(DVec3::new(at.x, height(at.x, at.y) + top, at.y));
         }
         let mut rope = Rope {
-            kind: lift.kind,
+            cabins: lift.cabins,
             raised: vec![0.; tops.len()],
             posts,
             tops,
+            supports: self.things.len()..self.things.len(),
         };
         rope.lift_over(lines, height, HIGHER * lift.height);
         let last = rope.posts.len() - 1;
@@ -1139,14 +1354,20 @@ impl Props {
             let at = DVec2::new(post.x, post.z);
             if k == 0 || k == last {
                 let front = if k == 0 { up } else { -up };
-                put(self, Model::Station, at, front, 1., 0.);
+                let terminal = if k == 0 {
+                    lift.from_station
+                } else {
+                    lift.to_station
+                };
+                put(self, terminal.model(), at, front, 1., 0.);
             } else {
                 // Taller ones stand on longer legs, so that the arms fit the ropes.
-                let size = (lift.height / tall).min(1.);
-                let legs = lift.height - size * tall + raised;
-                put(self, tower, at, up, size, -legs);
+                let size = (lift.height / TOWER).min(1.);
+                let legs = lift.height - size * TOWER + raised;
+                put(self, Model::GondolaTower, at, up, size, -legs);
             }
         }
+        rope.supports.end = self.things.len();
         self.ropes.push(rope);
         // The forest is cut back under the ropes.
         let steps = (a.distance(b) / 6.) as usize;
@@ -1278,8 +1499,24 @@ impl Props {
                 .push(Thing::new(model, position, front, scale, variant));
         }
     }
-    /// Top of the refuge's snow cap, in the same local frame as the mesh.
+    pub(crate) fn perch_rock(&self) -> Option<&Thing> {
+        self.slab.map(|i| &self.things[i])
+    }
+    /// The thin cap is drawn on the slab itself, above the snow mesh.
+    pub(crate) fn perch(&self, x: f64, z: f64) -> Option<SurfacePoint> {
+        let t = self.perch_rock()?;
+        let d = DVec2::new(x - t.position.x, z - t.position.z);
+        let side = d.perp_dot(t.front) / t.size;
+        if side.abs() > 1.500001 || d.dot(t.front).abs() > 0.42 * t.size {
+            return None;
+        }
+        perch::surface(t, side, d.dot(t.front) / t.size)
+    }
+    /// Walkable tops, in the same local frame as the mesh.
     pub(crate) fn deck(&self, x: f64, z: f64) -> Option<f64> {
+        self.deck_at(x, z, true)
+    }
+    pub(crate) fn deck_at(&self, x: f64, z: f64, platforms: bool) -> Option<f64> {
         for &i in &self.decks {
             let t = &self.things[i];
             let d = DVec2::new(x - t.position.x, z - t.position.z);
@@ -1288,6 +1525,15 @@ impl Props {
             }
             let forward = d.dot(t.front) / t.size;
             let side = d.perp_dot(t.front) / t.size;
+            if t.model.has_platforms() {
+                if platforms
+                    && (dock::LANE_HALF..=dock::DECK_EDGE).contains(&side.abs())
+                    && forward.abs() <= 3.35
+                {
+                    return Some(t.position.y - t.sink + 0.30 * t.size);
+                }
+                continue;
+            }
             if (4.4..=10.4).contains(&forward) && side.abs() <= 6.2 {
                 return Some(t.position.y - t.sink + 0.23 * t.size);
             }
@@ -1297,8 +1543,12 @@ impl Props {
     /// Puts everything on the snow and works out what can be hit there.
     fn stand(&mut self, world: &World) {
         let height = &|x, z| world.height(x, z);
+        for rope in &mut self.ropes {
+            rope.settle(height, &mut self.things[rope.supports.clone()]);
+        }
         let (posts, ground) = (world.posts(), world.ground());
         self.solids.clear();
+        self.faces.clear();
         self.decks.clear();
         for (index, t) in self.things.iter_mut().enumerate() {
             t.settle(height);
@@ -1314,8 +1564,10 @@ impl Props {
                     variant: t.variant,
                 });
             }
-            if t.model == Model::Refuge {
+            if t.model == Model::Refuge || t.model.has_platforms() {
                 self.decks.push(index);
+            }
+            if t.model == Model::Refuge {
                 // The front rail and furniture in models/built.rs. Keep both
                 // ends open and the centre lane between the tables skiable.
                 let mut post = |x, z, radius, top| {
@@ -1337,21 +1589,38 @@ impl Props {
                     }
                 }
             }
+            if t.model == Model::PerchRock {
+                self.slab = Some(index);
+                perch::facets(t, height, &mut self.faces);
+            }
             if t.brushed() {
                 continue;
             }
-            let loose = (t.model == Model::Fin).then(|| scree(t.variant as usize % 3));
-            let stones = loose
+            // Cameras, route choices and starts query the round obstacles.
+            // Only skis and bodies use the matching convex faces instead.
+            let rock = rocks::balls(t.model, t.variant as usize);
+            let plain = if rock.is_some() {
+                &[]
+            } else {
+                t.model.solids()
+            };
+            let stones = rock
                 .into_iter()
                 .flatten()
-                .map(|(p, half)| Solid::Ball(p.x, p.y, p.z, half.y.max(half.z)));
-            for solid in t.model.solids().iter().copied().chain(stones) {
+                .map(|b| b.map(f64::from))
+                .map(|[x, y, z, r]| Solid::Ball(x, y, z, r));
+            let toe = t.model.serac_toe(t.variant);
+            for solid in plain.iter().copied().chain(stones).chain(toe) {
                 let part = |kind, x, y, z, radius: f64, height: f64| Obstacle {
                     kind,
                     position: t.point(DVec3::new(x, y, z)),
                     radius: radius * t.size,
                     height: height * t.size,
-                    variant: Obstacle::PART,
+                    variant: if rock.is_some() {
+                        Obstacle::BLOCK_PART
+                    } else {
+                        Obstacle::PART
+                    },
                 };
                 // Whatever ends over the snow goes on down to it.
                 match solid {
@@ -1366,7 +1635,8 @@ impl Props {
                     Solid::Ball(x, y, z, r) => {
                         let mut ball = part(ObstacleKind::Rock, x, y, z, r, 0.);
                         self.solids.push(ball);
-                        if t.model.lies() {
+                        // Upper rocks and spring crowns stand on the blocks below.
+                        if t.model.lies() || (t.model == Model::Icefall && y > r) {
                             continue;
                         }
                         let snow = height(ball.position.x, ball.position.z);
@@ -1395,20 +1665,14 @@ impl Props {
     /// Lifts everything onto new snow.
     pub fn settle(&mut self, world: &World) {
         let height = |x, z| world.height(x, z);
-        for rope in &mut self.ropes {
-            for (post, top) in rope.posts.iter_mut().zip(&rope.tops) {
-                post.y = height(post.x, post.z) + top;
-            }
-        }
-        let feet = self.flocks.iter_mut().map(|f| &mut f.1);
-        for foot in feet.chain(self.plumes.iter_mut().map(|p| &mut p.1)) {
+        for (_, foot) in &mut self.flocks {
             foot.y = height(foot.x, foot.z);
         }
         self.stand(world);
     }
     /// Smoke over every house with a fire. It stands on its chimney, not on the snow.
     fn kindle(&mut self) {
-        self.plumes.truncate(self.open);
+        self.smoke.clear();
         for t in &self.things {
             let Some(mouth) = t.model.chimney() else {
                 continue;
@@ -1417,14 +1681,8 @@ impl Props {
             if t.model == Model::Chalet && t.variant % 5 < 2 {
                 continue;
             }
-            let at = t.point(mouth);
-            let smoke = Plume {
-                what: Haze::Smoke,
-                at: Spot::At(at.x, at.z),
-                height: 0.,
-                size: if t.model == Model::Refuge { 1.3 } else { 1. },
-            };
-            self.plumes.push((smoke, at));
+            let size = if t.model == Model::Refuge { 1.3 } else { 1. };
+            self.smoke.push((t.point(mouth), size));
         }
     }
     /// Whether the forest has to leave this spot free.
@@ -1449,6 +1707,25 @@ impl Props {
                 }
             }
         }
+    }
+    pub fn rock_blocks(
+        &self,
+        x: f64,
+        z: f64,
+        radius: f64,
+        visit: &mut dyn FnMut(&[firn_sim::terrain::RockPlane]),
+    ) {
+        if self.granite_radius == 0. {
+            return;
+        }
+        self.things(x, z, radius + self.granite_radius, &mut |t| {
+            if granite::shapes(t.model) != 0
+                && (t.position.x - x).powi(2) + (t.position.z - z).powi(2)
+                    <= (t.size + radius).powi(2)
+            {
+                outcrop::placed(t, visit);
+            }
+        });
     }
     pub fn solids(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&Obstacle)) {
         self.near(&self.solid_bins, x, z, r, visit)

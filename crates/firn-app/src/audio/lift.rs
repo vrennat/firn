@@ -1,13 +1,9 @@
-//! Sound from the moving lifts. The skier hears a car at its drawn
-//! location, the wheels at a tower, and a single strike at the bell
-//! overlooking the arrival platform. All three follow the run clock.
+//! Lift cars, tower wheels and the groomer engine.
+//! Moving sources follow their drawn positions on the run clock.
 
 use super::Listener;
-use super::dsp::{OnePoleLp, Smoother, TakeRng, flush_denormal};
-use firn_world::{
-    World,
-    scenery::{LiftKind, Model},
-};
+use super::dsp::{OnePoleLp, Smoother, TakeRng};
+use firn_world::{World, scenery::Rope};
 use glam::{DVec3, Vec3Swizzles};
 
 fn ears(out: &mut [f32; 2], delta: DVec3, right: DVec3, range: f64, level: f64) {
@@ -24,22 +20,11 @@ fn ears(out: &mut [f32; 2], delta: DVec3, right: DVec3, range: f64, level: f64) 
 
 impl Listener {
     pub(super) fn lifts(&mut self, world: &World, ear: DVec3, right: DVec3, time: f64) {
-        if !world.ropes().iter().any(|r| r.kind == LiftKind::Gondola) {
-            return;
+        if let Some(t) = world.working_groomer(ear.x, ear.z, 68., time) {
+            let hood = t.point(DVec3::new(0., 1.3, -1.1));
+            ears(&mut self.engine, hood - ear, right, 65., 0.8);
         }
-        let mut bell = None;
-        world.things(ear.x, ear.z, 115., &mut |thing| {
-            if thing.model == Model::Bell {
-                let at = thing.position + DVec3::Y * thing.size * 2.;
-                if bell.is_none_or(|p: DVec3| p.distance_squared(ear) > at.distance_squared(ear)) {
-                    bell = Some(at);
-                }
-            }
-        });
-        if let Some(at) = bell {
-            ears(&mut self.bell, at - ear, right, 115., 1.);
-        }
-        for rope in world.ropes().iter().filter(|r| r.kind == LiftKind::Gondola) {
+        for rope in world.ropes() {
             let (Some(&bottom), Some(&top)) = (rope.posts.first(), rope.posts.last()) else {
                 continue;
             };
@@ -56,18 +41,8 @@ impl Listener {
                     continue;
                 }
                 ears(&mut self.cable, offset, right, 76., 1.);
-                if let Some(at) = bell {
-                    let terminal = if car.front.dot(along) > 0. {
-                        top
-                    } else {
-                        bottom
-                    };
-                    self.arrival |= terminal.distance_squared(at) < 70. * 70.
-                        && car.position.distance_squared(terminal)
-                            < rope.gauge().powi(2) + 1.2 * 1.2;
-                }
                 for &tower in &rope.posts {
-                    let d2 = car.position.distance_squared(tower) - rope.gauge().powi(2);
+                    let d2 = car.position.distance_squared(tower) - Rope::GAUGE.powi(2);
                     if d2 > 9. {
                         continue;
                     }
@@ -87,34 +62,6 @@ impl Listener {
     }
 }
 
-/// Damped vibration of a piece of metal after a strike.
-struct Mode {
-    feedback: f32,
-    loss: f32,
-    gain: f32,
-    state: [f32; 2],
-}
-
-impl Mode {
-    fn new(sr: f32, hz: f32, decay: f32, gain: f32) -> Self {
-        let pole = (-1. / (sr * decay)).exp();
-        let (sin, cos) = (std::f32::consts::TAU * hz / sr).sin_cos();
-        Self {
-            feedback: 2. * pole * cos,
-            loss: pole * pole,
-            gain: sin * gain,
-            state: [0.; 2],
-        }
-    }
-
-    fn ring(&mut self, hit: f32) -> f32 {
-        let [a, b] = self.state;
-        let y = flush_denormal(self.feedback * a - self.loss * b + self.gain * hit);
-        self.state = [y, a];
-        y
-    }
-}
-
 /// The frame thread supplies gains. The callback smooths them and keeps
 /// the same vibration going when a camera turns or a frame is held.
 pub(super) struct Machinery {
@@ -122,10 +69,7 @@ pub(super) struct Machinery {
     noise: TakeRng,
     drive: OnePoleLp,
     grit: OnePoleLp,
-    metal: [Mode; 4],
-    strike: f32,
-    waiting: usize,
-    was_at_station: bool,
+    motor: f32,
     target: [[f32; 2]; 3],
     gain: [[Smoother; 2]; 3],
     awake: usize,
@@ -138,49 +82,37 @@ impl Machinery {
             noise: TakeRng::new(31, 662),
             drive: OnePoleLp::new(132., sr),
             grit: OnePoleLp::new(1280., sr),
-            metal: [
-                Mode::new(sr, 274.7, 0.83, 0.47),
-                Mode::new(sr, 531.2, 0.60, 0.83),
-                Mode::new(sr, 675.3, 0.37, 0.44),
-                Mode::new(sr, 1464.8, 0.12, 0.35),
-            ],
-            strike: 0.,
-            waiting: 0,
-            was_at_station: false,
+            motor: 0.,
             target: [[0.; 2]; 3],
-            gain: [0.042, 0.009, 0.032].map(|t| [Smoother::new(0., t, sr); 2]),
+            gain: [0.042, 0.009, 0.05].map(|t| [Smoother::new(0., t, sr); 2]),
             awake: 0,
         }
     }
 
     pub fn update(&mut self, listener: &Listener) {
-        self.target = [listener.cable, listener.rollers, listener.bell];
-        if listener.arrival && !self.was_at_station && self.waiting == 0 {
-            self.strike = 1.;
-            // Adjacent platforms can open their doors together.
-            self.waiting = (self.sr * 5.) as usize;
-        }
-        self.was_at_station = listener.arrival;
+        self.target = [listener.cable, listener.rollers, listener.engine];
         if self.target.iter().flatten().any(|&g| g > 0.) {
             self.awake = self.sr as usize;
         }
     }
 
     pub fn next(&mut self) -> [f32; 2] {
-        if self.awake == 0 && self.waiting == 0 {
+        if self.awake == 0 {
             return [0.; 2];
         }
         self.awake = self.awake.saturating_sub(1);
-        self.waiting = self.waiting.saturating_sub(1);
         let noise = self.noise.unit() * 2. - 1.;
         let roll = self.drive.process(noise);
         let contact = self.grit.process(noise) - roll;
-        let hit = std::mem::take(&mut self.strike);
-        let bell: f32 = self.metal.iter_mut().map(|m| m.ring(hit)).sum();
+        // Low exhaust pulses and a little broadband track chatter.
+        self.motor = (self.motor + 39. / self.sr).fract();
+        let cycle = self.motor * std::f32::consts::TAU;
+        let engine =
+            0.015 * cycle.sin() + 0.009 * (2. * cycle).sin() + 0.044 * roll + 0.008 * contact;
         let sounds = [
             0.135 * roll + 0.012 * contact,
             0.25 * roll + 0.14 * contact,
-            0.066 * bell,
+            engine,
         ];
         std::array::from_fn(|ear| {
             let mut sample = 0.;
@@ -199,7 +131,7 @@ mod tests {
     use firn_sim::terrain::Terrain;
 
     #[test]
-    fn cabin_passes_both_ears_and_the_arrival_bell_stays_at_its_lodge() {
+    fn moving_cabins_and_tower_wheels_follow_the_listener() {
         let world = World::build(firn_world::mountain(firn_world::HOME).unwrap()).unwrap();
         let (x, z) = world.mountain().drops[0].at;
         let at = DVec3::new(x, world.height(x, z) + 1.4, z);
@@ -208,74 +140,46 @@ mod tests {
             ear.lifts(&world, p, right, time);
             ear
         };
-        let mut first = None;
-        let mut synth = Machinery::new(48_000.);
-        let mut strikes = 0;
         let mut close = 0_f32;
         let mut rollers = 0_f32;
         for n in 0..60 * 45 {
             let time = n as f64 / 60.;
             let left = listen(at, -DVec3::X, time);
             let right = listen(at, DVec3::X, time);
-            assert_eq!(left.bell, [right.bell[1], right.bell[0]]);
             assert_eq!(left.cable, [right.cable[1], right.cable[0]]);
             assert_eq!(left.rollers, [right.rollers[1], right.rollers[0]]);
-            assert!(left.bell[0] > left.bell[1]);
-            // Multiple lifts can reach the lodge within seconds. Count
-            // strikes at the speaker, including the five-second lockout.
-            synth.update(&left);
-            if synth.strike > 0. {
-                assert!(left.arrival);
-                first.get_or_insert(time);
-                strikes += 1;
-            }
-            for _ in 0..800 {
-                synth.next();
-            }
             close = close.max(left.cable[0]);
             rollers = rollers.max(left.rollers[0]);
         }
-        eprintln!(
-            "Bell House: {strikes} strikes in 45 s, first at {first:?}, cabin {close:.3}, wheel {rollers:.3}"
-        );
-        assert!((2..=5).contains(&strikes));
         assert!(close > 0.1 && rollers > 0.05);
         let quiet = listen(DVec3::new(20., 1900., 3000.), DVec3::X, 1.);
         assert_eq!(quiet, Listener::default());
     }
 
     #[test]
-    fn bell_is_a_single_decaying_strike_at_each_output_rate() {
-        for sr in [8000, 44100, 48000, 96000, 192000] {
-            let mut bank = Machinery::new(sr as f32);
-            let here = Listener {
-                bell: [1., 0.1],
-                arrival: true,
-                ..Default::default()
-            };
-            let mut energy = [0.; 2];
-            let mut tail = 0.;
-            for i in 0..sr * 6 {
-                if i % 32 == 0 {
-                    bank.update(&here);
-                }
-                let out = bank.next();
-                assert!(out.iter().all(|v| v.is_finite() && v.abs() < 0.2));
-                if i < sr / 2 {
-                    for j in 0..2 {
-                        energy[j] += out[j].powi(2);
-                    }
-                } else if i > sr * 5 {
-                    tail += out[0].powi(2);
-                }
-            }
-            assert!(energy[0] > 0.001 && energy[0] > energy[1] * 80.);
-            assert!(
-                tail < energy[0] * 0.0001,
-                "{sr} Hz tail {tail} first {:?}",
-                energy
-            );
+    fn groomer_engine_follows_the_hood_and_falls_silent_at_a_distance() {
+        let mut world = World::build(firn_world::home()).unwrap();
+        let listen = |w: &World, x, z, time| {
+            let mut ear = Listener::default();
+            ear.lifts(w, DVec3::new(x, w.height(x, z) + 1.4, z), DVec3::X, time);
+            ear.engine
+        };
+        assert_eq!(listen(&world, 345., 1400., 0.), [0.; 2]);
+        world.set_night_shift(true);
+        let right = listen(&world, 345., 1400., 0.);
+        let left = listen(&world, 345., 1400., 95.);
+        assert!(right[1] > right[0] && left[0] > left[1]);
+        assert_eq!(listen(&world, 345., 1400., 44.), [0.; 2]);
+        let mut motor = Machinery::new(48000.);
+        motor.update(&Listener {
+            engine: right,
+            ..Default::default()
+        });
+        let mut peak = 0f32;
+        for _ in 0..24000 {
+            peak = peak.max(motor.next()[1].abs());
         }
+        assert!((0.005..0.05).contains(&peak), "{peak}");
     }
 
     #[test]
@@ -283,8 +187,7 @@ mod tests {
         let listener = Listener {
             cable: [0.42, 0.16],
             rollers: [0.14, 0.65],
-            bell: [0.8, 0.1],
-            arrival: true,
+            engine: [0.33, 0.52],
             ..Default::default()
         };
         let mut s = SoundState {

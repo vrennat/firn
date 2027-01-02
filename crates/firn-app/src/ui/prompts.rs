@@ -47,17 +47,7 @@ impl PadStyle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PromptGlyph {
-    /// A paired gesture with no single key equivalent.
-    BothTurn,
-    BothPop,
-    BothStand,
-    LeftPivot,
-    LeftGrab,
-    RightSpin,
-    RightFlip,
-    Tuck,
-    SkiLead,
-    Pressure,
+    HardStop,
     Confirm,
     Back,
     ActionX,
@@ -85,6 +75,7 @@ pub enum PromptGlyph {
     PhotoReset,
     PhotoTools,
     PhotoFov,
+    PhotoLens,
     PrevShot,
     NextShot,
     Orbit,
@@ -101,6 +92,8 @@ pub enum PromptGlyph {
     MapRuns,
     MapSkier,
     MapStart,
+    MapMark,
+    ActionG,
     MapTurn,
     Gondola,
     Spin,
@@ -122,19 +115,8 @@ impl PromptGlyph {
         if layout == SkiControls::Classic || device != InputDevice::Gamepad {
             return self;
         }
-        match (layout, self) {
-            (SkiControls::TriggerTurns, Self::Turn) => Self::Pressure,
-            (SkiControls::TwoFeet, Self::Turn) => Self::BothTurn,
-            (_, Self::Camera) => Self::ReplayView,
-            (SkiControls::TriggerTurns, Self::Go) => Self::Confirm,
-            (SkiControls::Carve, Self::Pressure) => Self::Slow,
-            (SkiControls::TriggerTurns | SkiControls::Carve, Self::Slow) => Self::NextShot,
-            (SkiControls::TriggerTurns, Self::Shift) => Self::LeftPivot,
-            (SkiControls::TriggerTurns, Self::Spin) => Self::RightSpin,
-            (SkiControls::TriggerTurns, Self::Flip) => Self::RightFlip,
-            (SkiControls::TriggerTurns, Self::Grab) => Self::LeftGrab,
-            (SkiControls::TwoFeet, Self::Pop) => Self::BothPop,
-            (SkiControls::TwoFeet, Self::Stand) => Self::BothStand,
+        match self {
+            Self::Camera => Self::ReplayView,
             _ => self,
         }
     }
@@ -301,6 +283,7 @@ pub(super) struct ActionRow<'a> {
     items: &'a [(PromptGlyph, &'a str, UiCommand)],
     scale: f32,
     widths: Vec<f32>,
+    inset: f32,
     pub(super) desired: f32,
 }
 
@@ -333,8 +316,21 @@ impl<'a> ActionRow<'a> {
             items,
             scale,
             widths,
+            inset: 16.,
             desired,
         }
+    }
+
+    /// Reclaim some of the space between shortcuts before shrinking their type.
+    pub(super) fn compact(mut self) -> Self {
+        let inset = 10.;
+        let saved = 2. * (self.inset - inset) * self.scale;
+        self.inset = inset;
+        for width in &mut self.widths {
+            *width -= saved;
+        }
+        self.desired -= self.widths.len() as f32 * saved;
+        self
     }
 
     pub(super) fn draw(self, ui: &mut egui::Ui, area: Rect) -> UiCommand {
@@ -365,7 +361,7 @@ impl<'a> ActionRow<'a> {
                     command = action.clone();
                 }
             }
-            let at = row.left_center() + vec2(16. * s + gap * 0.5, 0.);
+            let at = row.left_center() + vec2(self.inset * s + gap * 0.5, 0.);
             let badge = paint_badge(ui.painter(), theme, at, *glyph, self.device, self.style, s);
             ui.painter().text(
                 at + vec2(badge + 8. * s, 0.),

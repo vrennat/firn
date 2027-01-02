@@ -1,6 +1,7 @@
 //! The same controls appear in the list and over the preview.
 use super::*;
-use crate::options::{OFF_ON, frame_label};
+use crate::options::OFF_ON;
+use crate::settings::FrameRate;
 
 pub(super) fn draw(
     ui: &mut Ui,
@@ -39,10 +40,46 @@ pub(super) fn draw(
         },
     );
     let key = ui.scope_id().with(("option", id));
+    let choices = |labels: Vec<String>, selected: usize, compact: bool| {
+        let mut x = right.x;
+        let mut picked = None;
+        for (i, text) in labels.into_iter().enumerate().rev() {
+            let on = i == selected;
+            let color = if on {
+                theme.text_dark()
+            } else {
+                theme.text_primary()
+            };
+            let galley = p.layout_no_wrap(text, FontId::proportional(15. * s), color);
+            let w = if compact {
+                (galley.size().x + 14. * s).max(42. * s)
+            } else {
+                (galley.size().x + 22. * s).max(56. * s)
+            };
+            let cell = Rect::from_center_size(pos2(x - w * 0.5, right.y), vec2(w, 32. * s));
+            let hit = ui
+                .interact(cell, key.with(i), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let fill = if on {
+                theme.accent()
+            } else if hit.hovered() {
+                theme.outline()
+            } else {
+                theme.well()
+            };
+            p.rect_filled(cell, 4., fill);
+            p.galley(cell.center() - galley.size() * 0.5, galley, color);
+            if hit.clicked() && !on {
+                picked = Some(Value::Index(i));
+            }
+            x = cell.left() - 3. * s;
+        }
+        picked
+    };
     match control {
         Control::Unavailable(why) => {
             let text = if let (OptionId::FrameRate, Some(t)) = (id, game.display_refresh()) {
-                format!("{:.0} fps with VSync", t.recip())
+                format!("Max · {:.0} fps", t.recip())
             } else {
                 why.to_string()
             };
@@ -55,7 +92,44 @@ pub(super) fn draw(
             );
             None
         }
-        Control::Slider(slider) => {
+        Control::Slider(mut slider) => {
+            let mut right = right;
+            if id == OptionId::Resolution {
+                let auto = game.settings.picture.resolution == Resolution::Automatic;
+                if auto {
+                    slider.value = game.render_cfg.scale;
+                }
+                let cell = Rect::from_center_size(right - vec2(32. * s, 0.), vec2(64., 32.) * s);
+                let hit = ui
+                    .interact(cell, key.with("auto"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                p.rect_filled(
+                    cell,
+                    4.,
+                    if auto {
+                        theme.accent()
+                    } else if hit.hovered() {
+                        theme.outline()
+                    } else {
+                        theme.well()
+                    },
+                );
+                p.text(
+                    cell.center(),
+                    Align2::CENTER_CENTER,
+                    "Auto",
+                    FontId::proportional(15. * s),
+                    if auto {
+                        theme.text_dark()
+                    } else {
+                        theme.text_primary()
+                    },
+                );
+                if hit.clicked() {
+                    return Some(if auto { Value::Number(1.) } else { Value::Auto });
+                }
+                right.x -= 84. * s;
+            }
             let track = Rect::from_center_size(right - vec2(210. * s, 0.), vec2(286., 8.) * s);
             p.text(
                 right,
@@ -101,44 +175,23 @@ pub(super) fn draw(
             );
             resp.clicked().then_some(Value::Index(1 - selected))
         }
-        Control::Choice(labels, selected) => {
-            // Show every available step. Auto sits apart from the fixed
-            // scales so one step left of Auto always returns to native.
-            let mut x = right.x;
-            let mut picked = None;
-            for (i, label) in labels.iter().enumerate().rev() {
-                let on = i == selected;
-                let text = match (id, game.display_refresh()) {
-                    (OptionId::FrameRate, Some(t)) => frame_label(&game.settings, t, i),
-                    _ => label.to_string(),
-                };
-                let color = if on {
-                    theme.text_dark()
-                } else {
-                    theme.text_primary()
-                };
-                let galley = p.layout_no_wrap(text, FontId::proportional(15. * s), color);
-                let w = (galley.size().x + 22. * s).max(56. * s);
-                let cell = Rect::from_center_size(pos2(x - w * 0.5, right.y), vec2(w, 32. * s));
-                let hit = ui
-                    .interact(cell, key.with(i), egui::Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let fill = if on {
-                    theme.accent()
-                } else if hit.hovered() {
-                    theme.outline()
-                } else {
-                    theme.well()
-                };
-                p.rect_filled(cell, 4., fill);
-                p.galley(cell.center() - galley.size() * 0.5, galley, color);
-                if hit.clicked() && !on {
-                    picked = Some(Value::Index(i));
-                }
-                let separate = id == OptionId::Resolution && i == labels.len() - 1;
-                x = cell.left() - if separate { 12. } else { 3. } * s;
-            }
-            picked
+        Control::Choice(labels, selected) => choices(
+            labels.iter().map(|label| label.to_string()).collect(),
+            selected,
+            false,
+        ),
+        Control::Rates(rates, selected) => {
+            let compact = rates.len() > 7;
+            let labels = rates
+                .into_iter()
+                .map(|rate| match rate {
+                    FrameRate::Display => game
+                        .display_refresh()
+                        .map_or_else(|| "Max".to_string(), |t| format!("Max · {:.0}", t.recip())),
+                    FrameRate::Fps(n) => n.to_string(),
+                })
+                .collect();
+            choices(labels, selected, compact)
         }
     }
 }

@@ -4,18 +4,19 @@ The [MIT license](LICENSE) covers Firn's original code, artwork, course
 designs, sound edits and documentation. Third-party material retains its
 own terms.
 
+## Music by [Seafarer](https://soundcloud.com/seafarer1)
+
+Ben contributed the Firn soundtrack as Seafarer. The Seafarer artwork
+on the title screen and the recordings are separate from Firn's MIT
+license. The recordings are delivered separately from the game.
+
 ## Terrain
 
-- Splitstone, Cinderbank, The Kiln and Stormglass use public-domain
-  elevation data from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program).
-  The project documents its [source grids](https://github.com/vrennat/firn/blob/main/docs/freestyle.md#elevation-data)
-  and [terrain transforms](https://github.com/vrennat/firn/blob/main/docs/places.md#where-the-real-ground-comes-from).
-- The terrain reference data includes measurements from swissALTI3D
-  (©swisstopo, Federal Office of Topography swisstopo).
-  [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices)
-  require this attribution when sharing the Swiss data or its derivatives.
-  The [measurement records](https://github.com/vrennat/firn/blob/main/data/terrain_targets.ron)
-  identify the source tiles.
+Alderhorn is made up. The fine roughness of its ground was tuned against
+measurements of public-domain elevation data from the
+[USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program) and of
+swissALTI3D (©swisstopo, Federal Office of Topography swisstopo,
+[terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices)).
 
 ## Sound
 

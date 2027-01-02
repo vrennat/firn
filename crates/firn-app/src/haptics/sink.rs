@@ -1,7 +1,6 @@
 //! Platform-agnostic [`HapticsSink`] trait and lifecycle-managed
 //! [`HapticsController`] handling pause, focus loss, sleep/wake recovery, and hot-plug.
 
-use crate::settings::SkiControls;
 use firn_sim::snapshot::Snapshot;
 
 use super::config::HapticsConfig;
@@ -41,7 +40,6 @@ pub struct HapticsController<S: HapticsSink = Box<dyn HapticsSink>> {
     paused: bool,
     focused: bool,
     last_frame: HapticFrame,
-    reverse_triggers: bool,
 }
 
 impl<S: HapticsSink> HapticsController<S> {
@@ -55,7 +53,6 @@ impl<S: HapticsSink> HapticsController<S> {
             paused: false,
             focused: true,
             last_frame: HapticFrame::ZERO,
-            reverse_triggers: false,
         }
     }
 
@@ -68,13 +65,9 @@ impl<S: HapticsSink> HapticsController<S> {
         &mut self.sink
     }
 
-    /// Match the role of the triggers in the selected control layout.
-    pub fn set_triggers(&mut self, layout: SkiControls, backwards: bool, gain: f32) {
-        // R2 steers right, so the left (outside) ski feeds the right finger.
-        // Keep the rumble in the handles anatomically left and right.
-        self.reverse_triggers = layout == SkiControls::TriggerTurns && !backwards;
-        self.mix
-            .set_triggers(layout == SkiControls::TriggerTurns, gain);
+    /// Sets how hard the triggers push back, `0.0..=1.0`, apart from the rumble.
+    pub fn set_triggers(&mut self, gain: f32) {
+        self.mix.set_triggers(gain);
     }
 
     /// Sets user rumble strength in `0.0..=1.0`. Setting `0.0` immediately silences output.
@@ -148,10 +141,7 @@ impl<S: HapticsSink> HapticsController<S> {
             }
             return HapticFrame::ZERO;
         }
-        let mut frame = frame(&mut self.mix, &self.config, self.strength);
-        if self.reverse_triggers {
-            frame.triggers.swap(0, 1);
-        }
+        let frame = frame(&mut self.mix, &self.config, self.strength);
         self.sink.set(frame);
         self.last_frame = frame;
         frame

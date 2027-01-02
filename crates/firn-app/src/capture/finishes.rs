@@ -1,5 +1,5 @@
 //! Captures approaching, crossing and riding out past ski-through finish goals
-//! (runs, shared stations, legacy places and Expedition legs) with full HUD.
+//! (runs, shared stations and Expedition legs) with full HUD.
 
 use super::{Gpu, Renderer, daylight, read_pixels, save};
 use crate::{
@@ -19,7 +19,7 @@ use std::{path::Path, sync::Arc};
 
 const DT: f64 = 1. / 60.;
 
-/// `--capture finish --mountain ID --drop N --out DIR` spawns a skier 120 m uphill
+/// `--capture finish --drop N --out DIR` spawns a skier 120 m uphill
 /// of that drop's finish portal, skis smoothly through it under real physics, and
 /// saves approach (`80m`, `32m`), crossing (`cross`), and post-finish free-ride
 /// (`runout`) PNGs with live HUD. Set `TIME=Night` / `TIME=Dawn` / `TIME=Midday`.
@@ -32,14 +32,17 @@ pub(super) fn run(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     let mut settings = UserSettings {
-        place: place.id.clone(),
-        drop_index: drop,
+        run: crate::game::Prefs {
+            place: place.id.clone(),
+            drop_index: drop,
+            ..Default::default()
+        },
         ..UserSettings::default()
     };
     if let Ok(time_str) = std::env::var("TIME")
         && let Ok(tod) = ron::from_str::<TimeOfDay>(&time_str)
     {
-        settings.time_of_day = tod;
+        settings.run.time_of_day = tod;
     }
     let mut session = GameSession::new_sync(settings, true)?;
     session.drop_in_sync()?;
@@ -79,7 +82,7 @@ pub(super) fn run(
         heading,
         speed: 13.0,
     }));
-    session.stats = Default::default();
+    session.segment.stats = Default::default();
     session.finishes.place(&session.ride);
     session.finishes.reset();
     for _ in 0..2 {
@@ -201,7 +204,7 @@ pub(super) fn run(
 }
 
 /// `--capture expedition-finish-N --out DIR` approaches and crosses an Expedition leg's
-/// alpine finish portal after Gate 4 and saves `80m`, `30m`, and `cross` frames.
+/// alpine finish portal and saves `80m`, `30m`, and `cross` frames.
 pub(super) fn run_expedition(
     leg: usize,
     out: &Path,
@@ -223,7 +226,7 @@ pub(super) fn run_expedition(
         .finish_goal()
         .ok_or("expedition leg has no finish goal")?
         .clone();
-    // Simulate having already cleared all 4 gates, approaching the finish arch.
+    // Simulate a full tally on the approach to the finish arch.
     trip.next = trip.flags.len();
     trip.passed = trip.flags.len();
     let start_pos = goal.center - DVec3::new(goal.forward.x, 0.0, goal.forward.y) * 105.0;
@@ -307,8 +310,18 @@ pub(super) fn run_expedition(
             label = "30m";
         } else if cleared {
             after_clear += 1;
-            if after_clear == 16 {
-                draw("cross", &mut session)?;
+            // Then into the heap of snow behind it.
+            label = match after_clear {
+                16 => "cross",
+                60 => "heap",
+                95 => "dive",
+                106 => "cloud",
+                118 => "deep",
+                165 => "rest",
+                _ => "",
+            };
+            if label == "rest" {
+                draw(label, &mut session)?;
                 return Ok(());
             }
         }

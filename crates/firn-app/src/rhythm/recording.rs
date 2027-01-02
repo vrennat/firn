@@ -21,17 +21,19 @@ pub(super) struct Recording {
     marks_from: f64,
     pub restore_spray: Option<Vec<(f64, Thrown)>>,
     pub lights: Exposures,
+    pub still_sky: [glam::Vec3; 2],
     pub pending_cut: bool,
     parked: Option<Box<Parked>>,
 }
 
 impl Recording {
-    pub fn new(start: &Snapshot) -> Self {
+    pub fn new(start: &Snapshot, still_sky: [glam::Vec3; 2]) -> Self {
         let config = ReplayConfig::from_ron(DEFAULT_REPLAY_RON).unwrap_or_default();
         let mut buffer = ReplayBuffer::for_skiing(&config);
         buffer.record(start, &[], &[]);
         Self {
             lights: Exposures::new(buffer.history_seconds()),
+            still_sky,
             pending_cut: true,
             buffer,
             marks_from: 0.,
@@ -143,7 +145,7 @@ impl GameSession {
         let Some(parked) = stage.recording.parked.take() else {
             return;
         };
-        if let Some(player) = &self.replay_player {
+        if let Some(player) = &self.replay.player {
             // The director reused the GPU spray ring. Refill it at the
             // frozen live time, never at the last seek position.
             let clip = player.clip();

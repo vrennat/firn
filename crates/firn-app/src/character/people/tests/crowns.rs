@@ -51,6 +51,42 @@ fn crowns_are_closed() {
 }
 
 #[test]
+fn raised_goggle_straps_reach_the_frame_over_the_knit() {
+    let mut look = with(Part::Headwear, 2); // Beanie
+    look.part_mut(Part::Eyewear).style = 3; // Goggles up
+    look.body = Body::default();
+    for detail in Detail::ALL {
+        let mesh = Closet::default().parts(&look, detail, &[Part::Headwear, Part::Eyewear]);
+        let hat = Cloth::new(&mesh, &[Slot::Head]);
+        let strap = Cloth::new(&mesh, &[Slot::Strap]);
+        let rim = Cloth::new(&mesh, &[Slot::Frame]);
+        for side in body::SIDES {
+            // Trace the sloping band across the temple, from exposed webbing
+            // into the rim. Check the centre and both sides of the join.
+            let way = Vec3::X * side;
+            for dy in [-0.004, 0., 0.004] {
+                for mm in 38..=66 {
+                    let z = mm as f32 * 0.001;
+                    let p = Vec3::new(0., 1.7785 + dy + (z - 0.0655) * 0.714, z);
+                    let cloth = hat.farthest(p, way);
+                    let band = strap.farthest(p, way);
+                    let frame = rim.farthest(p, way);
+                    assert!(
+                        cloth > 0. && band.max(frame) > cloth,
+                        "{detail:?} {side} {p}"
+                    );
+                    if mm == 38 {
+                        assert!(band > frame);
+                    } else if mm == 66 {
+                        assert!(frame > band);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_bare_scalp_has_no_ledge_above_the_temples() {
     let mut closet = Closet::default();
     for (face, style) in

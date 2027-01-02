@@ -1,12 +1,12 @@
-//! Numbers a designer can change. Loaded from `data/skier.ron`.
+//! Numbers a designer can change. Their values are in `data/skier.ron`, which
+//! `build.rs` makes the `Default` here.
 
 use serde::{Deserialize, Serialize};
 
-use super::{FlightTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning};
-use crate::math::fabs;
+use super::{
+    FlightTuning, GrabTuning, HipTuning, PopTuning, RideTuning, SteadyTuning, TrickTuning,
+};
 
-// Version 1 runs predate the third value in both the course and brake
-// settings. Keep their recorded gains and fill in only the missing limit.
 /// The right stick to a side throws the body's weight there (Playtest, 2026-12-24: "maybe
 /// should shift weight?").
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,92 +27,13 @@ pub struct ShiftTuning {
 
 impl Default for ShiftTuning {
     fn default() -> Self {
-        Self {
-            time: 0.08,
-            turn: 0.53,
-            deeper: [0.25, 0.4, 0.2],
-            tip: [0.17, 0.45],
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Gains {
-    Current([f64; 3]),
-    Original([f64; 2]),
-}
-
-impl Gains {
-    fn with_limit(self, limit: f64) -> [f64; 3] {
-        match self {
-            Self::Current(values) => values,
-            Self::Original([a, b]) => [a, b, limit],
-        }
-    }
-}
-
-fn course<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], D::Error> {
-    Ok(Gains::deserialize(d)?.with_limit(SkierTuning::default().course[2]))
-}
-
-pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], D::Error> {
-    Ok(Gains::deserialize(d)?.with_limit(SteadyTuning::default().brake[2]))
-}
-
-/// Total equipped mass. The legs and equipment keep their 29 kg.
-///
-/// The game has one weight for everybody, the standard one. The others are for runs
-/// that were logged while it could be chosen, and for comparisons.
-///
-/// Written as kilograms: the live tuning panel keeps its files as plain values, and
-/// those have no room for the name of a choice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "f64", from = "f64")]
-pub enum SkierSize {
-    Light,
-    #[default]
-    Standard,
-    Heavy,
-}
-
-impl SkierSize {
-    pub const ALL: [Self; 3] = [Self::Light, Self::Standard, Self::Heavy];
-
-    pub fn kg(self) -> f64 {
-        match self {
-            Self::Light => 72.,
-            Self::Standard => 87.,
-            Self::Heavy => 102.,
-        }
-    }
-
-    pub(super) fn torso_scale(self) -> f64 {
-        (self.kg() - 29.) / 58.
-    }
-}
-
-impl From<SkierSize> for f64 {
-    fn from(size: SkierSize) -> Self {
-        size.kg()
-    }
-}
-
-/// The nearest there is.
-impl From<f64> for SkierSize {
-    fn from(kg: f64) -> Self {
-        let off = |size: &Self| fabs(size.kg() - kg);
-        let near = Self::ALL
-            .into_iter()
-            .min_by(|a, b| off(a).total_cmp(&off(b)));
-        near.unwrap_or_default()
+        SkierTuning::default().shift
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkierTuning {
-    pub size: SkierSize,
     /// Edge angle at full stick, rad.
     pub most_edge: f64,
     /// Edge angles at which moving the load fore and aft starts to steer, and
@@ -123,40 +44,18 @@ pub struct SkierTuning {
     /// pair of inside edges keeps itself straight, and shifting weight steers.
     pub glide_edge: [f64; 2],
     /// Share of the straight-running inside edge released when rolling both
-    /// skis through flat in a linked carve. Older runs held it all the way.
-    #[serde(default)]
+    /// skis through flat in a linked carve.
     pub parallel_transfer: f64,
     /// Share of available rotation torque lost to rail contact at body
     /// weight. A hop frees the skis to finish a swap.
-    #[serde(default)]
     pub grind_drag: f64,
     /// Share of rail alignment released at full opposing stick on snow.
-    /// Runs recorded before the change used the full pull at entry.
-    #[serde(default)]
     pub rail_yield: f64,
-    /// Seconds of help just before rail entry. Older runs used the entire
-    /// approach and added a steering input as well as a sideways force.
-    #[serde(default)]
+    /// Seconds of help just before rail entry.
     pub rail_guide: f64,
-    /// Include picnic benches in leg contact. Earlier runs only hit the deck.
-    #[serde(default)]
-    pub rail_seats: bool,
-    /// Deflect the tip or tail that brushes a missed tube. Earlier runs
-    /// checked only the boots beside it.
-    #[serde(default)]
-    pub rail_tips: bool,
-    /// Let a glancing entry go and read partial taps on wide tops.
-    /// Older runs held the skis in and always tapped a whole stance.
-    #[serde(default)]
-    pub rail_release: bool,
-    /// Measure turn lag in the direction of travel when riding backwards.
-    /// Earlier recordings compared a boot-space turn with a travel-space skid.
-    #[serde(default)]
-    pub switch_braking: bool,
-    /// Keep a switch slash through walking speed. Earlier recordings
-    /// eased out of the slash as soon as the skier slowed to 3 m/s.
-    #[serde(default)]
-    pub switch_slash: bool,
+    /// How far a turn held onto a box can angle the skis before it
+    /// becomes a spin, rad.
+    pub rail_entry_angle: f64,
     /// How far the body tips back from square to the slope toward the way the
     /// ground is really pushing: none on frictionless snow, plumb at a steady
     /// speed.
@@ -167,7 +66,6 @@ pub struct SkierTuning {
     /// Stick centred: how hard the skier leans to stay on the line they were on,
     /// per second, and how far ahead they look at the way it is bending, s.
     /// The third value limits the correction in g.
-    #[serde(deserialize_with = "course")]
     pub course: [f64; 3],
     /// A hard stop swings the skis once the body leans less than the first of
     /// these, rad, and not at all past the second.
@@ -215,9 +113,10 @@ pub struct SkierTuning {
     pub edge_margin: f64,
     /// How fast the wanted turn may change, per second of full range.
     pub turn_rate: f64,
+    /// Scale of a deliberate side slide, without changing a bumper stop.
+    pub slide_amount: f64,
     /// How much fore-aft stance and leg extension tighten a part-stick turn.
     pub commitment: [f64; 2],
-    #[serde(default)]
     pub shift: ShiftTuning,
     /// How fast balance errors are closed, 1/s, and how far ahead the edges look
     /// to make up for the time a ski takes to answer, s.
@@ -267,7 +166,6 @@ pub struct SkierTuning {
     /// How much gentler the skier corrects balance in an even turn in deep snow, as a
     /// share. A ski has to sink before that snow pushes back, and whoever answers it as
     /// on a piste throws the weight from foot to foot.
-    #[serde(default)]
     pub deep_gentle: f64,
     /// Extra load shift that corrects a skid, m per rad, a turn rate, m per
     /// rad/s, and its limit, m.
@@ -307,18 +205,12 @@ pub struct SkierTuning {
     pub flight: FlightTuning,
     pub pop: PopTuning,
     pub tricks: TrickTuning,
-    /// A fresh tap during a pivot can carry it into the next half turn.
-    /// Older recordings ignored taps until both skis had settled.
-    #[serde(default)]
-    pub link_pivots: bool,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
     /// How much sooner to fold into a tuck when running down a steep pitch,
-    /// m/s. Recorded tunings without this field use the original speed ramp.
-    #[serde(default)]
+    /// m/s.
     pub descent_tuck: f64,
     /// Share of a tuck that can be kept at full stick in a clean carve.
-    #[serde(default)]
     pub carve_tuck: f64,
     /// Time the body takes to stand up from low, s.
     pub rise_time: f64,
@@ -367,13 +259,15 @@ pub struct SkierTuning {
     pub hip_side: f64,
     pub hip_fore: f64,
     /// How far a leg can swing at the hip.
-    pub hips: super::HipTuning,
+    pub hips: HipTuning,
     pub twist: f64,
     pub boot_roll: f64,
     pub boot_flex: f64,
     /// How firmly the ankle calms a boot that rocks fore and aft on the springy
     /// ski, N·m·s/rad, and how soon it gives in to slower pitching, s.
     pub boot_damp: [f64; 2],
+    /// The same while standing or starting slowly on a very steep face.
+    pub perched_damp: [f64; 2],
     /// Most angle between shin and leg line sideways, rad.
     pub knee_angulation: f64,
     /// Edge servo, N·m/rad and N·m·s/rad.
@@ -413,8 +307,6 @@ pub struct SkierTuning {
     pub drag_area: [f64; 2],
     /// At racing airspeeds the tuck shelters less of the skier. Onset and full
     /// effect in m/s, then the extra drag area in a full tuck, m².
-    /// Runs recorded before this curve keep their original drag.
-    #[serde(default)]
     pub tuck_drag_rise: [f64; 3],
     /// Hidden help.
     pub steady: SteadyTuning,
@@ -468,153 +360,6 @@ pub struct SkierTuning {
 
 impl Default for SkierTuning {
     fn default() -> Self {
-        Self {
-            size: SkierSize::Standard,
-            most_edge: 1.20,
-            press_edge: [0.02, 0.1],
-            glide_edge: [0.1, 0.15],
-            parallel_transfer: 1.0,
-            grind_drag: 0.35,
-            rail_yield: 1.,
-            rail_guide: 0.55,
-            rail_seats: true,
-            rail_tips: true,
-            rail_release: true,
-            switch_braking: true,
-            switch_slash: true,
-            upright: 1.0,
-            tilt: [0.05, 0.7],
-            course: [0.8, 0.12, 9.0],
-            swing_from: [0.35, 0.6],
-            swing_back: [0.55, 0.75, 0.5],
-            trust: [0.1, 0.25],
-            stop_trust: 0.5,
-            sidewall_depth: [0.008, 0.024],
-            bank_edge: 0.8,
-            bank_steer: 0.5,
-            most_side: 0.9,
-            hold: 0.95,
-            deep_hold: 0.705,
-            deep_learn: 0.217,
-            grip_reserve: 1.2,
-            brake_fade: 3.85,
-            brake_side: 1.07,
-            slip: [1.91, 0.42, 3.0],
-            creep: [0.05, 0.0922],
-            slip_speed: 2.5,
-            edge_margin: 0.02,
-            turn_rate: 8.0,
-            commitment: [0.60, 0.40],
-            shift: ShiftTuning::default(),
-            balance: [8.24, 0.15],
-            lean_start: 2.5,
-            cross: [0.1, 0.35],
-            keen: [0.35, 0.7],
-            keen_lean: [5.0, 7.5, 1.0],
-            keen_bend: [0.5, 1.5],
-            cross_turn: 3.0,
-            // Release the old turn quickly. Give the skier time to get
-            // their weight across before the new edges bite.
-            cross_edge: 1.90,
-            measured_rates: [5.0, 1.7],
-            carry: [0.2, 0.3, 0.05, 0.4],
-            lean_rate: [3.0, 3.6, 0.456],
-            counter_edge: 0.0467,
-            first_edge: 0.08,
-            least_push: 0.166,
-            tail_trim: 0.149,
-            deep_trim: 0.0335,
-            deep_point: 0.0502,
-            deep_steer: 2.36,
-            deep_lean: 0.71,
-            deep_press: 3.26,
-            deep_gentle: 0.7,
-            press: [0.266, 0.0309, 0.0854],
-            edge_time: 0.0369,
-            settle: [0.04, 0.3, 0.7],
-            calm: [0.6, 0.15, 0.8, 0.28],
-            edge_rate: 1.45,
-            press_reach: [0.365, 0.448],
-            hip_bend: 0.287,
-            stance: [20.0, 13.3],
-            stance_travel: 0.10,
-            stance_centre: -0.0396,
-            leg: [0.60, 0.79, 0.88],
-            leg_long: 0.833,
-            body_height: 0.25,
-            lowest: 0.82,
-            absorb: 4.5,
-            flight: FlightTuning::default(),
-            pop: PopTuning::default(),
-            tricks: TrickTuning::default(),
-            link_pivots: true,
-            tuck_from: [8.5, 11.0],
-            descent_tuck: 1.25,
-            carve_tuck: 0.3,
-            rise_time: 0.465,
-            extend_time: 0.12,
-            leg_spring: [130.0, 24.1],
-            leg_each: 600.0,
-            light: [0.15, 0.5],
-            wedge: [0.35, 0.60, 0.1, 800.0],
-            parallel: [1500.0, 40.0, 0.02, 300.0],
-            sideways: [0.12, 0.3, 0.6],
-            wedge_soft: [1.0, 0.40],
-            slash: 0.45,
-            slashed: [0.03, 0.25],
-            nose: [0.12, 400.0],
-            leg_limits: [0.50, 0.90],
-            leg_spare: 0.0084,
-            leg_force: 2200.0,
-            leg_stop: [6.0e4, 1500.0],
-            hip_side: 200.0,
-            hip_fore: 250.0,
-            hips: super::HipTuning::default(),
-            twist: 80.0,
-            boot_roll: 285.0,
-            boot_flex: 200.0,
-            boot_damp: [20.0, 0.1],
-            knee_angulation: 0.25,
-            edge_servo: [2150.0, 45.0],
-            caught: [0.162, 0.345],
-            edge_trim: [5.78, 0.15],
-            yaw_servo: [123.0, 21.0],
-            quick_press: [0.0348, 0.2, 0.12, 0.15],
-            waist_room: 0.866,
-            stance_width: [0.36, 0.24],
-            stance_servo: [3000.0, 170.0],
-            waist_servo: [435.0, 101.0],
-            waist_twist: [94.0, 30.3],
-            waist_torque: 600.0,
-            pelvis_servo: [358.0, 16.3],
-            pelvis_twist: [336.0, 8.72],
-            waist_joint: [1.5e5, 1300.0],
-            bend: [0.62, 0.16],
-            body_roll: [0.797, 0.433],
-            counter: 0.103,
-            drag_area: [0.65, 0.25],
-            tuck_drag_rise: [72.0, 80.0, 0.20],
-            steady: SteadyTuning::default(),
-            ride: RideTuning::default(),
-            fore_rate: 4.0,
-            sense: 0.0143,
-            skid: [0.0256, 1.46],
-            pivot_lean: 0.0591,
-            pivot_flat: 1.36,
-            pivot_push: 0.4,
-            pivot_press: 0.30,
-            lag: [0.05, 0.2],
-            wind: [60.0, 6.0, 0.10],
-            wind_grip: 60.0,
-            swing: [8.0, 4.0],
-            swing_edge: 0.06,
-            swing_press: 0.05,
-            pivot_counter: 0.6,
-            pole: [70.0, 0.75, 45.0],
-            brake_room: 0.18,
-            brake_loose: 0.7,
-            pivot_back: 0.20,
-            slip_edge: [0.121, 0.138],
-        }
+        include!(concat!(env!("OUT_DIR"), "/skier.rs"))
     }
 }

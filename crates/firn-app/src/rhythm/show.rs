@@ -16,6 +16,8 @@ use wgpu::*;
 pub(crate) struct Show {
     history: History,
     lights: Option<Lights>,
+    /// The glow of a new best belongs to the results, not to the recording.
+    won: bool,
     pass: Option<Pass>,
 }
 
@@ -33,7 +35,7 @@ struct Bound {
 
 impl Show {
     pub(super) fn frame(&mut self, g: &GameSession, line: Option<&Line>) {
-        self.lights = if let Some(line) = line.filter(|_| !g.settings.reduced_motion) {
+        self.lights = if let Some(line) = line.filter(|_| !g.settings.ui.reduced_motion) {
             Some(self.history.next(&g.ride, &g.last_snapshot, line))
         } else {
             self.history = History::default();
@@ -48,10 +50,25 @@ impl Show {
         let mut lights = self.history.next(&stage.ride, &stage.snap, line);
         lights.course(stage, line, quiet);
         self.lights = Some(lights);
+        self.won = false;
+    }
+
+    /// `age` is how long the results of a new best have been up.
+    pub(super) fn new_best(&mut self, age: f32, z: f64) {
+        if let Some(lights) = &mut self.lights {
+            lights.new_best(age, z as f32);
+            self.won = true;
+        }
+    }
+
+    /// Whether this picture shows the generated ridge, which has a moon and no
+    /// sun. A regular mountain with music keeps its own daylight.
+    pub(crate) fn moonlit(&self) -> bool {
+        self.lights.is_some_and(|l| l.ridge())
     }
 
     pub(super) fn record(&self, recording: &mut Recording) {
-        if let Some(lights) = self.lights {
+        if let Some(lights) = self.lights.filter(|_| !self.won) {
             recording
                 .lights
                 .expose(recording.buffer.record_time(), lights);
@@ -61,9 +78,22 @@ impl Show {
 
     pub(super) fn review(&mut self, game: &GameSession, recording: &Recording) {
         let time = game
-            .last_replay_frame
+            .replay
+            .frame
             .as_ref()
             .map_or(f64::INFINITY, |f| f.replay_time);
+        // Settings can change after recording, including before the first
+        // redraw. Quiet the sampled copy, leaving the original for later.
+        if game.settings.ui.reduced_motion {
+            self.lights = recording
+                .lights
+                .at(time)
+                .or_else(|| recording.lights.earliest());
+            if let Some(lights) = &mut self.lights {
+                lights.reduce_motion(recording.still_sky);
+            }
+            return;
+        }
         let Some((stamp, mut lights)) = recording.lights.sample(time) else {
             // The first solver tick may precede the first redraw of the ridge.
             self.lights = recording.lights.earliest().map(Lights::without_trails);
@@ -71,7 +101,7 @@ impl Show {
         };
         // A rejoin can precede the first new exposure by a full redraw.
         // Never attach a previous segment's trail to the current skis.
-        if let Some(player) = &game.replay_player {
+        if let Some(player) = &game.replay.player {
             let clip = player.clip();
             let segment = |at| {
                 let end = clip.snapshots.partition_point(|s| s.record_time <= at);
@@ -89,7 +119,13 @@ impl Show {
     // Dropping a track during a normal run uses the mountain's recorder.
     // Its replay can extend back before the song, when the snow was unlit.
     pub(super) fn mountain(&mut self, game: &GameSession, line: &Line, frames: &mut Exposures) {
-        if game.settings.reduced_motion {
+        // The light samples have the current ride's clock. Keep its trail
+        // intact for Resume, without projecting it onto an earlier ride.
+        if game.replay.previous {
+            self.lights = None;
+            return;
+        }
+        if game.settings.ui.reduced_motion {
             self.frame(game, None);
         } else if super::live(game) {
             self.frame(game, Some(line));
@@ -98,7 +134,8 @@ impl Show {
             }
         } else if matches!(game.screen, super::Screen::Pause | super::Screen::Replay) {
             let time = game
-                .last_replay_frame
+                .replay
+                .frame
                 .as_ref()
                 .map_or(game.replay_buffer.record_time(), |f| f.replay_time);
             self.lights = frames.at(time);
@@ -166,6 +203,7 @@ impl Pass {
             concat!(
                 include_str!("../light.wgsl"),
                 include_str!("../render/afterglow.wgsl"),
+                include_str!("../render/arch.wgsl"),
                 include_str!("../render/prism.wgsl"),
                 include_str!("../render/spectrum.wgsl"),
                 include_str!("../render/frost.wgsl")

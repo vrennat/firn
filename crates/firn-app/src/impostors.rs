@@ -3,7 +3,7 @@
 //! nearest ones, so that a tree does not jump from one to the next as the skier passes.
 
 use crate::{
-    materials::{Foliage, needles},
+    materials::{Foliage, drift_at, needles},
     mesh::{PropMat, PropMesh},
     models,
     render::Gpu,
@@ -38,7 +38,7 @@ fn from(ix: usize, iy: usize) -> Vec3 {
 }
 
 /// A tree seen from `dir`, twice as large as it is kept.
-fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
+fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage], drift: &[[u8; 4]]) -> Vec<Point> {
     let [width, height] = [WIDTH * 2, HEIGHT * 2];
     let size = Vec2::new(width as f32, height as f32);
     let right = Vec3::Y.cross(dir).normalize();
@@ -80,9 +80,10 @@ fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
                 }
                 let mut n = [0, 1, 2].map(|k| mix(v.map(|v| v.normal[k])));
                 let open = mix(v.map(|v| v.meta[0]));
+                let uv = || [0, 1].map(|k| mix(v.map(|v| v.uv[k])));
                 // As in `painted`, as far as it does not depend on the light.
                 let (color, snow, open) = if is(PropMat::Foliage) {
-                    let [u, v] = [0, 1].map(|k| mix(v.map(|v| v.uv[k])));
+                    let [u, v] = uv();
                     let (needle, there, snow) = needles(&foliage[card as usize], u, v);
                     if there < 0.38 {
                         continue;
@@ -96,13 +97,18 @@ fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
                     let tint = (0.82 + 1.8 * color) * deep * deep * (3. - 2. * deep);
                     (needle * tint, snow * t * t * (3. - 2. * t), open)
                 } else if is(PropMat::Snow) {
+                    let [u, v] = uv();
+                    let Some(light) = drift_at(drift, u, v) else {
+                        continue;
+                    };
+                    let open = open * light;
                     // Match the green backs of the two-sided boughs in painted.
                     let green = Vec3::new(0.012, 0.074, 0.056);
-                    if v[0].meta[1] > 1. && winding < 0. {
+                    if winding < 0. || holds == 0. {
                         n = Vec3::NEG_Y.into();
                         (green, 0., open * 0.68)
                     } else {
-                        (green, 0.78 + 0.22 * n[1].max(0.), open * 0.92)
+                        (green, (0.62 + n[1]).clamp(0., 1.), open)
                     }
                 } else {
                     let bark = is(PropMat::Bark);
@@ -141,14 +147,14 @@ fn halve(points: &[Point], width: usize, keep: f32) -> Vec<Point> {
 
 /// Colour and cover in the left half of every picture, the rest in the right half. Two
 /// textures would be one more than a browser allows, and so would 384 layers.
-pub fn atlas(g: &Gpu, foliage: &[Foliage]) -> TextureView {
+pub fn atlas(g: &Gpu, foliage: &[Foliage], drift: &[[u8; 4]]) -> TextureView {
     let mut data: Vec<u8> = vec![];
     let views = GRID * GRID;
     for shape in 0..3 {
-        // So small nobody can tell it from the finest one.
-        let tree = models::prop(shape, 1);
+        // The last mesh and its picture share every spray and snow edge.
+        let tree = models::prop(shape, 2);
         for i in 0..views {
-            let mut points = draw(&tree, from(i % GRID, i / GRID), foliage);
+            let mut points = draw(&tree, from(i % GRID, i / GRID), foliage, drift);
             let mut width = WIDTH * 2;
             for mip in 0..MIPS {
                 points = halve(&points, width, if mip == 0 { 0. } else { 0.25 });
@@ -191,15 +197,19 @@ mod tests {
     #[test]
     fn a_far_tree_fits_its_pictures_and_has_needles_and_snow() {
         let foliage = crate::materials::foliage();
+        let drift = crate::materials::spruce_snow();
         for shape in 0..3 {
-            let mesh = models::prop(shape, 1);
+            let mesh = models::prop(shape, 2);
+            let card = models::prop(shape, 3);
+            // Leave two transparent texels for filtering on either side.
+            let limit = HALF.x * (card.vertices[0].position[0].abs() - 4. / WIDTH as f32);
             for v in &mesh.vertices {
                 let [x, y, z] = v.position;
-                assert!(x.hypot(z) < HALF.x && (y - MIDDLE).abs() < HALF.y || y < ROOTS);
+                assert!(x.hypot(z) < limit && (y - MIDDLE).abs() < HALF.y || y < ROOTS);
             }
             // On the horizon, half way up and from above.
             for (ix, iy) in [(0, 0), (2, 7), (5, 6), (3, 4)] {
-                let points = halve(&draw(&mesh, from(ix, iy), &foliage), WIDTH * 2, 0.);
+                let points = halve(&draw(&mesh, from(ix, iy), &foliage, &drift), WIDTH * 2, 0.);
                 let many = |of: &dyn Fn(f32) -> bool| {
                     (points.iter().filter(|p| p[3] > 0.5 && of(p[7] / p[3]))).count()
                 };
@@ -208,6 +218,54 @@ mod tests {
                     snowy > 40 && green > 40,
                     "{shape} from {ix},{iy}: {snowy} {green}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn projected_snow_and_gaps_survive_simplification() {
+        let foliage = crate::materials::foliage();
+        let drift = crate::materials::spruce_snow();
+        for shape in 0..3 {
+            let meshes = [0, 1, 2].map(|level| models::prop(shape, level));
+            for (x, y) in [
+                (0, 0),
+                (2, 0),
+                (4, 0),
+                (7, 0),
+                (7, 3),
+                (7, 5),
+                (7, 7),
+                (1, 3),
+            ] {
+                let dir = from(x, y);
+                let pictures = meshes
+                    .each_ref()
+                    .map(|mesh| halve(&draw(mesh, dir, &foliage, &drift), 2 * WIDTH, 0.));
+                let measure = |image: &[Point]| {
+                    let cover = image.iter().map(|p| p[3]).sum::<f32>();
+                    let snow = image.iter().map(|p| p[7]).sum::<f32>() / cover;
+                    (cover, snow)
+                };
+                let (close, white) = measure(&pictures[0]);
+                for (level, image) in pictures.iter().enumerate().skip(1) {
+                    let (cover, snow) = measure(image);
+                    // Count missing needles and filled holes separately from
+                    // snow so one cannot compensate for losing the other.
+                    let changed = image
+                        .iter()
+                        .zip(&pictures[0])
+                        .map(|(a, b)| (a[3] - b[3]).abs())
+                        .sum::<f32>()
+                        / close;
+                    let ratio = cover / close;
+                    assert!(
+                        (0.77..1.18).contains(&ratio)
+                            && changed < 0.38
+                            && (snow - white).abs() < 0.10,
+                        "{shape} mesh {level} view {x},{y}: cover {ratio}, change {changed}, snow {snow} vs {white}"
+                    );
+                }
             }
         }
     }

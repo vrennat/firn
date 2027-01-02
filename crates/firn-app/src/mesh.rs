@@ -54,10 +54,16 @@ pub struct SkinPose {
     pub retrieving: [f32; 2],
     /// Snow stuck to clothing, 0 to 1.
     pub snow_cling: f32,
+    /// Loose powder thrown high enough to reach the jacket, 0 to 1.
+    pub high_spray: f32,
     /// How much of it reached the whole body in a fall, also 0 to 1.
     pub packed_snow: f32,
     /// Snow pressed into the left, right, front and back of the hips and chest.
     pub contact_snow: [glam::Vec4; 2],
+    /// The same on head, arms and legs, by bone.
+    pub limb_snow: crate::character::dusted::Coat,
+    /// How wet the clothes are on the legs and above the hips, 0 to 1.
+    pub wet: glam::Vec4,
     /// The wind in the clothes.
     pub cloth: crate::character::cloth::Blown,
 }
@@ -89,6 +95,8 @@ pub enum PropMat {
     Foliage = 9,
     /// Architectural glass with 3D parallax interior room mapping.
     Window = 10,
+    /// Tinted gondola glazing. Only uphill cars have passengers.
+    CabinGlass = 11,
 }
 
 impl PropMat {

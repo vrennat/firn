@@ -1,10 +1,9 @@
-//! Give in the straps of a chest camera and the smaller motion left
-//! after the skier's neck takes up the same loads at the helmet.
+//! Helmet motion after the skier's neck takes up a load.
 
-use super::{Camera, Mode, Rig};
+use super::{Camera, Rig};
 use firn_sim::{
     math::{smoothstep, wrap_angle},
-    snapshot::{SkierMode, Snapshot},
+    snapshot::{RagdollBone, SkierMode, Snapshot},
 };
 use glam::{DQuat, DVec2, DVec3};
 
@@ -23,6 +22,9 @@ pub(super) struct Mount {
     trick_neck: Option<(DQuat, DVec3)>,
     look: DVec2,
     shoulder: f64,
+    // The way down before takeoff, rad, and how much the flight sets the view.
+    way: f64,
+    flown: f64,
 }
 
 /// When the lens turns past the cheek it must travel with the head.
@@ -32,13 +34,12 @@ pub(crate) fn helmet_eye(s: &Snapshot, eye: DVec3, direction: DVec3, up: DVec3) 
     let across = smoothstep(0.6, 0., level.dot(s.upper.forward()))
         * smoothstep(0.9, 0.45, direction.dot(s.upper.forward()));
     let beyond = level / level.length().max(0.45);
-    eye.lerp(s.upper.p + up * 0.33 + beyond * 0.28, across)
+    eye.lerp(s.upper.p + up * 0.39 + beyond * 0.31, across)
 }
 
 impl Camera {
-    /// A body-mounted camera. Use the upper body's rotation for the mount,
-    /// including spins and inversions. On snow the neck can look further
-    /// into a turn and level out more of the bank than a chest strap can.
+    /// Carry the torso's rotation through tricks. On snow the neck lets
+    /// the skier look into the turn and level out some of the bank.
     pub(super) fn ride_along(
         &mut self,
         s: &Snapshot,
@@ -48,22 +49,33 @@ impl Camera {
         look: DVec2,
         tilt: DVec2,
     ) -> (DVec3, DVec3, f64) {
-        let helmet = self.mode == Mode::Helmet;
-        let chest = s.upper.q;
-        let carrying = s.trick.on || s.mode == SkierMode::Airborne;
-        let backwards = helmet && s.upper.forward().dot(s.velocity.with_y(0.)) < -1.2;
+        let fallen = s.mode == SkierMode::Crashed;
+        let anchor = if fallen {
+            s.ragdoll[RagdollBone::Head as usize]
+        } else {
+            s.upper
+        };
+        let chest = anchor.q;
+        let carrying = fallen || s.trick.on || s.mode == SkierMode::Airborne;
+        let backwards = s.upper.forward().dot(s.velocity.with_y(0.)) < -1.2;
         if !s.trick.on {
             self.mount.trick_neck = None;
         }
+        let slope = self
+            .mount
+            .falling(s, dt, slope, self.ready, self.reduced_motion);
         let mut lift = DVec3::Y;
         let target = if self.reduced_motion && carrying {
             self.facing() * DQuat::from_rotation_x(-rig.tilt.to_radians())
-        } else if helmet && s.trick.on {
+        } else if fallen {
+            // The head and torso can now turn independently.
+            anchor.q
+        } else if s.trick.on {
             // Carry the neck turn through a trick. Re-evaluating which end
             // leads in mid-air would reverse the view halfway through a spin.
             let (neck, up) = self.mount.trick_neck.unwrap_or_else(|| {
                 let gaze = if backwards {
-                    chest.conjugate() * self.mount.on_snow(s, slope, rig, helmet, false)
+                    chest.conjugate() * self.mount.on_snow(s, slope, rig, false)
                 } else {
                     DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
                 };
@@ -73,12 +85,9 @@ impl Camera {
             // World up would put the lens at the waist halfway through a flip.
             lift = chest * up;
             chest * neck
-        } else if carrying && !backwards {
-            chest * DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
         } else {
-            // Keep looking over the shoulder on a straight switch jump.
-            self.mount
-                .on_snow(s, slope, rig, helmet, self.reduced_motion)
+            // In the helmet a straight jump keeps the view from the snow.
+            self.mount.on_snow(s, slope, rig, self.reduced_motion)
         };
         let offset = DVec2::new(-look.x * 1.65, look.y * 0.68);
         if !self.ready {
@@ -106,13 +115,24 @@ impl Camera {
         let forward = q * DVec3::Z;
         let mut arm = s.upper.p - s.com + s.upper.up() * rig.up - s.upper.left() * rig.side
             + s.upper.forward() * rig.back;
-        if helmet {
+        if fallen {
+            // Keep the same spring through impact. By the time the skier
+            // stands, the shoulders are carrying the camera again.
+            let high = anchor.p - s.com + anchor.up() * 0.22 + forward * 0.12;
+            arm = high.lerp(arm, smoothstep(0.65, 1., s.rise));
+        } else {
             arm = helmet_eye(s, s.com + arm, forward, lift) - s.com;
         }
         if !self.ready || rig.carry == 0. {
             self.drag = arm;
         }
         self.drag += (arm - self.drag) * (1. - (-dt * rig.carry).exp());
+        if fallen {
+            // During a fast tumble the head can move a long way relative
+            // to the hips before the mount has caught up.
+            let head = anchor.p - s.com;
+            self.drag = head + (self.drag - head).clamp_length_max(0.35);
+        }
         let eye = s.com + self.drag + s.upper.up() * (rig.press * tilt.x);
         let roll = if self.reduced_motion {
             0.0
@@ -126,7 +146,24 @@ impl Camera {
 }
 
 impl Mount {
-    fn on_snow(&mut self, s: &Snapshot, slope: f64, rig: &Rig, helmet: bool, calm: bool) -> DQuat {
+    /// The slope to look along. The ground under a jump comes and goes, so
+    /// keep to the way before takeoff and tip down with the fall from there.
+    fn falling(&mut self, s: &Snapshot, dt: f64, slope: f64, ready: bool, calm: bool) -> f64 {
+        let aloft = s.mode == SkierMode::Airborne && !s.trick.on;
+        let flat = s.velocity.x.hypot(s.velocity.z);
+        let path = s.velocity.y.atan2(flat.max(0.5));
+        if !ready {
+            (self.way, self.flown) = (path, f64::from(u8::from(aloft)));
+        }
+        if s.mode == SkierMode::Skiing {
+            self.way += (path - self.way) * (1. - (-dt / 0.12).exp());
+        }
+        let to = f64::from(u8::from(aloft && !calm));
+        self.flown += (to - self.flown) * (1. - (-dt / 0.15).exp());
+        slope + (self.way.min(path) - slope) * self.flown
+    }
+
+    fn on_snow(&mut self, s: &Snapshot, slope: f64, rig: &Rig, calm: bool) -> DQuat {
         // The top of the spine is more upright than the hinged trunk.
         let shoulders = s.upper.q * DQuat::from_rotation_x(-0.25);
         let f = shoulders * DVec3::Z;
@@ -145,21 +182,20 @@ impl Mount {
             self.shoulder = angle.signum();
         }
         let switch = smoothstep(-0.18, -0.95, ahead.dot(path));
-        let toward = if helmet { 0.41 } else { 0.08 };
-        let glance = angle.clamp(-1.25, 1.25) * toward * (1. - switch);
-        let gaze = if helmet && self.shoulder != 0. {
+        let glance = angle.clamp(-1.25, 1.25) * 0.41 * (1. - switch);
+        let gaze = if self.shoulder != 0. {
             // Blend before unwrapping. On a full pivot the exit is over the
             // opposite shoulder, so scaling an unwrapped turn costs a full spin.
             let back = self.shoulder * std::f64::consts::PI;
             back + wrap_angle(glance + angle * switch - back)
         } else {
-            glance + self.shoulder * 0.76 * switch
+            glance
         };
         let heading = yaw + gaze * smoothstep(0.5, 2., speed);
         let ground = slope + rig.level * (-slope).max(0.);
         let pitch = f.y.clamp(-1., 1.).asin();
         let bank = left.y.atan2((shoulders * DVec3::Y).y);
-        let mixed = ground + (pitch - ground).clamp(-0.56, 0.56) * if helmet { 0.21 } else { 0.54 };
+        let mixed = ground + (pitch - ground).clamp(-0.56, 0.56) * 0.21;
         let mount_pitch = (mixed + rig.tilt.to_radians()).clamp(-1.35, 0.81);
         let roll = if calm {
             0.
@@ -171,7 +207,7 @@ impl Mount {
             * DQuat::from_rotation_z(roll)
     }
 
-    pub fn step(&mut self, s: &Snapshot, dt: f64, landing: f64, chest: bool) -> DVec2 {
+    pub fn step(&mut self, s: &Snapshot, dt: f64, landing: f64) -> DVec2 {
         if dt <= 0. {
             return self.tilt;
         }
@@ -198,11 +234,9 @@ impl Mount {
         let pole = (s.control.stroke * std::f64::consts::PI).sin();
         let pitch = -0.024 * braking - 0.014 * flex - 0.016 * pole - 0.078 * landing;
         let roll = 0.055 * turn + 0.032 * s.grind.sway;
-        let target = DVec2::new(pitch + 0.009 * chatter, roll + 0.006 * chatter)
-            * moving
-            * if chest { 1. } else { 0.46 };
+        let target = DVec2::new(pitch + 0.009 * chatter, roll + 0.006 * chatter) * moving * 0.46;
         // Exact critically damped step for a fixed target over this frame.
-        let w = if chest { 29. } else { 22. };
+        let w = 22.;
         let b = self.rate + (self.tilt - target) * w;
         let e = (-w * dt).exp();
         self.tilt = target + (self.tilt - target + b * dt) * e;
@@ -214,8 +248,12 @@ impl Mount {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ride::Ride;
-    use firn_sim::test_hill::Lane;
+    use crate::{camera::Mode, ride::Ride};
+    use firn_sim::{
+        snow::{ContactProfile, SurfaceDesc},
+        terrain::{Bounds, Obstacle, SurfacePoint, Terrain},
+        test_hill::Lane,
+    };
 
     #[test]
     fn switch_helmet_looks_past_either_shoulder_on_a_cut_and_while_turning() {
@@ -247,9 +285,52 @@ mod tests {
                     let seek = cut.update(&s, &*ride.hill, 0., Default::default(), DVec2::ZERO);
                     for view in [v, seek] {
                         let eye = view.eye - s.upper.p;
+                        assert!(eye.y > 0.37, "step {i} {eye:?}");
                         assert!(eye.z > 0.18 && eye.length() < 0.5, "step {i} {eye:?}");
                         assert!(view.direction.with_y(0.).normalize().z > 0.95, "step {i}");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_helmet_changes_support_without_a_step_at_either_end_of_a_fall() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.com += DVec3::Y * 2.;
+        s.upper.p = s.com + DVec3::Y * 0.3;
+        s.upper.q = DQuat::IDENTITY;
+        let head = RagdollBone::Head as usize;
+        s.ragdoll[head] = s.upper;
+        s.ragdoll[head].p.y += 0.28;
+        for hz in [30, 60, 120] {
+            let mut camera = Camera {
+                mode: Mode::Helmet,
+                shake: 0.,
+                ..Default::default()
+            };
+            let mut last = None;
+            for frame in 0..=hz * 3 {
+                s.mode = if (hz..2 * hz).contains(&frame) {
+                    SkierMode::Crashed
+                } else {
+                    SkierMode::Skiing
+                };
+                s.rise = ((frame as f64 / hz as f64 - 1.5) * 2.).clamp(0., 1.);
+                let view = camera.update(
+                    &s,
+                    &*ride.hill,
+                    1. / hz as f64,
+                    Default::default(),
+                    DVec2::ZERO,
+                );
+                if let Some(old) = last {
+                    assert!(view.eye.distance(old) < 0.08, "{hz} Hz, frame {frame}");
+                }
+                last = Some(view.eye);
+                if frame == hz * 3 / 2 {
+                    assert!(view.eye.y - s.ragdoll[head].p.y >= 0.19);
                 }
             }
         }
@@ -308,34 +389,119 @@ mod tests {
         }
     }
 
+    /// Falls away by this many metres at the origin, then runs out this steep.
+    struct Step(f64, f64);
+
+    impl Terrain for Step {
+        fn surface(&self, _: f64, z: f64) -> SurfacePoint {
+            let steep = if z < 0. { 0.25 } else { self.1 };
+            SurfacePoint {
+                height: -steep * z - if z < 0. { 0. } else { self.0 },
+                dhdx: 0.,
+                dhdz: -steep,
+            }
+        }
+        fn profile(&self, _: f64, _: f64, _: &mut ContactProfile) {}
+        fn appearance(&self, _: f64, _: f64) -> SurfaceDesc {
+            Default::default()
+        }
+        fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
+        fn bounds(&self) -> Bounds {
+            Bounds {
+                min_x: -500.,
+                min_z: -500.,
+                max_x: 500.,
+                max_z: 500.,
+            }
+        }
+    }
+
     #[test]
-    fn landing_flex_is_stronger_on_the_chest_and_recovers_at_any_frame_rate() {
+    fn the_helmet_holds_steady_over_a_hop_and_tips_down_with_a_long_fall() {
+        // Speed up at takeoff, then the hill.
+        for (up, hill) in [
+            (2.5, Step(0., 0.25)),
+            (1.5, Step(12., 0.45)),
+            (1.5, Step(12., 0.05)),
+        ] {
+            for hz in [30., 60., 120.] {
+                let mut camera = Camera {
+                    mode: Mode::Helmet,
+                    ..Default::default()
+                };
+                let ground = |t: f64| hill.height(0., 18. * t);
+                let fall = |t: f64| (up - 4.5) * t - 0.5 * 9.81 * t * t;
+                let mut land = 0.02;
+                while fall(land) > ground(land) {
+                    land += 0.001;
+                }
+                let spot = DVec3::new(0., ground(land), 18. * land);
+                let (mut before, mut most) = (0., 0_f64);
+                for i in 0..((1.5 + land) * hz) as usize {
+                    let t = i as f64 / hz - 1.5;
+                    let mut s = Snapshot {
+                        time: t + 1.5,
+                        mode: SkierMode::Skiing,
+                        velocity: DVec3::new(0., -4.5, 18.),
+                        ..Default::default()
+                    };
+                    let mut feet = DVec3::new(0., -4.5 * t, 18. * t);
+                    if t >= 0. {
+                        s.mode = SkierMode::Airborne;
+                        s.velocity.y += up - 9.81 * t;
+                        feet.y = fall(t);
+                    }
+                    s.com = feet + DVec3::Y;
+                    s.upper.q = DQuat::from_rotation_x(0.5);
+                    s.upper.p = s.com + DVec3::Y * 0.25;
+                    s.pelvis = s.upper;
+                    let v = camera.update(&s, &hill, 1. / hz, Default::default(), DVec2::ZERO);
+                    let pitch = |d: DVec3| d.normalize().y.asin().to_degrees();
+                    let view = pitch(v.direction);
+                    if t < 0. {
+                        before = view;
+                    } else if hill.0 == 0. {
+                        most = most.max((view - before).abs());
+                    } else if (0.5..land - 0.3).contains(&t) {
+                        most = most.max((view - pitch(spot - v.eye)).abs());
+                    }
+                }
+                println!(
+                    "{} m, runs out at {}, {hz} Hz: {most:.1} degrees",
+                    hill.0, hill.1
+                );
+                assert!(most < if hill.0 == 0. { 5. } else { 10. }, "{most}");
+            }
+        }
+    }
+
+    #[test]
+    fn helmet_flex_on_landing_recovers_at_any_frame_rate() {
         let mut snap = Snapshot {
             velocity: DVec3::Z * 20.,
             ..Default::default()
         };
-        let peak = |hz, chest| {
+        let peak = |hz| {
             let mut mount = Mount::default();
             let dt = 1. / f64::from(hz);
             for _ in 0..hz / 10 {
-                mount.step(&snap, dt, 1., chest);
+                mount.step(&snap, dt, 1.);
             }
             let pitch = mount.tilt.x;
             assert!(pitch < 0.);
-            assert_eq!(mount.step(&snap, 0., 0., chest).x, pitch);
+            assert_eq!(mount.step(&snap, 0., 0.).x, pitch);
             for _ in 0..hz {
-                mount.step(&snap, dt, 0., chest);
+                mount.step(&snap, dt, 0.);
             }
             assert!(mount.tilt.length() < 0.0001);
             pitch
         };
-        let chest = peak(60, true);
-        assert!(chest < peak(60, false) * 2.);
+        let pitch = peak(60);
         for rate in [30, 90, 120] {
-            assert!((peak(rate, true) - chest).abs() < 1e-9);
+            assert!((peak(rate) - pitch).abs() < 1e-9);
         }
         snap.velocity = DVec3::ZERO;
-        assert_eq!(Mount::default().step(&snap, 0.1, 1., true), DVec2::ZERO);
+        assert_eq!(Mount::default().step(&snap, 0.1, 1.), DVec2::ZERO);
     }
 
     #[test]
@@ -347,7 +513,7 @@ mod tests {
         for ski in &mut s.skis {
             ski.hardness = 1.;
         }
-        let tilt = |s: &Snapshot| Mount::default().step(s, 1. / 60., 0., true).length();
+        let tilt = |s: &Snapshot| Mount::default().step(s, 1. / 60., 0.).length();
         assert_eq!(tilt(&s), 0.);
         for ski in &mut s.skis {
             ski.load = 425.;

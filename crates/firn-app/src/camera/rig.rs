@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// One camera view.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rig {
-    /// On the head or the chest: sees what he skis into. Otherwise it follows
+    /// On the helmet: sees what he skis into. Otherwise it follows
     /// him along the way he travels.
     pub worn: bool,
     /// Behind, above and to the right of the skier, m. For a camera on the body:

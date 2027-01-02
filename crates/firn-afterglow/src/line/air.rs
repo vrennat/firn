@@ -49,7 +49,7 @@ impl Air {
             let Some(arc) = arc else {
                 return Some(Lip { across: 0., sign });
             };
-            let across = arc.x(s.com.z) - s.com.x;
+            let across = arc.near(s.com.x, s.com.z) - s.com.x;
             let lateral = arc.tangent(s.com.z) * s.velocity.z - s.velocity.x;
             (sign * lateral > 1.).then_some(Lip { across, sign })
         });
@@ -112,7 +112,8 @@ impl Air {
         // Subtract the valley bend at both contacts. Boot positions
         // change during a flip, even when the rider never moves across.
         let transfer = if let (Some(lip), Some(arc)) = (f.lip, arc) {
-            let travel = (arc.x(s.com.z) - s.com.x - lip.across) * lip.sign;
+            // Also over the crown into the next valley.
+            let travel = crate::slope::off((arc.x(s.com.z) - s.com.x - lip.across) * lip.sign, 0.);
             if travel >= 3. && now - f.at >= 0.25 {
                 travel
             } else {

@@ -7,8 +7,8 @@ pub fn run(seconds: &str) -> Result<(), String> {
     let seconds = duration(seconds)?;
     let mut settings = UserSettings::default();
     settings.choose_place(firn_world::HOME);
-    settings.drop_index = 0;
-    settings.weather_index = 0;
+    settings.run.drop_index = 0;
+    settings.run.weather_index = 0;
     let mut game = GameSession::new_sync(settings, true)?;
     game.apply_command(UiCommand::RideOnline);
     let mut link = None;

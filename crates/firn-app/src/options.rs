@@ -16,16 +16,21 @@ pub enum OptionsTab {
     Display,
     Graphics,
     Audio,
+    #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+    Debug,
 }
 
 impl OptionsTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self;
+        6 + cfg!(all(feature = "private-tuning", not(target_arch = "wasm32"))) as usize] = [
         Self::Interface,
         Self::Controls,
         Self::Camera,
         Self::Display,
         Self::Graphics,
         Self::Audio,
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        Self::Debug,
     ];
 
     pub fn label(self) -> &'static str {
@@ -36,6 +41,8 @@ impl OptionsTab {
             Self::Display => "Display",
             Self::Graphics => "Graphics",
             Self::Audio => "Audio",
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            Self::Debug => "Debug",
         }
     }
 
@@ -52,17 +59,64 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Interface => &[UiSize, Units, Hud, ButtonHints, LocalSkiers],
-            Self::Controls => &[
-                SkiLayout,
-                LookSensitivity,
-                InvertLookY,
-                InvertLookX,
-                StickDeadzone,
-                Rumble,
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                AdaptiveTriggers,
-            ],
+            Self::Interface => {
+                const BASIC: &[OptionId] = &[UiSize, Units, Hud, Minimap, ButtonHints, LocalSkiers];
+                #[cfg(target_arch = "wasm32")]
+                return BASIC;
+                #[cfg(not(target_arch = "wasm32"))]
+                match (crate::updates::offered(), crate::reports::offered()) {
+                    (false, false) => BASIC,
+                    (false, true) => &[
+                        UiSize,
+                        Units,
+                        Hud,
+                        Minimap,
+                        ButtonHints,
+                        LocalSkiers,
+                        ShareReports,
+                    ],
+                    (true, false) => &[
+                        UiSize,
+                        Units,
+                        Hud,
+                        Minimap,
+                        ButtonHints,
+                        LocalSkiers,
+                        CheckUpdates,
+                    ],
+                    (true, true) => &[
+                        UiSize,
+                        Units,
+                        Hud,
+                        Minimap,
+                        ButtonHints,
+                        LocalSkiers,
+                        CheckUpdates,
+                        ShareReports,
+                    ],
+                }
+            }
+            Self::Controls => {
+                const ROWS: &[OptionId] = &[
+                    SkiLayout,
+                    LookSensitivity,
+                    InvertLookY,
+                    InvertLookX,
+                    StickDeadzone,
+                    Rumble,
+                    #[cfg(any(
+                        target_os = "macos",
+                        target_os = "windows",
+                        target_arch = "wasm32"
+                    ))]
+                    AdaptiveTriggers,
+                ];
+                #[cfg(target_arch = "wasm32")]
+                if !crate::haptics::trigger_link::available() {
+                    return &ROWS[..ROWS.len() - 1];
+                }
+                ROWS
+            }
             Self::Camera => &[
                 Camera,
                 FieldOfView,
@@ -85,14 +139,27 @@ impl OptionsTab {
                 Bloom,
                 Sharpening,
             ],
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            Self::Debug => {
+                use crate::panel::feel::Adjustment::*;
+                &[
+                    RideFeel(Carve),
+                    RideFeel(Slide),
+                    RideFeel(Snap),
+                    RideFeel(Pop),
+                    RideFeel(Ridge),
+                ]
+            }
             Self::Audio => &[
                 MasterVolume,
-                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 MusicVolume,
                 SnowVolume,
                 WindVolume,
                 AmbienceVolume,
                 UiVolume,
+                #[cfg(target_os = "macos")]
+                SpatialAudio,
             ],
         }
     }
@@ -100,17 +167,24 @@ impl OptionsTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OptionId {
+    #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+    RideFeel(crate::panel::feel::Adjustment),
     Units,
     Hud,
+    Minimap,
     ButtonHints,
+    #[cfg(not(target_arch = "wasm32"))]
+    ShareReports,
     LocalSkiers,
+    #[cfg(not(target_arch = "wasm32"))]
+    CheckUpdates,
     SkiLayout,
     LookSensitivity,
     InvertLookY,
     InvertLookX,
     StickDeadzone,
     Rumble,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
     AdaptiveTriggers,
     Camera,
     FieldOfView,
@@ -133,12 +207,14 @@ pub enum OptionId {
     BuildLabel,
     ShowFps,
     MasterVolume,
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     MusicVolume,
     SnowVolume,
     WindVolume,
     AmbienceVolume,
     UiVolume,
+    #[cfg(target_os = "macos")]
+    SpatialAudio,
 }
 
 /// Range and presentation of a slider.
@@ -190,12 +266,13 @@ impl Slider {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Control {
     /// The player's saved value is retained until the overriding option is lifted.
     Unavailable(&'static str),
     /// Labels, and which one is selected.
     Choice(&'static [&'static str], usize),
+    Rates(Vec<FrameRate>, usize),
     Slider(Slider),
 }
 
@@ -204,6 +281,7 @@ pub enum Control {
 pub enum Value {
     Index(usize),
     Number(f32),
+    Auto,
 }
 
 pub(crate) const OFF_ON: &[&str] = &["Off", "On"];
@@ -213,69 +291,53 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
-const SKIERS: [LocalSkiers; 5] = [
+const SKIERS: [LocalSkiers; 7] = [
     LocalSkiers::Off,
     LocalSkiers::Learner,
     LocalSkiers::Cruiser,
     LocalSkiers::Racer,
+    LocalSkiers::Quiet,
     LocalSkiers::Mixed,
+    LocalSkiers::Busy,
 ];
-const LAYOUTS: [SkiControls; 4] = [
-    SkiControls::Classic,
-    SkiControls::TriggerTurns,
-    SkiControls::TwoFeet,
-    SkiControls::Carve,
-];
+const LAYOUTS: [SkiControls; 2] = [SkiControls::Classic, SkiControls::Advanced];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 3] = [GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High];
-const RESOLUTIONS: [Resolution; 6] = [
-    Resolution::Percent50,
-    Resolution::Percent67,
-    Resolution::Percent75,
-    Resolution::Percent85,
-    Resolution::Full,
-    Resolution::Automatic,
-];
-
-/// The 60 fps target has to land on a whole refresh with VSync. At 144 Hz
-/// it is 72, at 165 Hz it is 55, and at 75 Hz it is the display rate itself.
-fn sixty_target(sync: bool, refresh: f64) -> f64 {
-    crate::pace::Goal {
-        refresh,
-        sync,
-        limit: FrameRate::Sixty,
+/// Fixed choices use the same clock as playback. Keep the selected cap when
+/// moving between screens, even if the new display needs a different divisor.
+fn rates(s: &UserSettings, refresh: Option<f64>) -> (Vec<FrameRate>, usize) {
+    use FrameRate::{Display, Fps};
+    let refresh = refresh.unwrap_or(1. / 60.);
+    let target = |limit| {
+        crate::pace::Goal {
+            refresh,
+            sync: s.window.vsync != Some(false),
+            limit,
+        }
+        .period()
+        .recip()
+        .round() as u16
+    };
+    let max = target(Display);
+    let current = target(s.window.frame_rate);
+    let mut rates = Vec::with_capacity(13);
+    for fps in [30, 40, 60, 90, 120, 144, 165, 180, 240, 360, 480] {
+        let rate = target(Fps(fps));
+        if rate < max && rates.last() != Some(&Fps(rate)) {
+            rates.push(Fps(rate));
+        }
     }
-    .period()
-    .recip()
-}
-
-/// Describe the actual pacing target, even when the display cannot divide
-/// its refresh rate into 60 equal frames.
-pub(crate) fn frame_label(s: &UserSettings, refresh: f64, i: usize) -> String {
-    match rates(s, Some(refresh)).1[i] {
-        FrameRate::Display => format!("Display · {:.0} fps", refresh.recip()),
-        FrameRate::Sixty => format!("{:.0} fps", sixty_target(s.vsync != Some(false), refresh)),
-        FrameRate::Unlimited => "Unlimited".into(),
-    }
-}
-
-/// The same list drives the labels, the stored value and both input paths.
-fn rates(
-    s: &UserSettings,
-    refresh: Option<f64>,
-) -> (&'static [&'static str], &'static [FrameRate]) {
-    use FrameRate::*;
-    let sync = s.vsync != Some(false);
-    let duplicate = refresh.is_some_and(|t| t.recip().round() == sixty_target(sync, t).round());
-    match (sync, duplicate) {
-        (true, true) => (&["Display"], &[Display]),
-        (false, true) => (&["Display", "Unlimited"], &[Display, Unlimited]),
-        (true, false) => (&["Display", "60 fps"], &[Display, Sixty]),
-        (false, false) => (
-            &["Display", "60 fps", "Unlimited"],
-            &[Display, Sixty, Unlimited],
-        ),
-    }
+    let selected = if current < max {
+        let index = rates.partition_point(|v| matches!(v, Fps(n) if *n < current));
+        if rates.get(index) != Some(&Fps(current)) {
+            rates.insert(index, Fps(current));
+        }
+        index
+    } else {
+        rates.len()
+    };
+    rates.push(Display);
+    (rates, selected)
 }
 
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
@@ -283,9 +345,16 @@ const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
 impl OptionId {
     pub fn label(self) -> &'static str {
         match self {
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            Self::RideFeel(knob) => knob.label(),
             Self::Units => "Units",
             Self::Hud => "On-snow HUD",
+            Self::Minimap => "Minimap",
             Self::ButtonHints => "Button hints",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::CheckUpdates => "Check for updates",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ShareReports => "Share reports",
             Self::LookSensitivity => "Look sensitivity",
             Self::InvertLookY => "Invert vertical look",
             Self::InvertLookX => "Invert horizontal look",
@@ -300,11 +369,11 @@ impl OptionId {
             Self::ReducedMotion => "Reduced motion",
             Self::LocalSkiers => "Local skiers",
             Self::SkiLayout => "Ski controls",
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
             Self::AdaptiveTriggers => "Adaptive triggers",
             Self::Fullscreen => "Fullscreen",
             Self::VSync => "VSync",
-            Self::FrameRate => "Frame limit",
+            Self::FrameRate => "Frame limit (fps)",
             Self::Resolution => "Render scale",
             Self::Graphics => "Base quality",
             Self::FarShadows => "Distant shadows",
@@ -316,20 +385,31 @@ impl OptionId {
             Self::BuildLabel => "Build label",
             Self::ShowFps => "Performance overlay",
             Self::MasterVolume => "Master volume",
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             Self::MusicVolume => "Music",
             Self::SnowVolume => "Skis & snow",
             Self::WindVolume => "Wind",
             Self::AmbienceVolume => "Mountain ambience",
             Self::UiVolume => "Menu sounds",
+            #[cfg(target_os = "macos")]
+            Self::SpatialAudio => "Spatial audio",
         }
     }
 
     pub fn help(self) -> &'static str {
         match self {
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            Self::RideFeel(knob) => knob.help(),
             Self::Units => "Switch speed, height and distance between metric and imperial units.",
             Self::Hud => "Show speed, weather, switch stance and an uphill warning.",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ShareReports => {
+                "Send play stats and new feedback (F) with logs, solo screenshots and runs. Off keeps them here."
+            }
+            Self::Minimap => "Show nearby runs and your direction on the on-snow HUD.",
             Self::ButtonHints => "Show coaching on snow and boarding controls near lifts.",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::CheckUpdates => "Check at launch. You choose when to download and install.",
             Self::LookSensitivity => {
                 "Adjust how far the camera moves with your mouse or right stick."
             }
@@ -349,16 +429,18 @@ impl OptionId {
             Self::MotionBlur => "Soften the edges of the picture at speed.",
             Self::LensSnow => "Set how much spray and falling snow can stick to the lens.",
             Self::Fullscreen => "Switch between a window and borderless fullscreen.",
-            Self::LocalSkiers => "Practice on groomed runs offline. Mixed brings all three skiers.",
-            Self::SkiLayout => "Steer with the left stick, the triggers, or one stick per ski.",
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Self::LocalSkiers => {
+                "Pick a partner or a crowd. Online, this only changes who you see. Off hides all local skiers."
+            }
+            Self::SkiLayout => {
+                "Classic uses the right stick to shift your weight. Advanced uses it to slide."
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
             Self::AdaptiveTriggers => {
-                "Feel grip and slip. In Trigger Turns each finger feels the outside ski."
+                "Feel speed and scraping skis on the left trigger and pole pushes on the right."
             }
-            Self::VSync => {
-                "Time frames to your display. Turn off to allow an unlimited frame rate."
-            }
-            Self::FrameRate => "Choose a frame limit. Unlimited can use more power.",
+            Self::VSync => "Time each frame to a refresh of your screen.",
+            Self::FrameRate => "Max follows the refresh rate of this screen.",
             Self::Resolution => {
                 "Auto scales the scene from 50% to 100% to keep up. The interface stays at full size."
             }
@@ -377,47 +459,58 @@ impl OptionId {
             Self::ShowFps if cfg!(target_arch = "wasm32") => "Show frames per second.",
             Self::ShowFps => "Detailed adds the target, render scale and performance limits.",
             Self::MasterVolume => "Adjust all sound together. Set to zero to mute.",
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             Self::MusicVolume => "Adjust the soundtrack and Afterglow. Set to zero to mute music.",
             Self::SnowVolume => "Edges, spray, pole pushes and impacts.",
             Self::WindVolume => "Air rushing past as you pick up speed.",
             Self::AmbienceVolume => "Distant sounds around the mountain.",
             Self::UiVolume => "Clicks and confirmations as you move through menus.",
+            #[cfg(target_os = "macos")]
+            Self::SpatialAudio => {
+                "Hear where skiers pass you in AirPods or stereo headphones. Follows the camera."
+            }
         }
     }
 
     fn toggle(self, s: &mut UserSettings) -> Option<&mut bool> {
         Some(match self {
-            Self::ButtonHints => &mut s.button_hints,
-            Self::InvertLookY => &mut s.invert_look_y,
-            Self::InvertLookX => &mut s.invert_look_x,
-            Self::ReducedMotion => &mut s.reduced_motion,
-            Self::Fullscreen => &mut s.fullscreen,
-            Self::VSync => s.vsync.get_or_insert(true),
-            Self::BuildLabel => &mut s.build_label_menus_only,
-            Self::FarShadows => &mut s.graphics.far_shadows,
-            Self::Shading => &mut s.graphics.shading,
-            Self::Bloom => &mut s.graphics.bloom,
+            Self::Minimap => &mut s.ui.minimap,
+            Self::ButtonHints => &mut s.ui.button_hints,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::CheckUpdates => &mut s.ui.check_updates,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ShareReports => s.reports.share_reports.get_or_insert(false),
+            Self::InvertLookY => &mut s.controls.invert_look_y,
+            Self::InvertLookX => &mut s.controls.invert_look_x,
+            Self::ReducedMotion => &mut s.ui.reduced_motion,
+            Self::Fullscreen => &mut s.window.fullscreen,
+            Self::VSync => s.window.vsync.get_or_insert(true),
+            Self::BuildLabel => &mut s.ui.build_label_menus_only,
+            Self::FarShadows => &mut s.picture.graphics.far_shadows,
+            Self::Shading => &mut s.picture.graphics.shading,
+            Self::Bloom => &mut s.picture.graphics.bloom,
+            #[cfg(target_os = "macos")]
+            Self::SpatialAudio => &mut s.volumes.spatial,
             _ => return None,
         })
     }
 
     fn number(self, s: &mut UserSettings) -> Option<&mut f32> {
         Some(match self {
-            Self::LookSensitivity => &mut s.look_sensitivity,
-            Self::StickDeadzone => &mut s.stick_deadzone,
-            Self::Rumble => &mut s.rumble,
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            Self::AdaptiveTriggers => &mut s.adaptive_triggers,
-            Self::FieldOfView => &mut s.fov,
-            Self::CameraShake => &mut s.camera_shake,
-            Self::MotionBlur => &mut s.motion_blur,
-            Self::LensCurve => &mut s.lens_curve,
-            Self::LensSnow => &mut s.lens_snow,
-            Self::Particles => &mut s.graphics.particles,
-            Self::Sharpening => &mut s.graphics.sharpening,
+            Self::LookSensitivity => &mut s.controls.look_sensitivity,
+            Self::StickDeadzone => &mut s.controls.stick_deadzone,
+            Self::Rumble => &mut s.haptics.rumble,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
+            Self::AdaptiveTriggers => &mut s.haptics.adaptive_triggers,
+            Self::FieldOfView => &mut s.view.fov,
+            Self::CameraShake => &mut s.view.camera_shake,
+            Self::MotionBlur => &mut s.view.motion_blur,
+            Self::LensCurve => &mut s.view.lens_curve,
+            Self::LensSnow => &mut s.view.lens_snow,
+            Self::Particles => &mut s.picture.graphics.particles,
+            Self::Sharpening => &mut s.picture.graphics.sharpening,
             Self::MasterVolume => &mut s.volumes.master,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             Self::MusicVolume => &mut s.volumes.music,
             Self::SnowVolume => &mut s.volumes.snow,
             Self::WindVolume => &mut s.volumes.wind,
@@ -432,76 +525,108 @@ impl OptionId {
         let on = |v: bool| Choice(OFF_ON, usize::from(v));
         let amount = |v| Range(Slider::percent(v, 0., 1., 0.05));
         match self {
-            Self::CameraShake | Self::MotionBlur | Self::LensSnow if s.reduced_motion => {
+            Self::CameraShake | Self::MotionBlur | Self::LensSnow if s.ui.reduced_motion => {
                 Unavailable("Off with reduced motion")
             }
-            Self::FarShadows | Self::Shading if s.tier == GraphicsTier::Low => {
+            Self::FarShadows | Self::Shading if s.picture.tier == GraphicsTier::Low => {
                 Unavailable("Off at low quality")
             }
-            Self::Units => Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            Self::RideFeel(knob) => {
+                let (min, max) = knob.range();
+                let mut feel = s.feel;
+                Range(Slider::percent(
+                    f32::from(*feel.value(knob)) / 100.,
+                    min,
+                    max,
+                    0.01,
+                ))
+            }
+            Self::Units => Choice(&["Metric", "Imperial"], index_of(&UNITS, s.ui.units)),
             Self::LocalSkiers => Choice(
-                &["Off", "Learner", "Cruiser", "Racer", "Mixed"],
+                &[
+                    "Off", "Learner", "Cruiser", "Racer", "Quiet", "Mixed", "Busy",
+                ],
                 index_of(&SKIERS, s.local_skiers),
             ),
             Self::SkiLayout => Choice(
-                &["Classic", "Trigger Turns", "Two Feet", "Carve"],
-                index_of(&LAYOUTS, s.ski_controls),
+                &["Classic", "Advanced"],
+                index_of(&LAYOUTS, s.controls.ski_controls),
             ),
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            Self::AdaptiveTriggers => amount(s.adaptive_triggers),
-            Self::Hud => Choice(OFF_ON, index_of(&HUDS, s.hud)),
-            Self::ButtonHints => on(s.button_hints),
-            Self::LookSensitivity => Range(Slider::percent(s.look_sensitivity, 0.25, 2., 0.05)),
-            Self::InvertLookY => on(s.invert_look_y),
-            Self::InvertLookX => on(s.invert_look_x),
-            Self::StickDeadzone => Range(Slider::percent(s.stick_deadzone, 0.02, 0.40, 0.02)),
-            Self::Rumble => amount(s.rumble),
+            #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
+            Self::AdaptiveTriggers => amount(s.haptics.adaptive_triggers),
+            Self::Hud => Choice(OFF_ON, index_of(&HUDS, s.ui.hud)),
+            Self::Minimap => on(s.ui.minimap),
+            Self::ButtonHints => on(s.ui.button_hints),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::CheckUpdates => on(s.ui.check_updates),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::ShareReports => on(s.reports.sharing()),
+            Self::LookSensitivity => {
+                Range(Slider::percent(s.controls.look_sensitivity, 0.25, 2., 0.05))
+            }
+            Self::InvertLookY => on(s.controls.invert_look_y),
+            Self::InvertLookX => on(s.controls.invert_look_x),
+            Self::StickDeadzone => {
+                Range(Slider::percent(s.controls.stick_deadzone, 0.02, 0.40, 0.02))
+            }
+            Self::Rumble => amount(s.haptics.rumble),
             Self::Camera => Choice(
                 const { &CameraPreset::LABELS },
-                index_of(&CameraPreset::ALL, s.camera),
+                index_of(&CameraPreset::ALL, s.view.camera),
             ),
             Self::FieldOfView => Range(Slider {
-                value: s.fov,
+                value: s.view.fov,
                 min: 42.,
                 max: 95.,
                 step: 1.,
                 degrees: true,
             }),
-            Self::CameraShake => amount(s.camera_shake),
-            Self::MotionBlur => amount(s.motion_blur),
-            Self::LensSnow => amount(s.lens_snow),
-            Self::LensCurve => amount(s.lens_curve),
-            Self::ReducedMotion => on(s.reduced_motion),
-            Self::Fullscreen => on(s.fullscreen),
-            Self::VSync => on(s.vsync != Some(false)),
+            Self::CameraShake => amount(s.view.camera_shake),
+            Self::MotionBlur => amount(s.view.motion_blur),
+            Self::LensSnow => amount(s.view.lens_snow),
+            Self::LensCurve => amount(s.view.lens_curve),
+            Self::ReducedMotion => on(s.ui.reduced_motion),
+            Self::Fullscreen => on(s.window.fullscreen),
+            Self::VSync => on(s.window.vsync != Some(false)),
             Self::FrameRate => {
-                let (labels, rates) = rates(s, refresh);
+                let (rates, selected) = rates(s, refresh);
                 if rates.len() == 1 {
-                    Unavailable("Display rate with VSync")
+                    Unavailable("Display rate")
                 } else {
-                    Choice(labels, index_of(rates, s.frame_rate))
+                    Control::Rates(rates, selected)
                 }
             }
-            Self::Resolution => Choice(
-                &["50%", "67%", "75%", "85%", "100%", "Auto"],
-                index_of(&RESOLUTIONS, s.resolution),
-            ),
-            Self::Graphics => Choice(&["Low", "Medium", "High"], index_of(&TIERS, s.tier)),
-            Self::FarShadows => on(s.graphics.far_shadows),
-            Self::Shading => on(s.graphics.shading),
-            Self::Particles => Range(Slider::percent(s.graphics.particles, 0.25, 1., 0.05)),
-            Self::Bloom => on(s.graphics.bloom),
-            Self::Sharpening => amount(s.graphics.sharpening),
+            Self::Resolution => Range(Slider::percent(
+                s.picture.resolution.share().unwrap_or(1.),
+                0.5,
+                1.,
+                0.01,
+            )),
+            Self::Graphics => Choice(&["Low", "Medium", "High"], index_of(&TIERS, s.picture.tier)),
+            Self::FarShadows => on(s.picture.graphics.far_shadows),
+            Self::Shading => on(s.picture.graphics.shading),
+            Self::Particles => Range(Slider::percent(
+                s.picture.graphics.particles,
+                0.25,
+                1.,
+                0.05,
+            )),
+            Self::Bloom => on(s.picture.graphics.bloom),
+            Self::Sharpening => amount(s.picture.graphics.sharpening),
             Self::UiSize => Choice(
                 &["Small", "Normal", "Large"],
-                index_of(&UI_SIZES, s.ui_size),
+                index_of(&UI_SIZES, s.ui.ui_size),
             ),
-            Self::BuildLabel => Choice(&["Always", "Menus"], usize::from(s.build_label_menus_only)),
-            Self::ShowFps if cfg!(target_arch = "wasm32") => on(s.show_fps),
+            Self::BuildLabel => Choice(
+                &["Always", "Menus"],
+                usize::from(s.ui.build_label_menus_only),
+            ),
+            Self::ShowFps if cfg!(target_arch = "wasm32") => on(s.ui.show_fps),
             Self::ShowFps => {
-                let index = if !s.show_fps {
+                let index = if !s.ui.show_fps {
                     0
-                } else if s.fps_only {
+                } else if s.ui.fps_only {
                     1
                 } else {
                     2
@@ -509,12 +634,14 @@ impl OptionId {
                 Choice(&["Off", "FPS", "Detailed"], index)
             }
             Self::MasterVolume => amount(s.volumes.master),
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             Self::MusicVolume => amount(s.volumes.music),
             Self::SnowVolume => amount(s.volumes.snow),
             Self::WindVolume => amount(s.volumes.wind),
             Self::AmbienceVolume => amount(s.volumes.ambience),
             Self::UiVolume => amount(s.volumes.ui),
+            #[cfg(target_os = "macos")]
+            Self::SpatialAudio => on(s.volumes.spatial),
         }
     }
 
@@ -527,9 +654,21 @@ impl OptionId {
             {
                 value
             }
+            (Control::Rates(rates, current), Value::Index(i))
+                if i < rates.len() && i != current =>
+            {
+                value
+            }
+            (Control::Slider(_), Value::Auto)
+                if self == Self::Resolution && s.picture.resolution != Resolution::Automatic =>
+            {
+                value
+            }
             (Control::Slider(slider), Value::Number(v)) if v.is_finite() => {
                 let next = slider.snap(v);
-                if (next - slider.value).abs() < f32::EPSILON {
+                if (next - slider.value).abs() < f32::EPSILON
+                    && !(self == Self::Resolution && s.picture.resolution == Resolution::Automatic)
+                {
                     return false;
                 }
                 Value::Number(next)
@@ -542,20 +681,27 @@ impl OptionId {
 
     fn store(self, s: &mut UserSettings, value: Value, refresh: Option<f64>) {
         match value {
-            Value::Number(v) => *self.number(s).expect("numeric option") = v,
+            Value::Auto => s.picture.resolution = Resolution::Automatic,
+            Value::Number(v) => match self {
+                Self::Resolution => {
+                    s.picture.resolution = Resolution::Percent((v * 100.).round() as u8)
+                }
+                #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+                Self::RideFeel(knob) => *s.feel.value(knob) = (v * 100.).round() as u16,
+                _ => *self.number(s).expect("numeric option") = v,
+            },
             Value::Index(i) => match self {
-                Self::Units => s.units = UNITS[i],
+                Self::Units => s.ui.units = UNITS[i],
                 Self::LocalSkiers => s.local_skiers = SKIERS[i],
-                Self::SkiLayout => s.ski_controls = LAYOUTS[i],
-                Self::Hud => s.hud = HUDS[i],
-                Self::Camera => s.camera = CameraPreset::ALL[i],
-                Self::FrameRate => s.frame_rate = rates(s, refresh).1[i],
-                Self::Resolution => s.resolution = RESOLUTIONS[i],
-                Self::Graphics => s.tier = TIERS[i],
-                Self::UiSize => s.ui_size = UI_SIZES[i],
+                Self::SkiLayout => s.controls.ski_controls = LAYOUTS[i],
+                Self::Hud => s.ui.hud = HUDS[i],
+                Self::Camera => s.view.camera = CameraPreset::ALL[i],
+                Self::FrameRate => s.window.frame_rate = rates(s, refresh).0[i],
+                Self::Graphics => s.picture.tier = TIERS[i],
+                Self::UiSize => s.ui.ui_size = UI_SIZES[i],
                 Self::ShowFps => {
-                    s.show_fps = i != 0;
-                    s.fps_only = !cfg!(target_arch = "wasm32") && i == 1;
+                    s.ui.show_fps = i != 0;
+                    s.ui.fps_only = !cfg!(target_arch = "wasm32") && i == 1;
                 }
                 _ => *self.toggle(s).expect("binary option") = i == 1,
             },
@@ -567,21 +713,20 @@ impl OptionId {
     pub fn adjust(self, s: &mut UserSettings, dir: i32, refresh: Option<f64>) -> bool {
         let value = match self.control(s, refresh) {
             Control::Unavailable(_) => return false,
-            Control::Choice(labels, i) => {
-                let n = labels.len() as i32;
-                let next = if dir == 0
-                    && self == Self::Resolution
-                    && s.resolution == Resolution::Automatic
-                {
-                    index_of(&RESOLUTIONS, Resolution::Full) as i32
-                } else if dir == 0 {
-                    (i as i32 + 1) % n
-                } else if self == Self::Camera {
-                    (i as i32 + dir).rem_euclid(n)
-                } else {
-                    (i as i32 + dir).clamp(0, n - 1)
-                };
-                Value::Index(next as usize)
+            Control::Choice(labels, i) => Value::Index(self.next_index(i, labels.len(), dir)),
+            Control::Rates(rates, i) => Value::Index(self.next_index(i, rates.len(), dir)),
+            Control::Slider(_)
+                if self == Self::Resolution && s.picture.resolution == Resolution::Automatic =>
+            {
+                if dir > 0 {
+                    return false;
+                }
+                Value::Number(1.)
+            }
+            Control::Slider(slider)
+                if self == Self::Resolution && (dir == 0 || (dir > 0 && slider.value >= 1.)) =>
+            {
+                Value::Auto
             }
             Control::Slider(slider) => {
                 Value::Number(slider.value + slider.step * if dir < 0 { -1. } else { 1. })
@@ -590,9 +735,34 @@ impl OptionId {
         self.set(s, value, refresh)
     }
 
+    fn next_index(self, i: usize, len: usize, dir: i32) -> usize {
+        if dir == 0 {
+            (i + 1) % len
+        } else if self == Self::Camera {
+            (i as i32 + dir).rem_euclid(len as i32) as usize
+        } else {
+            (i as i32 + dir).clamp(0, len as i32 - 1) as usize
+        }
+    }
+
     pub fn reset(self, s: &mut UserSettings, defaults: &UserSettings) {
+        // Whether to share is the player's answer and has no default.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self == Self::ShareReports {
+            return;
+        }
         let value = match self.control(defaults, None) {
             Control::Choice(_, i) => Value::Index(i),
+            Control::Rates(..) => {
+                s.window.frame_rate = defaults.window.frame_rate;
+                return;
+            }
+            Control::Slider(_)
+                if self == Self::Resolution
+                    && defaults.picture.resolution == Resolution::Automatic =>
+            {
+                Value::Auto
+            }
             Control::Slider(slider) => Value::Number(slider.value),
             Control::Unavailable(_) => unreachable!("defaults expose every control"),
         };
@@ -605,40 +775,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ski_layouts_round_trip_and_old_pads_keep_their_brake() {
-        assert_eq!(UserSettings::default().ski_controls, SkiControls::Classic);
+    fn ski_layouts_round_trip_and_removed_ones_load_as_advanced() {
         assert_eq!(
-            LAYOUTS,
-            [
-                SkiControls::Classic,
-                SkiControls::TriggerTurns,
-                SkiControls::TwoFeet,
-                SkiControls::Carve,
-            ]
+            UserSettings::default().controls.ski_controls,
+            SkiControls::Classic
         );
         for ski_controls in LAYOUTS {
             let saved = UserSettings {
-                ski_controls,
+                controls: crate::controls::Prefs {
+                    ski_controls,
+                    ..Default::default()
+                },
                 ..Default::default()
             }
             .to_ron()
             .unwrap();
             assert_eq!(
-                UserSettings::from_ron_recover(&saved).ski_controls,
+                UserSettings::from_ron_recover(&saved).controls.ski_controls,
                 ski_controls
             );
         }
         let mut current = UserSettings::default();
         let layout = OptionId::SkiLayout;
-        assert!(layout.set(&mut current, Value::Index(3), None));
-        assert_eq!(current.ski_controls, SkiControls::Carve);
+        assert!(layout.set(&mut current, Value::Index(1), None));
+        assert_eq!(current.controls.ski_controls, SkiControls::Advanced);
         layout.reset(&mut current, &UserSettings::default());
-        assert_eq!(current.ski_controls, SkiControls::Classic);
-        let old = UserSettings::from_ron_recover("(ski_controls:TwinEdges, fov:72.0, rumble:0.42)");
-        assert_eq!(
-            (old.ski_controls, old.fov, old.rumble),
-            (SkiControls::TwoFeet, 72., 0.42)
-        );
+        assert_eq!(current.controls.ski_controls, SkiControls::Classic);
+        // A file the game wrote, with other choices away from their defaults.
+        let mut mine = UserSettings {
+            controls: crate::controls::Prefs {
+                invert_look_x: true,
+                invert_look_y: true,
+                look_sensitivity: 1.5,
+                stick_deadzone: 0.2,
+                ski_controls: SkiControls::Advanced,
+            },
+            ..Default::default()
+        };
+        mine.view.fov = 72.;
+        mine.haptics.rumble = 0.42;
+        mine.haptics.adaptive_triggers = 0.3;
+        let saved = mine.to_ron().unwrap();
+        let mine = UserSettings::from_ron_recover(&saved);
+        assert_eq!((mine.view.fov, mine.haptics.rumble), (72., 0.42));
+        // Ignore unknown tuning fields without resetting the selected layout.
+        for mode in ["Classic", "Advanced"] {
+            let saved = saved.replace("Advanced", mode);
+            let with_kick = saved.replacen("ski_controls:", "kick: 125, ski_controls:", 1);
+            assert_ne!(with_kick, saved);
+            assert_eq!(
+                UserSettings::from_ron_recover(&with_kick),
+                UserSettings::from_ron_recover(&saved)
+            );
+        }
+        for name in ["Carve", "TwoFeet", "TwinEdges", "TriggerTurns"] {
+            let old = saved.replace("Advanced", name);
+            assert_eq!(old.matches(name).count(), 1);
+            assert_eq!(UserSettings::from_ron_recover(&old), mine, "{name}");
+        }
     }
 
     #[test]
@@ -651,7 +845,7 @@ mod tests {
         let labels = &["Off", "FPS", "Detailed"];
         let mut s = UserSettings::from_ron_recover("(show_fps: true)");
         assert_eq!(overlay(&s), Control::Choice(labels, 2));
-        assert!(!s.build_label_menus_only);
+        assert!(!s.ui.build_label_menus_only);
         assert!(!ShowFps.adjust(&mut s, 1, None));
         assert!(ShowFps.adjust(&mut s, -1, None));
         assert_eq!(overlay(&s), Control::Choice(labels, 1));
@@ -665,8 +859,8 @@ mod tests {
             s.save(&storage).unwrap();
             s = UserSettings::load(&storage);
             assert_eq!(overlay(&s), Control::Choice(labels, i));
-            assert_eq!(s.show_fps, i != 0);
-            assert!(s.build_label_menus_only);
+            assert_eq!(s.ui.show_fps, i != 0);
+            assert!(s.ui.build_label_menus_only);
         }
     }
 
@@ -684,7 +878,12 @@ mod tests {
                 }
                 assert_ne!(s, default, "{id:?} does nothing");
                 assert_eq!(s.clone().sanitized(), s, "{id:?} left its valid range");
+                let changed = s.clone();
                 id.reset(&mut s, &default);
+                if id == OptionId::ShareReports {
+                    assert_eq!(s, changed, "an answer was taken back");
+                    continue;
+                }
                 assert_eq!(s, default, "{id:?} did not reset");
             }
         }
@@ -693,81 +892,89 @@ mod tests {
     #[test]
     fn frame_options_follow_whole_refreshes_and_never_offer_duplicate_limits() {
         let mut s = UserSettings::default();
-        for (hz, target) in [
-            (60., 60.),
-            (75., 75.),
-            (119.98, 60.),
-            (144., 72.),
-            (165., 55.),
+        for sync in [true, false] {
+            s.window.vsync = Some(sync);
+            for hz in [
+                24., 30., 50., 59.94, 60., 75., 119.98, 144., 165., 240., 360., 540.,
+            ] {
+                let refresh = 1. / hz;
+                let (values, selected) = rates(&s, Some(refresh));
+                assert_eq!(values[selected], FrameRate::Display);
+                let mut prev = 0.;
+                for (i, limit) in values.iter().copied().enumerate() {
+                    let actual = crate::pace::Goal {
+                        refresh,
+                        sync,
+                        limit,
+                    }
+                    .period()
+                    .recip();
+                    assert!(
+                        actual <= hz + 0.001 && actual.round() > prev,
+                        "{hz} {sync} {values:?}"
+                    );
+                    if let FrameRate::Fps(n) = limit {
+                        assert_eq!(actual.round(), f64::from(n));
+                    }
+                    prev = actual.round();
+                    let mut copy = s.clone();
+                    OptionId::FrameRate.set(&mut copy, Value::Index(i), Some(refresh));
+                    assert_eq!(copy.window.frame_rate, limit);
+                }
+                if hz == 240. {
+                    assert!(values.contains(&FrameRate::Fps(120)));
+                }
+            }
+        }
+        s.window.frame_rate = FrameRate::Fps(144);
+        let (values, i) = rates(&s, Some(1. / 60.));
+        assert_eq!(values[i], FrameRate::Display);
+        assert_eq!(s.window.frame_rate, FrameRate::Fps(144));
+    }
+
+    #[test]
+    fn scale_slider_keeps_old_percentages_and_auto_next_to_native() {
+        let id = OptionId::Resolution;
+        let mut s = UserSettings::default();
+        for next in [Resolution::Percent(100), Resolution::Automatic] {
+            assert!(id.adjust(&mut s, 0, None));
+            assert_eq!(s.picture.resolution, next);
+        }
+        for (old, n) in [
+            ("Full", 100),
+            ("Percent85", 85),
+            ("Percent75", 75),
+            ("Percent67", 67),
+            ("Percent50", 50),
         ] {
-            let t = 1. / hz;
-            assert_eq!(sixty_target(true, t).round(), target);
-            assert_eq!(sixty_target(false, t).round(), 60.);
-            let (labels, values) = rates(&s, Some(t));
-            assert_eq!(labels.len(), if hz <= 75. { 1 } else { 2 });
-            assert!(!values.contains(&FrameRate::Unlimited));
-            if values.contains(&FrameRate::Sixty) {
-                assert_eq!(frame_label(&s, t, 1), format!("{target:.0} fps"));
-            }
+            s = UserSettings::from_ron_recover(&format!("(frame_rate: Sixty, resolution: {old})"));
+            assert_eq!(s.window.frame_rate, FrameRate::Fps(60));
+            assert_eq!(s.picture.resolution, Resolution::Percent(n));
         }
-        let t = Some(1. / 60.);
-        OptionId::VSync.adjust(&mut s, -1, t);
-        OptionId::FrameRate.adjust(&mut s, 1, t);
-        assert_eq!(s.frame_rate, FrameRate::Unlimited);
-        OptionId::VSync.adjust(&mut s, 1, t);
-        assert!(matches!(
-            OptionId::FrameRate.control(&s, t),
-            Control::Unavailable(_)
-        ));
-        assert_eq!(
-            OptionId::FrameRate.control(&s, None),
-            Control::Choice(&["Display", "60 fps"], 0)
-        );
-        OptionId::VSync.adjust(&mut s, -1, t);
-        assert_eq!(
-            s.frame_rate,
-            FrameRate::Unlimited,
-            "saved uncapped preference"
-        );
-    }
-
-    #[test]
-    fn confirm_switches_between_native_and_auto_without_a_jump_to_half_size() {
-        let mut settings = UserSettings::default();
-        for next in [Resolution::Full, Resolution::Automatic] {
-            assert!(OptionId::Resolution.adjust(&mut settings, 0, None));
-            assert_eq!(settings.resolution, next);
+        s.window.frame_rate = FrameRate::Fps(120);
+        for n in 50..=100 {
+            id.set(&mut s, Value::Number(f32::from(n) / 100.), None);
+            assert_eq!(s.picture.resolution, Resolution::Percent(n));
+            assert_eq!(UserSettings::from_ron_recover(&s.to_ron().unwrap()), s);
         }
-    }
-
-    #[test]
-    fn fixed_scales_increase_from_left_to_right() {
-        let mut settings = UserSettings::default();
-        let Control::Choice(choices, _) = OptionId::Resolution.control(&settings, None) else {
-            panic!()
-        };
-        let mut previous = 0.;
-        for i in 0..choices.len() {
-            OptionId::Resolution.set(&mut settings, Value::Index(i), None);
-            if let Some(scale) = settings.resolution.share() {
-                assert!(scale > previous, "scale went from {previous} to {scale}");
-                previous = scale;
-            }
-        }
-        assert_eq!(previous, 1.);
+        assert!(id.adjust(&mut s, 1, None));
+        assert_eq!(s.picture.resolution, Resolution::Automatic);
     }
 
     #[test]
     fn reduced_motion_protects_the_players_normal_strengths() {
         let mut settings = UserSettings {
-            reduced_motion: true,
+            ui: crate::ui::Prefs {
+                reduced_motion: true,
+                ..Default::default()
+            },
             ..UserSettings::default()
         };
         let original = settings.clone();
         for id in [OptionId::CameraShake, OptionId::MotionBlur] {
             id.adjust(&mut settings, -1, None);
-            assert_eq!(settings.camera_shake, original.camera_shake);
-            assert_eq!(settings.motion_blur, original.motion_blur);
+            assert_eq!(settings.view.camera_shake, original.view.camera_shake);
+            assert_eq!(settings.view.motion_blur, original.view.motion_blur);
         }
     }
 
@@ -775,8 +982,8 @@ mod tests {
     fn invalid_selections_cannot_change_a_toggle_or_bypass_vsync() {
         let mut settings = UserSettings::default();
         OptionId::ButtonHints.set(&mut settings, Value::Index(12), None);
-        assert!(settings.button_hints);
-        OptionId::FrameRate.set(&mut settings, Value::Index(2), None);
-        assert_eq!(settings.frame_rate, FrameRate::Display);
+        assert!(settings.ui.button_hints);
+        OptionId::FrameRate.set(&mut settings, Value::Index(100), None);
+        assert_eq!(settings.window.frame_rate, FrameRate::Display);
     }
 }

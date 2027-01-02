@@ -20,6 +20,7 @@ pub struct Materials {
     pub repeat: Sampler,
     /// For the pictures of far trees.
     pub foliage: Vec<Foliage>,
+    pub drift: Vec<[u8; 4]>,
 }
 
 impl Materials {
@@ -59,6 +60,7 @@ impl Materials {
             foliage_detail,
             repeat,
             foliage,
+            drift: fol_a.pop().expect("snow cutout"),
         }
     }
 }
@@ -71,10 +73,20 @@ pub fn foliage() -> Vec<Foliage> {
     (0..FOLIAGE_LAYERS).map(bake_foliage).collect()
 }
 
+fn texel(u: f32, v: f32) -> usize {
+    let [x, y] = [u, v].map(|v| (v.clamp(0., 1.) * (SIZE - 1) as f32).round() as usize);
+    y * SIZE + x
+}
+
+/// Open sky between lobes of a snow pad uses the same cutout as the mesh.
+pub fn drift_at(drift: &[[u8; 4]], u: f32, v: f32) -> Option<f32> {
+    let [_, _, light, cover] = drift[texel(u, v)];
+    (cover >= 97).then_some(f32::from(light) / 255.)
+}
+
 /// Colour, cover and snow at a place on a spray.
 pub fn needles((albedo, detail): &Foliage, u: f32, v: f32) -> (glam::Vec3, f32, f32) {
-    let [x, y] = [u, v].map(|v| (v.clamp(0., 1.) * (SIZE - 1) as f32).round() as usize);
-    let i = y * SIZE + x;
+    let i = texel(u, v);
     let [r, g, b, there] = albedo[i].map(|v| f32::from(v) / 255.);
     (
         glam::Vec3::new(r, g, b),
@@ -519,7 +531,7 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
 
 /// Overlapping loads on the spine and its two forks. The same surface gives
 /// the cutout, the slope in red and green, and the shade between lobes in blue.
-fn spruce_snow() -> Vec<[u8; 4]> {
+pub(crate) fn spruce_snow() -> Vec<[u8; 4]> {
     let mut relief = vec![0.; SIZE * SIZE];
     let mut texels = vec![[0; 4]; SIZE * SIZE];
     for y in 0..SIZE {

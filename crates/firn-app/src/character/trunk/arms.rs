@@ -5,7 +5,7 @@ use firn_sim::{
 };
 use glam::{DQuat, DVec3};
 
-use super::{Trunk, snow::Snow};
+use super::{Trunk, palm::pads, snow::Snow};
 use crate::character::{
     clear::{self, Thick},
     joints::socket,
@@ -18,6 +18,7 @@ use crate::character::{
 pub(super) struct Arm {
     shoulder: DQuat,
     bend: f64,
+    rest: f64,
     reach: Option<DVec3>,
     held: Option<DVec3>,
     grip: Option<DVec3>,
@@ -163,11 +164,29 @@ impl Trunk {
             }
             DQuat::IDENTITY
         } else {
+            // A raised hand can stay overhead for an entire side slide.
+            // Wait for the other sleeve to take weight, then let the free
+            // arm settle from the shoulder without opening the elbow.
+            let support = brace.map_or(0., |(sleeve, weight)| {
+                let [a, b] = sleeve.map(|p| self.snow.height(p));
+                smoothstep(0., 0.2, weight) * (1. - smoothstep(0.11, 0.23, a.min(b) / scale))
+            });
+            arm.rest += (support - arm.rest) * (1. - (-4. * dt).exp());
+            let reach = cuff / scale;
+            // Leave a hand close to shoulder level alone as it comes down.
+            let high = (3.2 * (reach.dot(up) - 0.19)).clamp(0., 0.86);
+            let raised = smoothstep(0., 0.4, (lower * DVec3::NEG_Y).dot(up));
+            // The turn dies away if the arm points straight up and
+            // there is no preferred direction in the plane of the snow.
+            let axis = up.cross(reach);
+            let settled = smoothstep(0.40, 0.90, arm.rest);
+            let angle = firm * high * raised * settled.min(support);
+            let drop = DQuat::from_scaled_axis(axis * (angle / axis.length().max(0.34)));
             // Remember the swing around an attached ski. Contact with the
             // snow below is immediate and need not be held for another frame.
-            let away = arm.off_skis(self.bases, joint.p, elbow, cuff, dt);
+            let away = arm.off_skis(self.bases, joint.p, drop * elbow, drop * cuff, dt);
             arm.follow(away, dt);
-            arm.shoulder
+            arm.shoulder * drop
         };
         let mut support = |to, radius: f64| {
             outside(&mut turn, to, up, radius - height, firm);
@@ -179,20 +198,14 @@ impl Trunk {
         // The low point moves across the fingers and thumb as the palm
         // turns. Keep the elbow and wrist angles as the shoulder yields.
         let palm = lower * wrist;
-        let sign = if side == 0 { 1. } else { -1. };
-        let pads = [
-            (DVec3::new(-0.004 * sign, -0.136, -0.023), 0.028),
-            (DVec3::new(-0.004 * sign, -0.136, 0.042), 0.028),
-            (DVec3::new(-0.014 * sign, -0.102, 0.077), 0.017),
-        ]
-        .map(|(offset, radius)| (cuff + palm * offset * hand_scale, radius * hand_scale));
+        let pads = pads(side, cuff, palm, hand_scale);
         for (to, radius) in pads {
             support(to, radius);
         }
         if let Some((sleeve, weight)) = brace {
             // Swing the thumb clear of the opposite elbow in the plane
             // of the snow. Each pad stays at its fitted height.
-            let axis = up * sign;
+            let axis = if side == 0 { up } else { -up };
             let sleeve = sleeve.map(|p| p - joint.p);
             let thick = (0.078 * (1. + 0.17 * skeleton.girth) + elbow_room) * scale;
             let pads = pads.map(|(p, r)| (turn * p, r));
@@ -272,7 +285,7 @@ impl Trunk {
             let lead = (-velocity.dot(out) * 0.05).clamp(0., 0.24);
             // Reserve room for the fingers to turn with the grip before
             // the shoulder reaches its stop on the far side of the gap.
-            for (to, thick) in [(elbow, 0.115), (wrist, 0.23)] {
+            for (to, thick) in [(elbow, 0.115), (wrist, 0.25)] {
                 let need = tree.radius + thick + lead - delta.length();
                 outside(&mut turn, to, out, need, 1.);
             }
@@ -307,7 +320,10 @@ impl Trunk {
                         let out = delta.normalize_or(root.normalize_or_zero());
                         let mut shift = DQuat::IDENTITY;
                         outside(&mut shift, link, out, link.dot(out) + need, 1.);
-                        let change = shift.to_scaled_axis().clamp_length_max(9. * dt);
+                        // A fast recoil can use up the glove clearance before
+                        // the next swing. Let the arm yield as that space closes.
+                        let rate = 9. + 6. * smoothstep(0.04, 0.12, need);
+                        let change = shift.to_scaled_axis().clamp_length_max(rate * dt);
                         actual = limit(DQuat::from_scaled_axis(change) * actual);
                     }
                 }
@@ -327,10 +343,14 @@ impl Trunk {
         ground: &dyn Fn(f64, f64) -> f64,
         dt: f64,
     ) -> DVec3 {
+        let free = self.tree.is_none() && !self.guiding;
+        if free && pole.swings {
+            return pole.loose(parts, out, &self.snow, ground, dt);
+        }
         if !parts.is_empty() {
             pole.clear(parts, out, ground, dt);
         }
-        if self.tree.is_none() && !self.guiding {
+        if free {
             return pole.on_snow(pole.dir, &self.snow, ground);
         }
         let arm = &mut self.arms[side];
@@ -404,6 +424,8 @@ pub struct Pole {
     pub length: f64,
     pub radius: f64,
     pub previous: Option<DVec3>,
+    /// It hangs from its strap in a fall, and nobody is getting up on it.
+    pub swings: bool,
 }
 
 impl Pole {
@@ -416,6 +438,11 @@ impl Pole {
         if snow.firm == 0. {
             return dir;
         }
+        self.lay(dir, snow, ground)
+    }
+
+    /// The nearest way with the basket on the snow, and in powder a little in it.
+    fn lay(&self, dir: DVec3, snow: &Snow, ground: &dyn Fn(f64, f64) -> f64) -> DVec3 {
         let reach = self.length - crate::poles::BASKET + 0.0035;
         let center = self.grip + dir * reach;
         // A roller can have different slopes under the hips and basket.
@@ -430,6 +457,34 @@ impl Pole {
         let supported = plant::clear_snow(self.grip, dir, up, reach, &floor);
         let tip = |x, z| ground(x, z) - 0.006 - 0.039 * (1. - snow.firm);
         plant::clear_snow(self.grip, supported, up, self.length, &tip)
+    }
+
+    /// A pole that swings from its strap in a fall. First where it can be, out of the
+    /// body and on the snow, and then one turn towards that from where it was drawn.
+    /// With a turn for each of them they would hold each other up inside a leg.
+    fn loose(
+        &self,
+        parts: &[Thick],
+        out: DVec3,
+        snow: &Snow,
+        ground: &dyn Fn(f64, f64) -> f64,
+        dt: f64,
+    ) -> DVec3 {
+        let free = clear::pole(self.grip, self.dir, self.length, parts, out);
+        let laid = self.lay(free, snow, ground);
+        let tip = |dir: DVec3| self.grip + dir * self.length;
+        let up = crate::fall::normal(ground, tip(laid));
+        let round = clear::along_snow(self.grip, laid, self.length, parts, out, up);
+        let target = self.lay(round, snow, ground);
+        let Some(last) = self.previous else {
+            return target;
+        };
+        // A basket that the falling hand has pushed under comes up faster, but not while
+        // the glove is under as well: both are out of sight then.
+        let under = |p: DVec3| ground(p.x, p.z) - p.y;
+        let quick = under(tip(last)) > 0.05 && under(self.grip) < 0.;
+        let limit = if quick { 24. } else { 12. };
+        plant::sweep(last, target, limit * dt)
     }
 
     /// Turning uphill should not bury the basket any deeper.
@@ -569,6 +624,7 @@ fn basket_rim_tracks_the_snow_during_an_open_slope_fall() {
                 dir,
                 radius,
                 previous: Some(dir),
+                swings: false,
             };
             let mut clearance = |firm| {
                 trunk.snow.firm = firm;

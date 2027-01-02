@@ -6,7 +6,7 @@ mod sculpt;
 use super::*;
 use crate::{
     character::look::{Body, DYES, FACES, Look, Part, SKIN_TONES, presets},
-    game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe, same_outfit},
+    game::wardrobe::{Dress, PALETTE_COLUMNS, Row, SkiChoice, Tab, Wardrobe, same_outfit},
     settings::Units,
     ui::prompts::{PadStyle, paint_badge},
 };
@@ -24,6 +24,7 @@ pub(super) fn draw_wardrobe(
         return UiCommand::None;
     };
     let mut picked = None;
+    let skis = session.wardrobe_skis();
     let poles = room.tab == Tab::POLES;
     let face = room.on_face();
     let screen = ctx.content_rect();
@@ -56,6 +57,12 @@ pub(super) fn draw_wardrobe(
         screen.width() / screen.height().max(1.0),
     ];
     let look = session.settings.look;
+    let skier = if session.note_open {
+        ""
+    } else {
+        session.settings.run.skier_name.as_str()
+    };
+    let name_button = if skier.is_empty() { "Set name" } else { skier };
     let (at, count) = session.settings.outfits.position(look);
     if !poles && !face && count > 0 {
         let w = (inner - 102. * scale).min(255. * scale);
@@ -77,7 +84,7 @@ pub(super) fn draw_wardrobe(
         let small = if room.gave_up {
             "The outfit you chose could not be made".into()
         } else {
-            height_text(worn.body, session.settings.units)
+            height_text(worn.body, session.settings.ui.units)
         };
         let name = presets()
             .iter()
@@ -104,6 +111,37 @@ pub(super) fn draw_wardrobe(
         );
     }
 
+    if !poles && room.tab != Tab::Body && !room.gave_up && !session.note_open {
+        let area = Rect::from_min_size(
+            title + vec2(inner - 222. * scale, 31. * scale),
+            vec2(222., 30.) * scale,
+        );
+        egui::Area::new(egui::Id::unique("wardrobe_name"))
+            .fade_in(false)
+            .fixed_pos(area.min)
+            .show(ctx, |ui| {
+                let (_, button) = ui.allocate_exact_size(area.size(), egui::Sense::click());
+                let font = FontId::proportional(14. * scale);
+                let ink = if button.hovered() {
+                    theme.text_primary()
+                } else {
+                    theme.accent()
+                };
+                ui.painter().text(
+                    area.right_center(),
+                    Align2::RIGHT_CENTER,
+                    name_button,
+                    font,
+                    ink,
+                );
+                if button
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    picked = Some(Dress::Name);
+                }
+            });
+    }
     let bar = Rect::from_min_size(title + vec2(0., 66.) * scale, vec2(inner, 32. * scale));
     let (nav, top) = navigation::draw(ctx, theme, &room, bar, scale, device, session.pad_style());
     picked = nav.or(picked);
@@ -111,8 +149,8 @@ pub(super) fn draw_wardrobe(
         pos2(title.x, top),
         pos2(title.x + inner, panel.bottom() - 6. * scale),
     );
-    let scroll = std::mem::take(&mut session.scroll_to_focus);
-    let units = session.settings.units;
+    let scroll = std::mem::take(&mut session.menus.scroll_to_focus);
+    let units = session.settings.ui.units;
     egui::Area::new(egui::Id::unique("wardrobe_rows"))
         .fade_in(false)
         .fixed_pos(rows.min)
@@ -132,8 +170,12 @@ pub(super) fn draw_wardrobe(
                     ui.spacing_mut().item_spacing = (vec2(6.0, gap) * scale).round_ui();
                     let page = Page {
                         compact,
+                        name_button,
                         theme,
                         progress: session.settings.progress,
+                        skis,
+                        rounded: look.has_detail() && seen_online(session),
+                        ski: session.fitting_ski(),
                         look: &look,
                         room: &room,
                         units,
@@ -154,16 +196,18 @@ pub(super) fn draw_wardrobe(
     }
     if room.tab.columns() == 1 && !room.in_palette && !poles {
         actions.push((PromptGlyph::Vertical, "Row", UiCommand::None));
-        actions.push((
-            PromptGlyph::Horizontal,
-            match row {
-                Row::Piece if face => "Page",
-                Row::Piece => "Part",
-                Row::Dye(_) => "Colour",
-                _ => "Adjust",
-            },
-            UiCommand::None,
-        ));
+        if row != Row::Name && (row != Row::SkiType || skis == SkiChoice::Pick) {
+            actions.push((
+                PromptGlyph::Horizontal,
+                match row {
+                    Row::Piece if face => "Page",
+                    Row::Piece => "Part",
+                    Row::Dye(_) => "Colour",
+                    _ => "Adjust",
+                },
+                UiCommand::None,
+            ));
+        }
     } else {
         actions.push((PromptGlyph::Navigate, "Choose", UiCommand::None));
     }
@@ -171,6 +215,12 @@ pub(super) fn draw_wardrobe(
         (Row::Dye(_), _) if room.in_palette => Some("Done"),
         (Row::Dye(_), _) => Some("Colours"),
         (Row::Piece, _) => Some("Edit"),
+        (Row::Name, _) => Some("Edit"),
+        (Row::SkiType, _) => match skis {
+            SkiChoice::Pick => Some("Next"),
+            SkiChoice::RunSetup => Some("Run setup"),
+            SkiChoice::Fixed => None,
+        },
         (Row::Sculpt(_), _) => Some(if room.side_on() { "Front" } else { "Profile" }),
         (Row::Share, _) => Some("Open"),
         (Row::Preset(_), _) => Some("Wear"),
@@ -203,6 +253,9 @@ pub(super) fn draw_wardrobe(
             if face { "Random face" } else { "Random outfit" },
             UiCommand::Dress(Dress::Random),
         ));
+    }
+    if let Some((label, roll)) = room.tab.extra_roll() {
+        actions.push((PromptGlyph::ActionG, label, UiCommand::Dress(roll)));
     }
     actions.extend([
         (PromptGlyph::ActionY, "Undo", UiCommand::Dress(Dress::Undo)),
@@ -255,6 +308,12 @@ fn height_text(body: Body, units: Units) -> String {
             format!("{} ft {} in", inches / 12, inches % 12)
         }
     }
+}
+
+/// Whether others are there to see the skier. A shared mountain that is out of reach has
+/// nobody.
+fn seen_online(session: &GameSession) -> bool {
+    session.company.is_some() && (!session.lobby.shared || session.lobby.public_skiers.is_some())
 }
 
 fn history(
@@ -347,6 +406,11 @@ fn history(
 /// The rows of the open tab.
 struct Page<'a> {
     compact: bool,
+    /// Others are online and get a look in coarser steps.
+    rounded: bool,
+    skis: SkiChoice,
+    ski: SkiPreset,
+    name_button: &'a str,
     progress: crate::progression::Progress,
     theme: &'a UiTheme,
     look: &'a Look,
@@ -377,7 +441,24 @@ impl Page<'_> {
             let top = ui.cursor().top();
             let chosen = match row {
                 Row::Piece => continue,
-                Row::Style | Row::Pattern => self.chips(ui, row, i, focused),
+                Row::Name => self
+                    .heading(ui, row, focused, Some(self.name_button))
+                    .clicked()
+                    .then_some(Dress::Name),
+                Row::SkiType if self.skis == SkiChoice::RunSetup => self
+                    .heading(
+                        ui,
+                        row,
+                        focused,
+                        Some(&format!("{}   /   Run setup", self.ski.name())),
+                    )
+                    .clicked()
+                    .then_some(Dress::RunSetup),
+                Row::SkiType if self.skis == SkiChoice::Fixed => self
+                    .heading(ui, row, focused, Some(self.ski.name()))
+                    .clicked()
+                    .then_some(Dress::Focus(i)),
+                Row::Style | Row::Pattern | Row::SkiType => self.chips(ui, row, i, focused),
                 Row::Face => self.base_faces(ui, i, focused),
                 Row::Sculpt(feature) => self.sculpt(ui, feature, i, focused),
                 Row::Skin => {
@@ -419,9 +500,7 @@ impl Page<'_> {
                     picked = Some(dress);
                 }
             }
-            if part == Part::Skis {
-                self.note(ui, "Choose skis and poles under Skis & light.");
-            } else if part == Part::Hair {
+            if part == Part::Hair {
                 self.note(ui, "Headwear is hidden in this preview.");
             } else if part == Part::Face && Row::Style.value(Tab::FacialHair, self.look) != 0 {
                 self.note(ui, "Choosing a face cover removes your facial hair.");
@@ -431,6 +510,10 @@ impl Page<'_> {
                 self.note(ui, "Choosing facial hair removes your face cover.");
             }
             self.note(ui, "Facial hair matches your hair colour.");
+        }
+        let person = |row: &Row| row.is_slider() || matches!(row, Row::Sculpt(_));
+        if self.rounded && rows.iter().any(person) {
+            self.note(ui, "Friends see a close match.");
         }
         picked
     }
@@ -482,13 +565,25 @@ impl Page<'_> {
         let (theme, scale) = (self.theme, self.scale);
         let heading = self.heading(ui, row, focused, None);
         let tab = self.room.tab;
-        let chosen = row.value(tab, self.look);
+        let (chosen, count) = if row == Row::SkiType {
+            let skis = SkiPreset::ALL;
+            (
+                skis.iter().position(|&s| s == self.ski).unwrap(),
+                skis.len(),
+            )
+        } else {
+            (row.value(tab, self.look), row.count(tab))
+        };
         let mut picked = heading.clicked().then_some(Dress::Focus(i));
         let line_w = self.width - 10.0 * scale;
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
-            for i in 0..row.count(tab) {
+            for i in 0..count {
                 let name = match (row, tab) {
+                    (Row::SkiType, _) => {
+                        let ski = SkiPreset::ALL[i];
+                        self.progress.ski(ski).then(|| ski.name())
+                    }
                     (Row::Style, _) => tab.style_choice(i, self.progress),
                     (Row::Pattern, Tab::Part(part)) => Some(part.patterns()[i].label()),
                     _ => unreachable!("only style and pattern rows use chips"),
@@ -516,7 +611,11 @@ impl Page<'_> {
                 let at = rect.center() - text.size() * 0.5;
                 ui.painter().galley(at, text, color);
                 if response.clicked() {
-                    picked = Some(Dress::Set(row, i));
+                    picked = Some(if row == Row::SkiType {
+                        Dress::Skis(SkiPreset::ALL[i])
+                    } else {
+                        Dress::Set(row, i)
+                    });
                 }
             }
         });
@@ -741,4 +840,19 @@ impl Page<'_> {
             ui.painter().rect_filled(chip, 2., colour);
         }
     }
+}
+
+#[test]
+fn nobody_sees_the_skier_while_the_shared_mountain_is_out_of_reach() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    assert!(!seen_online(&game));
+    game.company = Some(crate::net::Company {
+        line: String::new(),
+        at: None,
+    });
+    assert!(seen_online(&game));
+    game.lobby.shared = true;
+    assert!(!seen_online(&game));
+    game.lobby.public_skiers = Some(1);
+    assert!(seen_online(&game));
 }

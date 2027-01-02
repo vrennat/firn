@@ -10,7 +10,10 @@
 //! The screen of a MacBook can fall to half its rate by itself and stay there for as long as
 //! the game waits for it. Then the game goes by its own clock for a moment, see [`Pace::now`].
 
-use crate::settings::{FrameRate, Settings as RenderSettings};
+mod prefs;
+
+use crate::settings::Settings as RenderSettings;
+pub use prefs::{FrameRate, Prefs};
 
 /// Frames looked at to tell the usual frame time from a hitch.
 const USUAL: usize = 8;
@@ -63,21 +66,16 @@ pub struct Goal {
 }
 
 impl Goal {
-    /// Refreshes of the screen for each frame, if the machine keeps up.
-    fn every(self) -> u32 {
-        match self.limit {
-            FrameRate::Sixty => (1.0 / 60.0 / self.refresh).round().max(1.0) as u32,
-            _ => 1,
-        }
-    }
-
-    /// Seconds from one frame to the next to aim for.
+    /// VSync can only present a new picture after a whole number of refreshes.
     pub fn period(self) -> f64 {
-        let sixty = self.limit == FrameRate::Sixty;
-        if sixty && !self.sync {
-            1.0 / 60.0
+        let FrameRate::Fps(fps) = self.limit else {
+            return self.refresh;
+        };
+        let period = 1. / f64::from(fps.max(1));
+        if self.sync {
+            (period / self.refresh).round().max(1.) * self.refresh
         } else {
-            f64::from(self.every()) * self.refresh
+            period.max(self.refresh)
         }
     }
 }
@@ -334,10 +332,9 @@ impl Pace {
     pub fn wait(&mut self, now: f64, goal: Goal, work: f64) -> f64 {
         self.work += (work - self.work) * 0.1;
         let synced = self.now(goal).sync;
-        let free = synced || goal.limit == FrameRate::Unlimited && !goal.sync;
         let room = self.room(goal);
-        if free && room < 1.5 * goal.refresh {
-            // The screen, or nothing, sets the pace.
+        if synced && room < 1.5 * goal.refresh {
+            // The screen sets the pace.
             self.due = now;
             return 0.0;
         }
@@ -431,7 +428,10 @@ impl Blame {
         } else {
             self.gpu
         };
-        if known && needs > 0.8 * self.frame {
+        // A 5 ms draw on a 120 Hz screen rounds up to one refresh even
+        // when the window spent 25 ms waiting for a drawable. A capped
+        // game can only miss its target on GPU time that exceeds it.
+        if known && self.gpu > period && needs > 0.8 * self.frame {
             Some("graphics chip")
         } else if cfg!(target_os = "macos") {
             // Or what macOS lays over the game, such as its volume display.
@@ -921,6 +921,92 @@ impl Budget {
     }
 }
 
+/// Everything that decides when the window draws a frame and how large.
+#[derive(Default)]
+pub struct Pacing {
+    pub clock: Clock,
+    pub budget: Budget,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pace: Pace,
+    #[cfg(not(target_arch = "wasm32"))]
+    blame: Blame,
+    /// Seconds between two refreshes of the screen.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub refresh: f64,
+    /// What the processor and the graphics chip worked on the last frame, s.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub work: [f64; 2],
+    /// When this frame wanted to begin, and when it had waited for its turn.
+    #[cfg(not(target_arch = "wasm32"))]
+    asked: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub slept: f64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pacing {
+    /// For a screen with `refresh` seconds between two pictures.
+    pub fn new(refresh: f64) -> Self {
+        Self {
+            refresh,
+            ..Self::default()
+        }
+    }
+
+    /// Sleeps until it is time for the frame that wants to begin at `asked`. Says for how
+    /// long.
+    pub fn wait(&mut self, asked: f64, goal: Goal) -> f64 {
+        self.asked = asked;
+        let wait = self.pace.wait(asked, goal, self.work.iter().sum());
+        if wait > 0.0 {
+            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+        }
+        wait
+    }
+
+    /// Fits the size of the picture to how the last frame went. That one began `real`
+    /// seconds before this one, which got its picture at `time`.
+    pub fn fit(
+        &mut self,
+        time: f64,
+        real: f64,
+        wanted: Goal,
+        timer: Option<&crate::timing::Timer>,
+        cfg: &mut RenderSettings,
+    ) -> Report {
+        let goal = self.pace.now(wanted);
+        let room = self.pace.room(goal);
+        let waited = time - self.slept;
+        let frame = Frame {
+            dt: real,
+            work: real - waited - (self.slept - self.asked),
+            waited,
+        };
+        let clock = timer.filter(|t| !t.silent());
+        if let Some(timer) = clock {
+            // The clock answers every few frames.
+            let ms = timer.take_span_ms();
+            self.budget.adapt(frame, ms, goal, room, cfg);
+            if let Some(ms) = ms {
+                self.work[1] = f64::from(ms) * 1e-3;
+            }
+        } else {
+            self.budget.adapt_silent(frame, goal, room, cfg);
+        }
+        let gpu = clock.map(|_| self.work[1]);
+        self.pace.observe(time, frame, wanted, &self.budget);
+        Report {
+            goal,
+            frame: real,
+            work: [self.work[0], gpu.unwrap_or(0.0)],
+            waited,
+            room,
+            size: cfg.scale,
+            held_by: self.blame.see(frame, gpu, goal, cfg.scale),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1225,7 +1311,7 @@ mod tests {
     /// 60 here for good.
     #[test]
     fn a_macbook_reaches_120_in_step_with_its_screen() {
-        for limit in [FrameRate::Display, FrameRate::Unlimited] {
+        for limit in [FrameRate::Display, FrameRate::Fps(240)] {
             for full in [11.5, 12.4] {
                 let mut mac = Machine::new(120.0, true, limit);
                 let first = mac.play(2.0, full);
@@ -1320,8 +1406,9 @@ mod tests {
     /// Something lies over the game for two seconds, as the volume display of macOS
     /// does, and takes 3 ms of the chip in every refresh.
     #[test]
-    fn an_overlay_costs_a_few_frames_and_is_forgotten_within_a_second() {
-        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Unlimited)] {
+    fn the_frame_rate_recovers_within_a_second_of_an_overlay() {
+        for sync in [true, false] {
+            let limit = FrameRate::Display;
             for forced in [false, true] {
                 for full in [7.0, 7.8] {
                     let mut mac = Machine::new(120.0, sync, limit);
@@ -1336,7 +1423,17 @@ mod tests {
                     assert!(during.longest_ms < 17.0 && during.sizes < 5, "{case}");
                     mac.play(1.0, full);
                     let after = mac.play(3.0, full);
-                    assert!(after.late == 0 && after.sizes == 0, "{case} {after:?}");
+                    assert!(after.late == 0 && after.rate > 119., "{case} {after:?}");
+                    if sync {
+                        assert_eq!(after.sizes, 0, "{case} {after:?}");
+                    } else {
+                        // At a clocked cap Auto can still be stepping back up.
+                        let steady = mac.play(3.0, full);
+                        assert!(
+                            after.sizes <= 2 && steady.sizes == 0 && steady.late == 0,
+                            "{case} {after:?} {steady:?}"
+                        );
+                    }
                     assert!(after.size > before - 0.08, "{case} {after:?}");
                 }
             }
@@ -1405,7 +1502,8 @@ mod tests {
     /// Something on every machine takes long now and then.
     #[test]
     fn a_hitch_now_and_then_does_not_keep_the_picture_small() {
-        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Unlimited)] {
+        for sync in [true, false] {
+            let limit = FrameRate::Display;
             let mut mac = Machine::new(120.0, sync, limit);
             let heavy = mac.play(20.0, 20.0);
             assert!(heavy.size < 1.0, "{heavy:?}");
@@ -1442,7 +1540,7 @@ mod tests {
     #[test]
     fn one_slow_frame_does_not_shrink_the_picture() {
         for sync in [true, false] {
-            let limit = [FrameRate::Unlimited, FrameRate::Display][usize::from(sync)];
+            let limit = FrameRate::Display;
             let mut mac = Machine::new(120.0, sync, limit);
             for odd in [0, 300, 900] {
                 for i in 0..600 {
@@ -1464,7 +1562,8 @@ mod tests {
     /// A smaller picture would not help there.
     #[test]
     fn a_slow_processor_does_not_shrink_the_picture() {
-        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Unlimited)] {
+        for sync in [true, false] {
+            let limit = FrameRate::Display;
             let mut mac = Machine::new(120.0, sync, limit);
             mac.play(5.0, 7.0);
             mac.cpu = 0.0105;
@@ -1499,7 +1598,8 @@ mod tests {
     /// The view keeps changing, and so does the work.
     #[test]
     fn the_size_does_not_pump() {
-        for (sync, limit) in [(true, FrameRate::Display), (false, FrameRate::Unlimited)] {
+        for sync in [true, false] {
+            let limit = FrameRate::Display;
             for (middle, swing) in [(8.0, 1.0), (9.0, 1.5), (10.0, 2.0)] {
                 let mut mac = Machine::new(120.0, sync, limit);
                 mac.play(10.0, middle);
@@ -1526,23 +1626,25 @@ mod tests {
         // the screen no picture may be done just as the screen changes.
         for sync in [true, false] {
             for full in [9.0, 12.4, 13.6, 15.0] {
-                let went = run(120.0, sync, FrameRate::Sixty, full);
+                let went = run(120.0, sync, FrameRate::Fps(60), full);
                 let case = format!("{full} ms, sync {sync}: {went:?}");
                 assert!((went.rate - 60.0).abs() < 0.5 && went.uneven < 4, "{case}");
                 assert_eq!(went.size, 1.0, "{case}");
             }
         }
-        // Without VSync it does not draw more than the screen can show, if so asked...
-        let went = run(120.0, false, FrameRate::Display, 4.0);
-        assert!((went.rate - 120.0).abs() < 1.0, "{went:?}");
-        // ...or as much as it can, at full size once the screen is served...
-        let went = run(120.0, false, FrameRate::Unlimited, 6.0);
-        assert!(went.rate > 150.0 && went.size == 1.0, "{went:?}");
-        // ...and never falls to half the rate.
-        let went = run(120.0, false, FrameRate::Unlimited, 14.5);
-        assert!((100.0..119.0).contains(&went.rate), "{went:?}");
-        let went = run(120.0, false, FrameRate::Unlimited, 12.4);
-        assert!(went.rate > 119.0, "{went:?}");
+        for (hz, limit, expected) in [
+            (120., 240, 120.),
+            (240., 120, 120.),
+            (240., 90, 90.),
+            (60., 30, 30.),
+        ] {
+            let went = run(hz, false, FrameRate::Fps(limit), 4.);
+            assert!((went.rate - expected).abs() < 1., "{went:?}");
+        }
+        for sync in [true, false] {
+            let went = run(240., sync, FrameRate::Fps(80), 4.);
+            assert!((went.rate - 80.).abs() < 1., "{went:?}");
+        }
     }
 
     /// So slow that every frame looks like a pause.
@@ -1640,6 +1742,69 @@ mod tests {
             }
             assert_eq!((mac.c.scale, mac.c.effects), (1.0, 1.0), "sync {sync}");
         }
+    }
+
+    #[test]
+    fn a_short_draw_does_not_get_the_blame_for_a_long_screen_wait() {
+        let refresh = 1. / 120.;
+        let usual = Frame {
+            dt: refresh,
+            work: 0.0038,
+            waited: 0.001,
+        };
+        // Two spikes alongside volume changes on Taiga. The first is
+        // mostly display wait. The second also has a nearly full GPU.
+        for (sync, dt, work, waited, gpu) in [
+            (true, 0.03252, 0.00470, 0.02585, 0.00515),
+            (true, 0.01903, 0.00144, 0.01446, 0.00769),
+            (false, 0.01903, 0.00144, 0.01446, 0.00769),
+        ] {
+            let goal = Goal {
+                refresh,
+                sync,
+                limit: FrameRate::Display,
+            };
+            let mut blame = Blame::default();
+            for _ in 0..240 {
+                assert_eq!(blame.see(usual, Some(gpu), goal, 1.), None);
+            }
+            let who = blame.see(Frame { dt, work, waited }, Some(gpu), goal, 1.);
+            assert!(
+                who.is_some_and(|name| name.starts_with("screen")),
+                "{who:?} at {dt}"
+            );
+        }
+        // A 60 Hz cap on a 120 Hz screen allows two full refreshes.
+        let capped = Goal {
+            refresh,
+            sync: true,
+            limit: FrameRate::Fps(60),
+        };
+        let wait = Frame {
+            dt: 0.019,
+            work: 0.002,
+            waited: 0.016,
+        };
+        assert!(
+            Blame::default()
+                .see(wait, Some(0.013), capped, 1.)
+                .is_some_and(|name| name.starts_with("screen"))
+        );
+        // The chip can also take longer than the display period.
+        let free = Goal {
+            refresh,
+            sync: false,
+            limit: FrameRate::Display,
+        };
+        let fast = Frame {
+            dt: 0.009,
+            work: 0.003,
+            waited: 0.002,
+        };
+        assert_eq!(
+            Blame::default().see(fast, Some(0.0088), free, 1.),
+            Some("graphics chip")
+        );
     }
 
     #[test]

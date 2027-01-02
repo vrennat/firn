@@ -1,7 +1,7 @@
 use super::*;
 use crate::character::draw::Rig;
 use crate::character::look::{Dye, Pattern};
-use crate::character::skeleton::Bone;
+use crate::character::skeleton::{BONE_COUNT, Bone};
 use crate::character::{AnimView, Animator, CharacterTuning, flight_tests};
 use crate::mesh::{SkinMesh, SkinPose};
 use firn_sim::{
@@ -12,7 +12,7 @@ use firn_sim::{
     terrain::Terrain,
     test_hill::{Lane, TestHill},
 };
-use glam::{DVec3, Vec2, Vec3};
+use glam::{DVec3, Mat4, Vec2, Vec3};
 
 mod crowns;
 mod hoods;
@@ -43,6 +43,7 @@ fn bodies() -> impl Iterator<Item = Body> {
             height,
             build,
             shape,
+            fine: [0; 3],
         })
 }
 
@@ -74,6 +75,77 @@ fn the_heel_clamps_fade_with_their_own_ski() {
             assert!(jaw.all(|v| v.slot[3] == ski), "{detail:?} {bone:?}");
         }
     }
+}
+
+#[test]
+fn each_ski_drops_both_brake_arms_only_while_released() {
+    let hill = TestHill::default();
+    let spawn = Spawn {
+        x: Lane::Groomed.centre(),
+        z: 52.,
+        heading: DVec3::Z,
+        speed: 12.,
+    };
+    let mut s = Sim::new(&hill, spawn, Default::default())
+        .snapshot()
+        .clone();
+    let mut anim = Animator::new(&CharacterTuning::default());
+    for detail in [Detail::Near, Detail::Middle] {
+        let mesh = made(&Look::default(), detail);
+        for attached in [
+            [true, true],
+            [false, true],
+            [false, false],
+            [true, false],
+            [true, true],
+        ] {
+            for (ski, latched) in s.skis.iter_mut().zip(attached) {
+                ski.attached = latched;
+            }
+            let pose = anim.on_hill(&s, &hill, 1. / 30.);
+            let rig = Rig::new(&pose);
+            for (i, latched) in attached.into_iter().enumerate() {
+                let ski = Bone::ski_bone(i, 3);
+                let centre = anim.skeleton().bind[ski.idx()].p.x as f32;
+                let local = pose.bones[ski.idx()].inverse();
+                // Measure the hardware on each edge in the ski's own frame.
+                let mut low = [f32::INFINITY; 2];
+                for v in &mesh.vertices {
+                    if v.slot[0] != Slot::Binding as u8 || v.slot[3] != (i + 1) as u8 {
+                        continue;
+                    }
+                    let p = Vec3::from_array(v.position);
+                    let shown = rig.moved(v.joints, v.weights, p, Vec3::Y).0;
+                    let q = local.transform_point3(shown);
+                    let side = usize::from(q.x > centre);
+                    low[side] = low[side].min(q.y);
+                }
+                let range = if latched { 0. ..0.03 } else { -0.11..-0.08 };
+                assert!(
+                    low.iter().all(|y| range.contains(y)),
+                    "{detail:?} {attached:?} {ski:?} {low:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_binding_keeps_its_outline_as_the_action_view_widens() {
+    let outline = |detail| {
+        let mesh = made(&Look::default(), detail);
+        [1, 2].map(|ski| {
+            let mut points = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.slot[0] == Slot::Binding as u8 && v.slot[3] == ski)
+                .map(|v| Vec3::from_array(v.position));
+            let p = points.next().expect("binding");
+            points.fold((p, p), |(lo, hi), q| (lo.min(q), hi.max(q)))
+        })
+    };
+    // The lever sets the height and the two brake arms set the width.
+    assert_eq!(outline(Detail::Near), outline(Detail::Middle));
 }
 
 #[test]
@@ -341,6 +413,29 @@ fn a_closet_gives_what_would_be_made() {
             &mut Closet::default(),
         );
         assert_eq!(kept, new);
+    }
+}
+
+#[test]
+fn the_front_of_a_knee_keeps_rows_through_the_bend() {
+    let look = Look::default();
+    let scale = Form::of(look.body, look.features(), look.sculpt).scale;
+    for detail in [Detail::Near, Detail::Close] {
+        let mesh = Closet::default().parts(&look, detail, &[Part::Trousers]);
+        let knee = Cloth::new(&mesh, &[Slot::Trousers]);
+        // The thigh hands the cloth to the shin over 15 cm. A face
+        // spanning half of that arc draws a straight chord across it.
+        let mut spans = Vec::new();
+        for f in &knee.0 {
+            let y = 0.14 + (f.middle.y - 0.14) / scale;
+            if f.middle.z > 0.025 && (0.525..0.655).contains(&y) {
+                spans.push((f.e.y.max(f.f.y).max(0.) - f.e.y.min(f.f.y).min(0.)) / scale);
+            }
+        }
+        assert!(!spans.is_empty());
+        spans.sort_by(f32::total_cmp);
+        let p95 = spans[spans.len() * 95 / 100];
+        assert!(p95 < 0.065, "{detail:?} knee triangles span {p95} m");
     }
 }
 
@@ -1222,81 +1317,79 @@ fn the_scuff_guard_runs_all_the_way_round_the_leg() {
     }
 }
 
-/// Check the actual ends after skinning, including the different scales of
-/// the head and body. Down and across are those of the shoulders in a turn.
+/// Measure the skinned ends relative to the hat. A gust blowing the whole
+/// skier sideways cannot count as wind in the hair.
 #[test]
-fn braid_tips_stay_below_the_chin_and_inside_the_shoulders() {
-    use crate::character::hair::Hair;
-    use glam::DQuat;
-
-    let mut closet = Closet::default();
-    for (height, build, shape, jacket, pack) in [(4, 12, 12, 0, 1), (11, 6, 8, 5, 0)] {
-        let mut look = with(Part::Hair, 5);
-        look.body = Body {
-            height,
-            build,
-            shape,
-        };
-        look.part_mut(Part::Jacket).style = jacket;
-        look.part_mut(Part::Pack).style = pack;
-        let mesh = closet.parts(&look, Detail::Near, &[Part::Hair]);
-        let skel = Skeleton::fitted([-0.88, 0.88], look.body);
-        let form = Form::new(look.body);
-        let chin = form
-            .sized_head(head::at(Vec3::new(0., -51., 56.)))
-            .as_dvec3()
-            - skel.bind[Bone::Head.idx()].p;
-        let tips = [Bone::Hair1, Bone::Hair2].map(|bone| {
-            let ends = mesh.vertices.iter().filter(|v| v.joints[0] == bone as u8);
-            let low = ends
-                .clone()
-                .map(|v| v.position[1])
-                .reduce(f32::min)
-                .unwrap();
-            ends.filter(|v| v.position[1] < low + 0.006)
-                .collect::<Vec<_>>()
-        });
-        for pitch in [0., 0.5, 1., 1.35, 1.7] {
-            let mut hair = Hair::default();
-            let turn = DQuat::from_rotation_x(pitch);
-            let mut world = skel.bind;
-            for b in [
-                Bone::Spine2,
-                Bone::Spine3,
-                Bone::Head,
-                Bone::UpperArmL,
-                Bone::UpperArmR,
-            ] {
-                world[b.idx()].p = turn * world[b.idx()].p;
-                world[b.idx()].q = turn;
+fn locs_follow_the_crosswind_then_settle_under_the_hat() {
+    let mut look = crate::character::look::presets()[3].look;
+    look.part_mut(Part::Hair).style = 7;
+    let mesh = Closet::default().parts(&look, Detail::Near, &[Part::Hair]);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.requested = look;
+    anim.fit(look.body);
+    let head = Bone::Head.idx();
+    let y = anim.skeleton().bind[head].p.y as f32;
+    let hill = TestHill::default();
+    let spawn = Spawn {
+        x: Lane::Groomed.centre(),
+        z: 45.,
+        heading: DVec3::Z,
+        speed: 0.,
+    };
+    let mut s = Sim::new(&hill, spawn, Default::default())
+        .snapshot()
+        .clone();
+    s.events.clear();
+    let tips = |pose: &SkinPose| {
+        let rig = Rig::new(pose);
+        let local = pose.bones[head].inverse();
+        let mut sum = Vec3::ZERO;
+        let mut n = 0;
+        for v in &mesh.vertices {
+            let p = Vec3::from(v.position);
+            let shown = rig.moved(v.joints, v.weights, p, Vec3::Y).0;
+            let delta = local.transform_point3(shown) - p;
+            if p.y > y + 0.08 {
+                assert!(delta.length() < 0.001, "root moved by {delta:?}");
             }
-            world[Bone::Head.idx()].q = DQuat::from_rotation_x(0.35 * pitch);
-            let below = world[Bone::Head.idx()].point(chin).dot(turn * DVec3::Y);
-            let width = skel.bind[Bone::UpperArmL.idx()].p.x;
-            for speed in [3., 10., 12., 13., 16., 25., 35., -16.] {
-                let wind = DVec3::new(9., 0., -speed);
-                for _ in 0..45 {
-                    hair.plait(&skel, &mut world, wind, 1. / 60., pack != 0);
-                    let pose = SkinPose {
-                        bones: Bone::ALL
-                            .iter()
-                            .map(|&b| skel.skin_matrix(b, world[b.idx()], DVec3::ZERO))
-                            .collect(),
-                        ..Default::default()
-                    };
-                    let rig = Rig::new(&pose);
-                    for v in tips.iter().flatten() {
-                        let p = rig.moved(v.joints, v.weights, v.position.into(), Vec3::Y).0;
-                        let p = turn.conjugate() * p.as_dvec3();
-                        assert!(
-                            p.y < below && p.x.abs() < width,
-                            "{height} {pitch} {speed}: {p}, chin {below}, shoulder {width}"
-                        );
-                    }
-                }
+            if p.y < y - 0.018 {
+                sum += delta;
+                n += 1;
             }
         }
-    }
+        assert!(n > 0);
+        sum / n as f32
+    };
+    // They hang straight down from a head that tilts.
+    let mut last = tips(&anim.on_hill(&s, &hill, 0.016));
+    let mut deflection = |wind: DVec3| {
+        anim.air.mean = wind;
+        for _ in 0..72 {
+            s.tick += 16;
+            s.time += 0.016;
+            let current = tips(&anim.on_hill(&s, &hill, 0.016));
+            assert!(
+                current.distance(last) < 0.03,
+                "tips jumped from {last:?} to {current:?}"
+            );
+            last = current;
+        }
+        last
+    };
+    let calm = deflection(DVec3::ZERO);
+    let left = deflection(DVec3::X * 12.);
+    let right = deflection(DVec3::NEG_X * 12.);
+    let fast = deflection(DVec3::NEG_Z * 31.);
+    let still = deflection(DVec3::ZERO);
+    println!("calm {calm:?}, left {left:?}, right {right:?}, fast {fast:?}, still {still:?}");
+    let [left, right] = [left - calm, right - calm];
+    assert!(left.x > 0.015 && right.x < -0.015, "{left:?} {right:?}");
+    let fast = fast - calm;
+    assert!(fast.z < -0.05 && fast.y > 0.01, "{fast:?}");
+    assert!(
+        calm.length() < 0.04 && still.distance(calm) < 0.006,
+        "{calm:?} {still:?}"
+    );
 }
 
 #[test]
@@ -1349,4 +1442,89 @@ fn putting_the_poles_away_keeps_both_gloves_and_reaches_the_code() {
             }
         }
     }
+}
+
+/// Both thighs lifted and one spread, as on a rail: the fork has to stay back with the
+/// cloth above it, and not poke out between the legs.
+#[test]
+fn the_crotch_does_not_poke_out_of_a_deep_squat() {
+    let mut closet = Closet::default();
+    for style in 0..styles(Part::Trousers).len() {
+        for body in bodies() {
+            let mut look = with(Part::Trousers, style);
+            look.body = body;
+            let skeleton = Skeleton::fitted([-0.8, 0.9], look.body);
+            let mut pose = SkinPose {
+                bones: vec![Mat4::IDENTITY; BONE_COUNT],
+                ..Default::default()
+            };
+            for (thigh, bones, spread) in [
+                (
+                    Bone::ThighL,
+                    [Bone::ThighL, Bone::ShankL, Bone::BootL],
+                    0.45,
+                ),
+                (
+                    Bone::ThighR,
+                    [Bone::ThighR, Bone::ShankR, Bone::BootR],
+                    0.10,
+                ),
+            ] {
+                let hip = skeleton.bind[thigh.idx()].p.as_vec3();
+                let turn = Mat4::from_translation(hip)
+                    * Mat4::from_rotation_y(spread)
+                    * Mat4::from_rotation_x(-1.4)
+                    * Mat4::from_translation(-hip);
+                for bone in bones {
+                    pose.bones[bone.idx()] = turn;
+                }
+            }
+            let rig = Rig::new(&pose);
+            let mesh = closet.parts(&look, Detail::Near, &[Part::Trousers]);
+            // How far ahead the middle of the cloth is at a height of the 1.80 m skier.
+            let ahead = |from: f32, to: f32| {
+                (mesh.vertices.iter())
+                    .filter(|v| v.slot[0] == Slot::Trousers as u8)
+                    .filter(|v| v.position[0].abs() < 0.02 && (from..to).contains(&v.cloth[1]))
+                    .map(|v| {
+                        rig.moved(v.joints, v.weights, v.position.into(), Vec3::Y)
+                            .0
+                            .z
+                    })
+                    .fold(f32::NEG_INFINITY, f32::max)
+            };
+            let out = (ahead(0.78, 0.80) - ahead(0.82, 0.84)) / skeleton.scale as f32;
+            assert!(out < 0.03, "trousers {style} on {body:?}: {out} m");
+        }
+    }
+}
+
+/// Cloth that spans the gap in places leaves a row of small holes between the thighs.
+#[test]
+fn no_cloth_goes_between_the_thighs_of_a_heavy_build() {
+    let mut joined = vec![];
+    let mut closet = Closet::default();
+    for place in [68, 72, Body::ENDS[1]] {
+        let mut look = Look::default();
+        look.body.set_place(1, place);
+        for (shape, style) in [-16, 0, 60, 75]
+            .into_iter()
+            .flat_map(|s| (0..4).map(move |t| (s, t)))
+        {
+            look.body.set_place(2, shape);
+            look.part_mut(Part::Trousers).style = style;
+            for detail in [Detail::Close, Detail::Near, Detail::Middle] {
+                let mesh = build(&look, SkiPreset::AllMountain, detail, &mut closet);
+                let across = (mesh.indices.as_chunks::<3>().0.iter())
+                    .map(|t| t.map(|i| mesh.vertices[i as usize].position))
+                    .filter(|t| t.iter().all(|p| (0.50..0.70).contains(&p[1])))
+                    .filter(|t| t.iter().any(|p| p[0] > 0.) && t.iter().any(|p| p[0] < 0.))
+                    .count();
+                if across > 0 {
+                    joined.push((place, shape, style, detail, across));
+                }
+            }
+        }
+    }
+    assert!(joined.is_empty(), "build, shape, trousers: {joined:?}");
 }

@@ -11,7 +11,6 @@ pub(super) struct Still {
 const STILL: &str = concat!(
     include_str!("../light.wgsl"),
     include_str!("../snow.wgsl"),
-    include_str!("../dye.wgsl"),
     include_str!("../range.wgsl"),
     include_str!("still.wgsl")
 );
@@ -25,7 +24,7 @@ impl Renderer {
         };
         let layout = layout(d, &[read; 3]);
         let scene = self.terrain.get_bind_group_layout(0);
-        let pl = stages(d, &[&scene, &self.light.layout, &self.dye.layout, &layout]);
+        let pl = stages(d, &[&scene, &self.light.layout, &layout]);
         let m = shader(d, STILL);
         let make = |v, f, cmp, write| {
             pipeline_culled(
@@ -73,7 +72,7 @@ impl Still {
             ],
         );
         p.set_pipeline(&self.land);
-        p.set_bind_group(3, &group, &[]);
+        p.set_bind_group(2, &group, &[]);
         clip.rings(|r, l| p.draw(r, l..l + 1));
         p.set_pipeline(&self.peaks);
         p.draw(0..*count, 0..1);

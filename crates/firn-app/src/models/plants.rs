@@ -3,7 +3,7 @@ pub(super) mod spruce;
 mod stone_pine;
 use super::kit::*;
 use crate::mesh::PropMat;
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 pub use stone_pine::old_pine;
 
 fn level(a: f32) -> Vec3 {
@@ -268,112 +268,164 @@ pub fn snag(k: &mut Kit, lod: usize) {
     }
 }
 
-/// White bark with dark marks, bare frosted winter birch twigs.
+/// A silver trunk splitting into three ascending stems. The first two
+/// forks face across the slope, the third opens the crown seen end on.
 pub fn birch(k: &mut Kit, lod: usize) {
-    let bark = [0.74, 0.72, 0.68, 0.3];
-    let mark = [0.05, 0.045, 0.05, 0.];
-    if lod == 3 {
-        // A whole hillside of them: a stem and frosted twig cards.
-        k.smooth_bar(
-            v(0., -0.05, 0.),
-            v(0., 0.96, 0.),
-            0.032,
-            0.008,
-            4,
-            bark,
-            PropMat::Bark,
-            [0.0, 0.2],
-        );
-        for i in 0..4 {
-            let side = level(i as f32 * 1.57 + k.range(-0.3, 0.3));
-            let root = Vec3::Y * k.range(0.32, 0.44);
-            let tip = side * k.range(0.20, 0.26) + Vec3::Y * k.range(0.86, 0.98);
-            k.foliage_card(root, tip, 0.18, 0.2, TWIG, 3.0, [0.25, 0.95]);
+    let foot = v(0., -0.08, 0.);
+    use firn_world::scenery::trunk;
+    let fork = trunk::FORK.as_vec3();
+    birch_wood(k, lod, foot, fork, 0.019, 0.016);
+    for (i, stem) in trunk::birch(&mut k.rng).into_iter().enumerate() {
+        let [out, knee, split, top] =
+            [stem.out, stem.knee, stem.split, stem.top].map(|p| p.as_vec3());
+        let dir = out.normalize();
+        let side = dir.cross(Vec3::Y);
+        // Across the valley the bends are less than a pixel wide. Keep
+        // each leader visible end on and anchor both side twigs to it.
+        let [low, high] = if lod == 3 {
+            for axis in [dir, side] {
+                let span = axis * 0.016;
+                k.face(
+                    fork - axis.cross(top - fork),
+                    [fork - span, fork + span, top],
+                    [0.64, 0.61, 0.56, 0.1],
+                );
+            }
+            [knee, split].map(|point| fork.lerp(top, (point.y - fork.y) / (top.y - fork.y)))
+        } else {
+            birch_wood(k, lod, fork, knee, 0.014, 0.011);
+            birch_wood(k, lod, knee, split, 0.011, 0.007);
+            [knee, split]
+        };
+        for (j, (from, tip)) in [
+            (low, out + Vec3::Y * (knee.y + 0.11) - side * 0.047),
+            (high, out * 1.09 + Vec3::Y * (split.y + 0.08) + side * 0.07),
+            (high, top),
+        ]
+        .into_iter()
+        .take(if lod == 3 { 2 } else { 3 })
+        .enumerate()
+        {
+            let sign = if (i + j) % 2 == 0 { 1. } else { -1. };
+            let bend = from.lerp(tip, 0.59) + v(0., 0.024, 0.);
+            let off = bend + side * (sign * 0.087) + Vec3::Y * 0.09;
+            let radius = if j == 0 { 0.009 } else { 0.007 };
+            let snowy = j < 2 && (i + j) % 3 != 1;
+            if lod >= 2 {
+                // The taper stands in for the outer twigs at subpixel width.
+                // Keep the same branch endpoints, fork and frosted shelves.
+                let flat = (tip - from).cross(side).normalize() * radius * 1.35;
+                let colour = if snowy { [0.55, 0.53, 0.51, 0.6] } else { TWIG };
+                k.face(from - side, [from - flat, from + flat, tip], colour);
+                if lod == 2 && j == 0 {
+                    let spur = side * (radius * 0.8);
+                    let base = from.lerp(tip, 0.59);
+                    k.face(base - flat, [base - spur, base + spur, off], TWIG);
+                }
+                continue;
+            }
+            // Only a shelf facing the sky can hold a ridge of snow.
+            let n = [5, 3][lod];
+            if snowy {
+                let up = Vec3::Y * radius;
+                k.smooth_bar(
+                    from + up,
+                    bend + up,
+                    radius * 0.42,
+                    radius * 1.08,
+                    n,
+                    SNOW,
+                    PropMat::Snow,
+                    [0.15, 0.4],
+                );
+                k.smooth_bar(
+                    bend + up,
+                    bend.lerp(tip, 0.8) + up * 0.4,
+                    radius * 1.08,
+                    0.,
+                    n,
+                    SNOW,
+                    PropMat::Snow,
+                    [0.4, 0.64],
+                );
+            }
+            k.smooth_bar(
+                from,
+                bend,
+                radius,
+                0.005,
+                n,
+                SILVER,
+                PropMat::Bark,
+                [0.15, 0.4],
+            );
+            for end in [off, tip] {
+                k.smooth_bar(bend, end, 0.005, 0., 3, TWIG, PropMat::Bark, [0.4, 0.7]);
+            }
+            for end in [tip, off] {
+                k.foliage_card(
+                    bend,
+                    end + Vec3::Y * 0.042,
+                    0.073,
+                    sign * 0.7,
+                    TWIG,
+                    3.,
+                    [0.4, 1.],
+                );
+            }
+        }
+    }
+}
+
+fn birch_wood(k: &mut Kit, lod: usize, a: Vec3, b: Vec3, r: f32, s: f32) {
+    let white = [0.85, 0.82, 0.76, 0.08];
+    if lod >= 2 {
+        let along = (b - a).normalize();
+        let side = along.any_orthonormal_vector();
+        let facing = side.cross(along);
+        for axis in [facing, side] {
+            k.quad(
+                a - axis.cross(along),
+                [a - axis * r, a + axis * r, b + axis * s, b - axis * s],
+                white,
+            );
         }
         return;
     }
-    let sides = [7, 5, 4][lod];
-    let fat = [1., 1.25, 1.55][lod];
-    let lean = v(k.range(-0.06, 0.06), 0., k.range(-0.06, 0.06));
-    let at = |t: f32| v(0., t, 0.) + lean * t * t * 1.6;
-    let thick = |t: f32| 0.017 * (1. - 0.82 * t);
-    let mut t = -0.08;
-    while t < 0.93 {
-        let next = t + if lod == 2 {
-            0.51
-        } else {
-            k.range(0.06, 0.12) * [1., 1.8][lod]
+    let sides = [8, 4][lod];
+    k.smooth_bar(a, b, r, s, sides, white, PropMat::Bark, [0., 0.]);
+    // Each broken stripe lies on a facet of the tapered stem. Leave
+    // strips of white between the scars even on the back of the trunk.
+    let axis = (b - a).normalize();
+    let side = axis.any_orthonormal_vector();
+    let up = axis.cross(side);
+    let count = [18, 4][lod];
+    for j in 0..count {
+        let t = (j as f32 + 0.38 + 0.24 * (j as f32 * 8.1).sin()) / count as f32;
+        let face = (j as f32 * 0.382 * sides as f32).floor();
+        let edge = |i: f32, t: f32| {
+            let angle = (face + i) * std::f32::consts::TAU / sides as f32;
+            let normal = side * angle.cos() + up * angle.sin();
+            a.lerp(b, t) + normal * (r + (s - r) * t + 0.00046)
         };
-        k.smooth_bar(
-            at(t),
-            at(next),
-            thick(t.max(0.)),
-            thick(next.min(1.)),
-            sides,
-            bark,
-            PropMat::Bark,
-            [0.0, 0.15 * next.max(0.0)],
+        let h = 0.011 + 0.009 * (j % 3) as f32;
+        k.quad(
+            a,
+            [
+                edge(0., t),
+                edge(1., t + 0.008),
+                edge(1., t + h),
+                edge(0., t + 1.44 * h),
+            ],
+            [0.032, 0.022, 0.021, 0.],
         );
-        t = next;
-        if lod < 2 {
-            let r = thick(next) * 1.04;
-            k.smooth_bar(
-                at(next),
-                at(next + 0.007),
-                r,
-                r,
-                sides,
-                mark,
-                PropMat::Bark,
-                [0.0, 0.0],
+        if lod == 0 && j % 3 != 0 {
+            k.face(
+                a,
+                [edge(1., t + 0.008), edge(2., t + 0.017), edge(1., t + h)],
+                [0.058, 0.042, 0.037, 0.],
             );
-            t += 0.007;
         }
-    }
-    let count = [15, 12, 8][lod];
-    for i in 0..count {
-        let t = 0.28 + 0.64 * i as f32 / (count - 1) as f32;
-        let a = i as f32 * 2.4 + k.range(-0.3, 0.3);
-        let long = (0.31 * (1.12 - t)).max(0.08) * k.range(0.75, 1.2);
-        let from = at(t);
-        let elbow = from + level(a) * long * 0.55 + Vec3::Y * long * 0.68;
-        let tip = elbow + level(a) * long * 0.55 + Vec3::Y * long * 0.28;
-        if lod == 2 {
-            let roll = k.range(-0.4, 0.4);
-            k.foliage_card(from, tip, long * 0.42, roll, TWIG, 3.0, [0.25, 0.95]);
-            continue;
-        }
-        k.smooth_bar(
-            from,
-            elbow,
-            0.0055 * fat,
-            0.0035 * fat,
-            4,
-            mark,
-            PropMat::Bark,
-            [0.15, 0.55],
-        );
-        k.smooth_bar(
-            elbow,
-            tip,
-            0.0035 * fat,
-            0.,
-            3,
-            TWIG,
-            PropMat::Bark,
-            [0.55, 1.0],
-        );
-        // Fine frosted birch twig cards give dense delicate winter branch filigree.
-        let roll = k.range(-0.6, 0.6);
-        k.foliage_card(
-            from.lerp(elbow, 0.4),
-            tip + Vec3::Y * 0.04,
-            long * 0.46,
-            roll,
-            TWIG,
-            3.0,
-            [0.35, 1.0],
-        );
     }
 }
 
@@ -415,34 +467,6 @@ pub fn log(k: &mut Kit) {
             SILVER,
             PropMat::Bark,
             [0.0, 0.25],
-        );
-    }
-}
-
-/// Sawn off, half a metre high at size 1.
-pub fn stump(k: &mut Kit) {
-    k.smooth_bar(
-        v(0., -0.4, 0.),
-        v(0., 0.45, 0.),
-        0.42,
-        0.33,
-        9,
-        BARK,
-        PropMat::Bark,
-        [0.0, 0.0],
-    );
-    k.blob(v(0., 0.52, 0.), Vec3::new(0.38, 0.17, 0.38), SNOW, SNOW);
-    for i in 0..4 {
-        let d = Vec2::from_angle(i as f32 * 1.6);
-        k.smooth_bar(
-            v(0., 0.2, 0.),
-            v(d.x * 0.7, -0.2, d.y * 0.7),
-            0.13,
-            0.05,
-            5,
-            BARK,
-            PropMat::Bark,
-            [0.0, 0.0],
         );
     }
 }

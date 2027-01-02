@@ -2,7 +2,8 @@
 use std::path::PathBuf;
 
 const UNAVAILABLE: &str = "Couldn’t open the file picker. Drop a track here instead.";
-type Selection = Result<Option<PathBuf>, &'static str>;
+/// Nothing when the player cancels.
+type Selection = Result<Vec<PathBuf>, &'static str>;
 
 #[cfg(target_os = "macos")]
 pub(super) fn choose() -> Selection {
@@ -13,8 +14,8 @@ pub(super) fn choose() -> Selection {
     let panel = NSOpenPanel::openPanel(MainThreadMarker::new().ok_or(UNAVAILABLE)?);
     panel.setCanChooseDirectories(false);
     panel.setCanChooseFiles(true);
-    panel.setAllowsMultipleSelection(false);
-    panel.setMessage(Some(&NSString::from_str("Choose a track for Afterglow")));
+    panel.setAllowsMultipleSelection(true);
+    panel.setMessage(Some(&NSString::from_str("Choose tracks for Afterglow")));
     let types = ["mp3", "m4a", "wav"].map(NSString::from_str);
     // The extension filter also works before macOS 11 and avoids linking
     // another framework solely to convert extensions to UTTypes.
@@ -22,16 +23,14 @@ pub(super) fn choose() -> Selection {
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&types)));
     let answer = panel.runModal();
     if answer == NSModalResponseCancel {
-        return Ok(None);
+        return Ok(vec![]);
     }
     if answer != NSModalResponseOK {
         return Err(UNAVAILABLE);
     }
-    panel
-        .URL()
-        .and_then(|url| url.to_file_path())
-        .map(Some)
-        .ok_or(UNAVAILABLE)
+    let files = panel.URLs();
+    let files = files.iter().map(|url| url.to_file_path());
+    files.collect::<Option<_>>().ok_or(UNAVAILABLE)
 }
 
 #[cfg(windows)]
@@ -63,14 +62,14 @@ pub(super) fn choose() -> Selection {
     unsafe {
         if GetOpenFileNameW(&mut dialog) == 0 {
             return if CommDlgExtendedError() == 0 {
-                Ok(None)
+                Ok(vec![])
             } else {
                 Err(UNAVAILABLE)
             };
         }
     }
     let len = file.iter().position(|&c| c == 0).ok_or(UNAVAILABLE)?;
-    Ok(Some(OsString::from_wide(&file[..len]).into()))
+    Ok(vec![OsString::from_wide(&file[..len]).into()])
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -98,12 +97,12 @@ pub(super) fn choose() -> Selection {
         })
         .map_err(|_| UNAVAILABLE)?;
     if output.status.code() == Some(1) {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let bytes = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
     let file = PathBuf::from(OsString::from_vec(bytes.into()));
     if output.status.success() && file.is_absolute() {
-        Ok(Some(file))
+        Ok(vec![file])
     } else {
         Err(UNAVAILABLE)
     }

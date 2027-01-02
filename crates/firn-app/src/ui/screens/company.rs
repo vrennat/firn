@@ -45,15 +45,30 @@ pub(super) fn paint(
         rect
     };
     let corner = pos2(screen.right() - 26. * scale, top + 14. * scale);
-    let line = company.line.clone();
-    let line = text(corner, Align2::RIGHT_CENTER, line);
-    let dot = pos2(line.left() - 17. * scale, corner.y);
-    painter.circle(
-        dot,
-        3.2 * scale,
-        color,
-        Stroke::new(1.0 * scale, Color32::from_black_alpha(170)),
-    );
+    if session.screen == Screen::Skiing
+        && !session.lobby.shared
+        && let Some(friend) = &session.lobby.friend
+        && let Some(result) = friend.landing
+    {
+        landing(
+            &painter,
+            theme,
+            corner,
+            scale,
+            &friend.name,
+            result,
+            session.settings.ui.reduced_motion,
+        );
+    } else {
+        let line = text(corner, Align2::RIGHT_CENTER, company.line.clone());
+        let dot = pos2(line.left() - 17. * scale, corner.y);
+        painter.circle(
+            dot,
+            3.2 * scale,
+            color,
+            Stroke::new(1.0 * scale, Color32::from_black_alpha(170)),
+        );
+    }
 
     let Some(at) = company.at else {
         return;
@@ -81,13 +96,63 @@ pub(super) fn paint(
         Stroke::new(1.0 * scale, theme.text_dark()),
     ));
     let label = mark - points * 17.0 * scale;
-    let far = session.settings.units.distance_text(away);
+    let far = session.settings.ui.units.distance_text(away);
     let align = match points {
         p if p.x > 0.7 => Align2::RIGHT_CENTER,
         p if p.x < -0.7 => Align2::LEFT_CENTER,
         _ => Align2::CENTER_CENTER,
     };
     text(label, align, far);
+}
+
+fn landing(
+    p: &egui::Painter,
+    theme: &UiTheme,
+    corner: Pos2,
+    scale: f32,
+    name: &str,
+    result: crate::net::Landing,
+    quiet: bool,
+) {
+    let mut p = p.clone();
+    // Even the end of the float stays below the build and timing rows.
+    let mut at = corner + vec2(0., 9.) * scale;
+    if !quiet {
+        let enter = (1. - result.phase / 0.06).max(0.).powi(2);
+        let leave = ((result.phase - 0.90) * 10.).max(0.).powi(2);
+        at.y += (12. * enter - 6. * leave) * scale;
+        p.set_opacity((1. - 0.50 * enter - leave).clamp(0., 1.));
+    }
+    let (grade, ink) = match result.landed {
+        Landed::Clean => ("Clean", theme.accent()),
+        Landed::Sketchy => ("Sketchy", theme.accent_warm()),
+        Landed::Bail => ("Bail", theme.accent_alert()),
+    };
+    let who = if name.is_empty() { "Your friend" } else { name };
+    let upper = p.layout_no_wrap(
+        format!("{who}   /   {grade}"),
+        FontId::proportional(14. * scale),
+        ink,
+    );
+    let trick = p.layout_no_wrap(
+        result.trick.name(),
+        FontId::proportional(19. * scale),
+        theme.text_primary(),
+    );
+    let height = upper.size().y + trick.size().y + 2. * scale;
+    let width = upper.size().x.max(trick.size().x);
+    let rect = Rect::from_min_size(at - vec2(width, upper.size().y * 0.5), vec2(width, height));
+    p.rect_filled(
+        rect.expand2(vec2(12., 8.) * scale),
+        5. * scale,
+        theme.panel_bg(),
+    );
+    p.galley(rect.min, upper, ink);
+    p.galley(
+        rect.left_bottom() - vec2(0., trick.size().y),
+        trick,
+        theme.text_primary(),
+    );
 }
 
 /// Where the arrow for `at` stands and which way it points: over a skier who is

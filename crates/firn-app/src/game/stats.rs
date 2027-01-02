@@ -2,8 +2,24 @@
 
 use firn_sim::grind::Exit;
 use firn_sim::sim::TICK;
+use firn_sim::skier::{Landed, Trick};
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use glam::DVec3;
+
+/// What one run adds up between two starts. A restart, a lift or a drop begins an empty one.
+#[derive(Default)]
+pub struct Segment {
+    pub stats: RunStats,
+    pub(crate) travel: super::map::Travel,
+    pub score: super::score::Score,
+    pub slide: Option<Slide>,
+    /// The last trick and how long its line still shows, s.
+    pub trick_note: Option<(Trick, Landed, f32)>,
+    pub crash_timer: f64,
+    /// Seconds left of the fade after the water has set the skier ashore.
+    pub ashore: f64,
+    pub restart_hold_progress: f32,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RunStats {

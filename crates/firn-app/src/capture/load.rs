@@ -1,13 +1,13 @@
-//! What a player waits through from choosing a place until he skis there, frame by frame
+//! What a player waits through from choosing a run until he skis it, frame by frame
 //! as in play and without a window:
-//! `LOAD=halfmoon,stormglass firn --capture load --size 3024x1964 --out dir`.
+//! `firn --capture load --size 3024x1964 --out dir`.
 //!
 //! Tells every frame that kept the game for longer than two refreshes at 120 Hz, writes
 //! all of them to `load.csv`, and saves the first and the last picture of every screen.
 use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
     controls::{InputDevice, MenuActions},
-    game::{GameSession, Screen, UiCommand, places::places},
+    game::{GameSession, Screen, UiCommand},
     settings::{TimeOfDay, UserSettings},
     ui::UiOverlay,
 };
@@ -57,10 +57,7 @@ impl Play<'_> {
         );
         let step = ms(start);
         let drawn = Instant::now();
-        let bare = matches!(
-            self.game.screen,
-            Screen::Loading { .. } | Screen::Places | Screen::MountainMap
-        );
+        let bare = self.game.covers_run();
         super::follow_session(&mut self.renderer.cfg, self.game.render_cfg);
         if self.game.take_camera_cut() {
             self.renderer.camera_cut();
@@ -149,7 +146,6 @@ pub(super) fn run(
     texture: &wgpu::Texture,
     mut renderer: Renderer,
 ) -> Result<(), String> {
-    let list = std::env::var("LOAD").map_err(|_| "LOAD names places")?;
     let extent = texture.size();
     let mut game = GameSession::new_async(UserSettings::default());
     game.settings.progress.mode = crate::progression::Mode::AllAccess;
@@ -171,34 +167,27 @@ pub(super) fn run(
     };
     eprintln!("{columns}");
     play.until(Screen::Title, 60)?;
-    for id in list.split(',') {
-        let place = places().iter().position(|p| p.id == id);
-        let place = place.ok_or(format!("no place {id}"))?;
-        play.place = id.into();
-        play.game.apply_command(UiCommand::GoPlaces);
-        play.until(Screen::Places, 30)?;
-        play.game.apply_command(UiCommand::SelectPlace(place));
-        play.game.apply_command(UiCommand::ChoosePlace);
-        play.until(Screen::Overview, 120)?;
-        play.game.apply_command(UiCommand::DropIn);
-        play.until(Screen::Skiing, 240)?;
-        // The same place once more, and a drop that nothing has been prepared for.
-        play.place = format!("{id} again");
-        play.game.apply_command(UiCommand::RestartRun);
-        play.until(Screen::Skiing, 60)?;
-        play.game.apply_command(UiCommand::GoOverview);
-        play.until(Screen::Overview, 60)?;
-        play.place = format!("{id} other drop");
-        play.game.apply_command(UiCommand::SelectDrop(1));
-        play.until(Screen::Overview, 120)?;
-        play.place = format!("{id} other hour");
-        let hour = match play.game.settings.time_of_day {
-            TimeOfDay::Midday => TimeOfDay::LowSun,
-            _ => TimeOfDay::Midday,
-        };
-        play.game.apply_command(UiCommand::SelectTimeOfDay(hour));
-        play.until(Screen::Overview, 120)?;
-        play.game.apply_command(UiCommand::QuitToTitle);
-    }
+    play.place = "a run".into();
+    play.game.apply_command(UiCommand::GoOverview);
+    play.until(Screen::Overview, 120)?;
+    play.game.apply_command(UiCommand::DropIn);
+    play.until(Screen::Skiing, 240)?;
+    // The same run once more, and a drop that nothing has been prepared for.
+    play.place = "again".into();
+    play.game.apply_command(UiCommand::RestartRun);
+    play.until(Screen::Skiing, 60)?;
+    play.game.apply_command(UiCommand::GoOverview);
+    play.until(Screen::Overview, 60)?;
+    play.place = "other drop".into();
+    play.game.apply_command(UiCommand::SelectDrop(1));
+    play.until(Screen::Overview, 120)?;
+    play.place = "other hour".into();
+    let hour = match play.game.settings.run.time_of_day {
+        TimeOfDay::Midday => TimeOfDay::LowSun,
+        _ => TimeOfDay::Midday,
+    };
+    play.game.apply_command(UiCommand::SelectTimeOfDay(hour));
+    play.until(Screen::Overview, 120)?;
+    play.game.apply_command(UiCommand::QuitToTitle);
     std::fs::write(out.join("load.csv"), play.table).map_err(|e| e.to_string())
 }

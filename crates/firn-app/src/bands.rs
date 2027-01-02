@@ -18,6 +18,9 @@ const BEND: f64 = 0.006;
 const WIPE: f64 = 0.12;
 /// How much further a ski may move before that when it only drifts, m.
 const DRIFT: f64 = 0.3;
+/// How far a skidding ski moves while the kept width of its patch goes half the way to
+/// what is in the snow now, m. A ski that chatters changes that many times in a metre.
+const EVEN: f64 = 0.5;
 /// Edge of a square of the map that lists its own bands, m.
 const SQUARE: f64 = 6.4;
 /// Bands kept before the oldest squares are forgotten, about 88 MB.
@@ -322,7 +325,8 @@ impl Bands {
         }
         let aside = aside(moved, edge);
         let was = pen.reach.unwrap_or(now);
-        let reach: [f64; 2] = std::array::from_fn(|i| (was[i] + now[i]) * 0.5);
+        let follow = moved.length() / (moved.length() + EVEN);
+        let reach: [f64; 2] = std::array::from_fn(|i| was[i] + (now[i] - was[i]) * follow);
         // Only the loaded edge of a tilted ski wipes, and all of a flat one.
         let wide = f64::from(m.half_width);
         let tilted = smoothstep(0., FLAT.into(), tilt(m.depth, m.half_width).abs().into());
@@ -443,6 +447,27 @@ mod tests {
                 slice(at, DVec2::new(a.cos(), a.sin()), 0.023)
             })
             .collect()
+    }
+
+    /// The length of ski in the snow jumps with every print of a chattering skid.
+    #[test]
+    fn a_chattering_skid_keeps_an_even_width() {
+        let mut bands = Bands::default();
+        let mut marks = Vec::new();
+        for i in 0..400 {
+            let tail = DVec2::new(0., f64::from(i) * 0.025);
+            let long = if i / 6 % 2 == 0 { 1.7 } else { 0.7 };
+            marks.push(slice(tail, DVec2::X, 0.02));
+            marks.push(slice(tail + DVec2::X * long * 0.5, DVec2::X, long));
+        }
+        bands.add(&marks);
+        let wide: Vec<f32> = (bands.fresh().iter().filter(|b| b.skid == 1.))
+            .map(|b| b.half_width)
+            .collect();
+        assert!(wide.len() > 50, "{}", wide.len());
+        for pair in wide[5..].windows(2) {
+            assert!((pair[0] - pair[1]).abs() < 0.12, "{pair:?}");
+        }
     }
 
     #[test]

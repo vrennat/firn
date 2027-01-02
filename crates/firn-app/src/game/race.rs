@@ -116,7 +116,7 @@ impl RaceDay {
                 self.note = Some((note, snap.time));
             }
             if (matches!(race.state, State::Ready | State::Racing) && race.clock == 0.0)
-                || (previous != State::Off && race.state == State::Off && course.plan.through)
+                || (previous != State::Off && race.state == State::Off)
             {
                 (self.note, self.result) = (None, None);
             }
@@ -168,10 +168,10 @@ mod tests {
     use crate::settings::UserSettings;
     use firn_sim::{sim::Setup, skier::SkierTuning};
     use firn_world::course::racer::Racer;
-    use firn_world::{World, mountain};
+    use firn_world::{HOME, World, mountain};
 
     fn ride(drop: usize) -> Ride {
-        let world = World::build(mountain("clatter").unwrap()).unwrap();
+        let world = World::build(mountain(HOME).unwrap()).unwrap();
         let spawn = drop_spawn(&world, drop).unwrap();
         let (skier, snow) = (SkierTuning::default(), Default::default());
         Ride::real_mountain(world, spawn, Setup::default(), skier, snow)
@@ -183,19 +183,18 @@ mod tests {
         let mut day = RaceDay::default();
         // Ski once. The clock only needs the feet, mode and time to compare
         // this run to a faster pass on the same line.
-        let mut ride = ride(1);
+        let mut ride = ride(10);
         day.place(&ride);
         let robot = Racer {
             lead: 1.,
             wide: 1.,
-            go: 0.,
             ..Racer::default()
         };
         let place = day.place.clone().unwrap();
         let mut last = ride.snapshot().clone();
         let mut near = 0.;
         let mut ticks = Vec::new();
-        for _ in 0..60 * 80 {
+        for _ in 0..60 * 160 {
             let input = robot.input(&place.courses[1], &last, &mut near);
             let now = ride.advance_observed(1. / 60., input, |tick| {
                 ticks.push((tick.time, tick.boots, tick.mode));
@@ -208,7 +207,7 @@ mod tests {
                 break;
             }
             if let Some((course, _)) = day.on() {
-                assert_eq!(course.plan.drop, 1, "the clock of the other course");
+                assert_eq!(course.plan.drop, 10, "the clock of the other course");
             }
         }
         let race = |day: &mut RaceDay, scale: f64, bests: &mut Bests| {
@@ -222,26 +221,27 @@ mod tests {
             }
             kept
         };
+        assert!(day.result().is_some(), "stopped at {:?}", last.com);
         assert!(bests.is_empty() && day.result().unwrap().behind.is_none());
         assert!(!day.take_knocks().is_empty());
         assert!(race(&mut day, 1., &mut bests));
         assert!(race(&mut day, 0.9, &mut bests));
-        let best = bests["clatter/long-reach"].clone();
+        let best = bests["alderhorn/pendulum"].clone();
         assert!(day.result().unwrap().behind.unwrap() < -1.0);
         assert!(!race(&mut day, 1., &mut bests));
         assert!(day.result().unwrap().behind.unwrap() > 1.0);
-        assert_eq!(bests["clatter/long-reach"], best);
+        assert_eq!(bests["alderhorn/pendulum"], best);
         assert_eq!((bests.len(), best.splits.len()), (1, 2));
         // It stays on disk, and is not used once a gate has moved.
         let mut settings = UserSettings {
             bests: bests.clone(),
             ..UserSettings::default()
         };
-        let text = ron::to_string(&settings).unwrap();
+        let text = settings.to_ron().unwrap();
         assert_eq!(UserSettings::from_ron_recover(&text).bests, bests);
-        settings.bests.get_mut("clatter/long-reach").unwrap().key ^= 1;
+        settings.bests.get_mut("alderhorn/pendulum").unwrap().key ^= 1;
         assert!(race(&mut day, 1., &mut settings.bests));
-        assert!(settings.bests["clatter/long-reach"].time > best.time + 1.0);
+        assert!(settings.bests["alderhorn/pendulum"].time > best.time + 1.0);
         // Nothing is counted on other hills.
         day.place(&Ride::new(firn_sim::test_hill::Lane::Groomed));
         assert!(day.on().is_none() && day.poles.all.is_empty());

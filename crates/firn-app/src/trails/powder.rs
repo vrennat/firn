@@ -96,6 +96,8 @@ const GRID: i32 = SIDE / STEP;
 const SLOTS: usize = (GRID * GRID) as usize;
 const KEEP: usize = 2_560;
 const REST: f32 = 1.1;
+/// Steps of the collapse in a second.
+const RATE: f32 = 25.;
 
 #[derive(Clone, Copy, Default)]
 struct Stamp {
@@ -115,6 +117,10 @@ pub(super) struct Powder {
     order: VecDeque<IVec2>,
     active: HashMap<IVec2, (Area, f32)>,
     pub dirty: Vec<(IVec2, Area)>,
+    /// Tiles that the latest step changed and that still wait for their frame, and how
+    /// many there were.
+    waiting: VecDeque<(IVec2, Area)>,
+    due: usize,
     pub storm: Storm,
     forecast: Option<Setup>,
     time: f32,
@@ -147,7 +153,7 @@ impl Powder {
         let previous = self.time;
         // A 40 ms increment is well below the shortest collapse. Do not
         // keep re-uploading the same snow while a replay is paused.
-        self.time = (now * 25.).floor() / 25.;
+        self.time = (now * RATE).floor() / RATE;
         for (i, m) in marks.iter().enumerate() {
             if m.ski >= crate::poles::FIRST || m.depth[0].max(m.depth[1]) < 0.006 {
                 continue;
@@ -181,10 +187,28 @@ impl Powder {
             }
         }
         if previous != self.time {
+            // What did not get its turn is drawn now, or again with this step.
+            self.waiting.retain(|(k, _)| !self.active.contains_key(k));
             self.active.retain(|&k, &mut (area, until)| {
-                self.dirty.push((k, area));
+                self.waiting.push_back((k, area));
                 self.time < until
             });
+            self.due = self.waiting.len();
+        }
+        // All tiles of a step in one frame would make that frame late. Share them out over
+        // the frames until shortly before the next step. After a jump nothing can wait.
+        let on = self.time - previous;
+        let share = if (0. ..1.5 / RATE).contains(&on) {
+            ((now - self.time) * RATE / 0.75).clamp(0., 1.)
+        } else {
+            1.
+        };
+        let drawn = (self.due as f32 * share).ceil() as usize;
+        while self.due - self.waiting.len() < drawn.max(1)
+            && let Some((key, area)) = self.waiting.pop_front()
+        {
+            let grown = self.active.get(&key).map_or(area, |a| both(area, a.0));
+            self.dirty.push((key, grown));
         }
     }
 
@@ -623,5 +647,41 @@ mod tests {
             last = accumulated;
         }
         assert!(hi > 2. * lo);
+    }
+
+    #[test]
+    fn the_tiles_of_a_step_are_shared_out_over_its_frames() {
+        let mut powder = Powder {
+            settle: true,
+            ..Default::default()
+        };
+        let keys: Vec<_> = (0..12).map(|x| IVec2::new(x, 0)).collect();
+        for k in &keys {
+            powder.active.insert(*k, (ALL, 100.));
+        }
+        let mut advance = |now: f32| {
+            powder.advance(
+                &[],
+                now,
+                0.,
+                Setup::default(),
+                [true, false],
+                PrintTimes::default(),
+            );
+            std::mem::take(&mut powder.dirty)
+        };
+        assert_eq!(advance(10.001).len(), keys.len(), "after a jump");
+        // Each step takes 9.6 frames.
+        let frames: Vec<_> = (1..=240)
+            .map(|i| advance(10.001 + i as f32 / 240.))
+            .collect();
+        let most = frames.iter().map(Vec::len).max().unwrap();
+        assert!(most <= 3, "{most} tiles in one frame");
+        for k in &keys {
+            let times = frames.iter().flatten().filter(|(d, _)| d == k).count();
+            assert!((24..=25).contains(&times), "{k} drawn {times} times");
+        }
+        // Nothing is left behind when the clock stops.
+        assert!(advance(20.).len() == keys.len() && advance(20.).is_empty());
     }
 }

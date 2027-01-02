@@ -227,10 +227,11 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
             out.tris.push([a + r, b + r, b + r + 1]);
         }
     }
+    const TILT: f32 = -0.62;
     if up {
         // Turned up round the middle of the head, and out until the foam lies on the hat
         // or the hair.
-        let turn = Quat::from_rotation_x(-0.62);
+        let turn = Quat::from_rotation_x(TILT);
         let middle = Vec3::new(0., 1.750, -0.012);
         for c in &mut out.corners {
             c.p = middle + turn * (c.p - middle);
@@ -260,11 +261,21 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
         Detail::Middle => 12,
         Detail::Far => 7,
     };
-    let hinge = |side: f32| {
-        let k = if side > 0. { cols / 4 } else { cols - cols / 4 };
-        out.corners[base as usize + k * rows.len() + 4].p
+    let sew_to_rim = up || w.style(Part::Headwear) == hats::HOOD;
+    let hinge = |side: f32, row: usize| {
+        let at = |j: usize| {
+            let k = if side > 0. { j } else { cols - j };
+            out.corners[base as usize + k * rows.len() + row].p
+        };
+        // Coarser rims straddle the temple. Using just one of those
+        // samples puts the end of the strap above the hinge.
+        if sew_to_rim {
+            at(cols / 4).lerp(at(cols.div_ceil(4)), 0.5)
+        } else {
+            at(cols / 4)
+        }
     };
-    let start = hinge(1.);
+    let start = hinge(1., 4);
     let from = start.x.atan2(start.z + 0.012);
     let mut around: Vec<Vec3> = (0..count)
         .map(|i| {
@@ -284,10 +295,9 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
     let straps = [1., -1.].map(|side: f32| {
         let on = around[if side > 0. { far } else { count - 1 - far }];
         let on = settle(&|p| under(w, p), on, 0.08).0;
-        // Its end is sewn in behind the rim, which stands off a hood.
-        let hinge = hinge(side);
-        let hood = w.style(Part::Headwear) == hats::HOOD;
-        let sewn = if up && hood { 0.024 } else { 0.010 };
+        // A raised frame stands off the hat. Carry the band under its rim.
+        let hinge = hinge(side, 4);
+        let sewn = if up { 0.024 } else { 0.010 };
         (hinge + (hinge - on).normalize_or(Vec3::Z) * sewn, on)
     });
     (around[0], around[count - 1]) = (straps[0].0, straps[1].0);
@@ -301,6 +311,8 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
         });
         under(w, p).min(free[0]).min(free[1])
     };
+    let ends = [1., -1.].map(|side| hinge(side, 3).lerp(hinge(side, 4), 0.5));
+    let band = out.corners.len();
     out.band(
         &lies,
         &around,
@@ -315,6 +327,22 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
             c
         },
     );
+    if sew_to_rim {
+        // A band normally sinks its ends into the cloth. Over a hood or
+        // forehead, sew them across the full width into the frame wall.
+        let across = if up {
+            Quat::from_rotation_x(TILT) * Vec3::Y
+        } else {
+            Vec3::Y
+        };
+        let strap = &mut out.corners[band..];
+        let last = strap.last().unwrap().cloth.y;
+        for c in strap {
+            if c.cloth.y == 0. || c.cloth.y == last {
+                c.p = ends[usize::from(c.cloth.y == last)] + across * c.cloth.x;
+            }
+        }
+    }
     out.sized_head(w.form)
 }
 

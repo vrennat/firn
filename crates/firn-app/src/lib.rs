@@ -24,14 +24,21 @@ mod photos;
 mod render;
 #[cfg(test)]
 const SHADERS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/shader_inventory.rs"));
-#[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
+mod reports;
+#[cfg(not(target_arch = "wasm32"))]
+mod rhythm;
+#[cfg(target_arch = "wasm32")]
+#[path = "rhythm/absent.rs"]
 mod rhythm;
 mod ride;
 mod shell;
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+mod updates;
 mod version;
 
-/// A drop on the shared mountain or a scene for offline capture.
+/// A drop on the mountain, and who to ski it with.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Choice {
     place: Option<String>,
@@ -40,12 +47,11 @@ struct Choice {
     /// Skiing with somebody on the same network.
     way: Option<net::Way>,
     /// Explicitly supplied local music for one solo descent.
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     track: Option<std::path::PathBuf>,
 }
 
 impl Choice {
-    /// Reads location and multiplayer options and returns what follows.
+    /// Reads drop and multiplayer options and returns what follows.
     /// A native rhythm build also accepts one `--rhythm FILE` for solo play.
     #[cfg(not(target_arch = "wasm32"))]
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
@@ -53,7 +59,6 @@ impl Choice {
         let mut rest = args;
         loop {
             match rest {
-                #[cfg(feature = "rhythm")]
                 [flag, args @ ..] if flag == "--rhythm" => {
                     let Some((file, tail)) = args.split_first().filter(|(file, _)| {
                         choice.track.is_none() && !file.is_empty() && !file.starts_with("--")
@@ -61,15 +66,6 @@ impl Choice {
                         return Err("Choose one local audio file for Afterglow.".into());
                     };
                     choice.track = Some(file.into());
-                    rest = tail;
-                }
-                [flag, tail @ ..] if flag == "--test-hill" => {
-                    choice.place = Some(settings::TEST_HILL.into());
-                    rest = tail;
-                }
-                [flag, id, tail @ ..] if flag == "--mountain" => {
-                    find_mountain(id)?;
-                    choice.place = Some(id.clone());
                     rest = tail;
                 }
                 [flag, ..]
@@ -101,6 +97,13 @@ impl Choice {
                     choice.way = Some(net::Way::Join(address.clone()));
                     rest = tail;
                 }
+                [flag, id, tail @ ..] if flag == "--place" => {
+                    if choice.place.is_some() || firn_world::mountain(id).is_none() {
+                        return Err("Choose one installed mountain.".into());
+                    }
+                    choice.place = Some(id.clone());
+                    rest = tail;
+                }
                 [flag, n, tail @ ..] if flag == "--drop" => {
                     let n = n.parse::<usize>().ok().filter(|n| *n > 0);
                     choice.drop = Some(n.ok_or("drops count from 1")? - 1);
@@ -109,55 +112,40 @@ impl Choice {
                 _ => break,
             }
         }
-        #[cfg(feature = "rhythm")]
         if choice.track.is_some()
             && (choice.way.is_some() || rest.first().is_some_and(|arg| arg != "--smoke"))
         {
             return Err("Afterglow needs a solo run.".into());
         }
-        // Old runs can still be studied offline. Play, including LAN and
-        // windowed smoke tests, always uses the shared mountain.
-        let offline = matches!(
-            rest.first().map(String::as_str),
-            Some("--capture" | "--review")
-        );
-        let id = choice.place.as_deref().unwrap_or(firn_world::HOME);
-        if !offline && id != firn_world::HOME {
-            return Err(format!(
-                "The playable mountain is Alderhorn. Use --mountain {}.",
-                firn_world::HOME
-            ));
-        }
         if let Some(drop) = choice.drop {
-            let drops = firn_world::mountain(id).map_or(1, |m| m.drops.len());
+            let home = choice
+                .place
+                .as_deref()
+                .and_then(firn_world::mountain)
+                .unwrap_or_else(firn_world::home);
+            let drops = home.drops.len();
             if drop >= drops {
-                return Err(format!("{id} has drops 1 to {drops}"));
+                return Err(format!("{} has drops 1 to {drops}", home.name));
             }
         }
         Ok((choice, rest))
     }
 
     fn apply(&self, settings: &mut settings::UserSettings) {
-        // A save from an older build may still name a retired mountain.
-        // Switch normally so its pins and the last Alderhorn drop survive.
-        let id = self.place.as_deref().unwrap_or(firn_world::HOME);
-        if id != settings.place {
-            settings.choose_place(id);
+        // Bare --drop and LAN sessions keep their original home numbering.
+        if let Some(place) = &self.place {
+            settings.choose_place(place);
+        } else if self.drop.is_some() || self.way.is_some() || settings.mountain().is_none() {
+            settings.choose_place(firn_world::HOME);
         }
         if let Some(drop) = self.drop {
-            settings.drop_index = drop;
-        } else if self.way.is_some() && id == firn_world::HOME {
+            settings.run.drop_index = drop;
+        } else if self.way.is_some() {
             // Host and guest should see each other even with different
             // saved runs. An explicit --drop still wins.
-            settings.drop_index = 0;
+            settings.run.drop_index = 0;
         }
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn find_mountain(id: &str) -> Result<&'static std::sync::Arc<firn_world::Mountain>, String> {
-    firn_world::mountain(id)
-        .ok_or_else(|| format!("Unknown mountain {id}. Try --mountain {}", firn_world::HOME))
 }
 
 // These headless probes are standalone. Do not let another option consume
@@ -185,7 +173,6 @@ fn invite_robot(args: &[String]) -> Result<Option<(net::Role, &str)>, &'static s
 pub fn run() -> Result<(), String> {
     logbook::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(feature = "grpc")]
     if let [flag, seconds] = args.as_slice()
         && flag == "--robot-mountain"
     {
@@ -214,11 +201,11 @@ pub fn run() -> Result<(), String> {
             pollster::block_on(capture::run(name, &options))
         }
         [flag, name, rest @ ..] if flag == "--scenario" => match name.as_str() {
-            "shell" => pollster::block_on(shell::run_scenario_shell(rest)),
+            "shell" => pollster::block_on(capture::walk::run(rest)),
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain alderhorn, --drop number, --host, --join address, --tailscale-host peer, --tailscale-join peer, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--clip] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
+            "expected --drop number, --host, --join address, --tailscale-host peer, --tailscale-join peer, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--clip] [--size WxH] [--scale S] [--large] [--launch | --settings | --hints | --menus | --overview | --feedback-large]"
                 .into(),
         ),
     }
@@ -226,6 +213,7 @@ pub fn run() -> Result<(), String> {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web_runtime {
+    use crate::game::{GameSession, Screen};
     use firn_sim::input::{Buttons, InputFrame};
     use firn_sim::sim::{Recording, Setup, Sim, Spawn};
     use firn_sim::ski::SkiPreset;
@@ -298,14 +286,29 @@ export function js_now_ms() {
         static TELEMETRY: RefCell<WebTelemetry> = RefCell::new(WebTelemetry::default());
     }
 
-    pub fn record_frame(
-        screen: &str,
-        sim_ms: f64,
-        draw_ms: f64,
-        frame_ms: f64,
-        snap: &Snapshot,
+    /// Tells the page how a frame went: its simulation, its drawing and all of it, ms.
+    pub fn report_frame(
+        session: &GameSession,
+        [sim_ms, draw_ms, frame_ms]: [f64; 3],
         audio_active: bool,
     ) {
+        let screen = match session.screen {
+            Screen::Loading { .. } => "Loading",
+            Screen::Title => "Title",
+            Screen::Together => "Ski together",
+            Screen::Expedition => "Expedition",
+            Screen::Overview => "Overview",
+            Screen::Skiing => "Skiing",
+            Screen::MountainMap => "MountainMap",
+            Screen::Replay => "Replay",
+            Screen::Pause => "Pause",
+            Screen::Settings { .. } => "Settings",
+            Screen::Controls { .. } => "Controls",
+            Screen::Wardrobe { .. } => "Wardrobe",
+        };
+        let progress = session.load_progress();
+        notify_progress(progress.fraction, &progress.stage, screen);
+        let snap = &session.last_snapshot;
         TELEMETRY.with(|cell| {
             let mut t = cell.borrow_mut();
             t.screen.clear();
@@ -640,7 +643,6 @@ mod branches;
 mod clip;
 mod clipboard;
 mod cuts;
-mod dye;
 mod fall;
 mod grooves;
 mod impostors;
@@ -673,6 +675,7 @@ mod relief;
 mod runlog;
 mod scenery;
 mod settings;
+mod splash;
 mod spray;
 mod timing;
 mod trails;
@@ -685,7 +688,7 @@ mod wisps;
 mod tests {
     use super::*;
 
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn start_one_local_rhythm_file_only_in_solo_play() {
         let parse = |args: &str| {
@@ -711,18 +714,21 @@ mod tests {
 
     #[test]
     fn retiring_a_mountain_restores_the_players_alderhorn_run() {
-        let mut settings = settings::UserSettings {
-            drop_index: 12,
+        let settings = settings::UserSettings {
+            run: crate::game::Prefs {
+                place: "sidetrack".into(),
+                drop_index: 3,
+                drops: [(firn_world::HOME.into(), 12), ("sidetrack".into(), 1)].into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        settings.choose_place("sidetrack");
-        settings.drop_index = 3;
         let saved = settings.to_ron().unwrap();
         let mut returning = settings::UserSettings::from_ron_recover(&saved);
         Choice::default().apply(&mut returning);
-        assert_eq!(returning.place, firn_world::HOME);
-        assert_eq!(returning.drop_index, 12);
-        assert_eq!(returning.drops.get("sidetrack"), Some(&3));
+        assert_eq!(returning.run.place, firn_world::HOME);
+        assert_eq!(returning.run.drop_index, 12);
+        assert!(returning.run.drops.is_empty());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -783,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn the_command_line_picks_a_place() {
+    fn the_command_line_picks_a_drop() {
         let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
         let started = |line: &str| {
             let args = args(line);
@@ -791,42 +797,32 @@ mod tests {
             let mut settings = settings::UserSettings::default();
             choice.apply(&mut settings);
             let s = settings.sanitized();
-            Ok::<_, String>((s.place, s.drop_index, rest.join(" ")))
+            Ok::<_, String>((s.run.place, s.run.drop_index, rest.join(" ")))
         };
         let at = |place: &str, drop, rest: &str| Ok((place.into(), drop, rest.into()));
         assert_eq!(
-            started("--mountain alderhorn --drop 2 --smoke 5"),
+            started("--drop 2 --smoke 5"),
             at(firn_world::HOME, 1, "--smoke 5")
         );
         let way = |line: &str| Choice::parse(&args(line)).unwrap().0.way;
         assert_eq!(way("--drop 6"), None);
         assert_eq!(way("--host --drop 6"), Some(net::Way::Host));
         assert_eq!(
-            way("--mountain alderhorn --join 192.168.1.20"),
+            way("--drop 6 --join 192.168.1.20"),
             Some(net::Way::Join("192.168.1.20".into()))
         );
         assert_eq!(started("--drop 6"), at(firn_world::HOME, 5, ""));
-        assert!(started("--test-hill").is_err());
         assert!(started("--drop 999").is_err());
-        for place in firn_world::mountains()
-            .iter()
-            .filter(|m| m.id != firn_world::HOME)
-        {
-            for mode in ["", " --host", " --join 192.168.1.20", " --smoke 5"] {
-                assert!(started(&format!("--mountain {}{mode}", place.id)).is_err());
-            }
-        }
-        assert!(started("--mountain firn --capture character").is_ok());
+        assert_eq!(
+            started("--place alderhorn --drop 6"),
+            at(firn_world::HOME, 5, "")
+        );
+        assert!(started("--place unknown").is_err());
+        assert!(started("--place alderhorn --place alderhorn").is_err());
         assert_eq!(
             started("--review run.csv"),
             at(firn_world::HOME, 0, "--review run.csv")
         );
-        assert!(
-            started("--mountain atlantis")
-                .unwrap_err()
-                .contains(firn_world::HOME)
-        );
-        assert!(started("--mountain firn --drop 99").is_err());
         assert!(started("--drop 0").is_err());
     }
 }

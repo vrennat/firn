@@ -1,8 +1,8 @@
-//! A YouTube link identifies one already-local Shedcraft recording.
+//! A YouTube link identifies one local recording.
 use crate::rhythm::{Cancel, decode, soundtrack};
 use std::path::{Path, PathBuf};
 
-pub(super) const MISSING: &str = "No matching MP3 or WAV in Shedcraft. Choose the matching file.";
+pub(super) const MISSING: &str = "Choose a local file to save this link in Track history.";
 pub(super) struct Link(String);
 
 impl Link {
@@ -45,18 +45,21 @@ impl Link {
         .then(|| Self(id.to_owned()))
     }
 
+    pub(super) fn id(&self) -> &str {
+        &self.0
+    }
+
     pub(super) fn canonical(&self) -> String {
         format!("https://youtu.be/{}", self.0)
     }
 
-    pub(super) fn load(self, cancel: &Cancel) -> Result<decode::Song, &'static str> {
+    pub(super) fn load(self, cancel: &Cancel) -> Result<(decode::Song, PathBuf), &'static str> {
         let folder = std::env::var_os("FIRN_MUSIC")
             .map(PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|h| h.join("Music")))
-            .ok_or(MISSING)?
-            .join("Shedcraft");
+            .or_else(|| std::env::home_dir().map(|h| h.join("Music").join("Firn")))
+            .ok_or(MISSING)?;
         let file = self.local(&folder, cancel).ok_or(MISSING)?;
-        decode::load(&file, cancel)
+        Ok((decode::load(&file, cancel)?, file))
     }
 
     fn local(&self, folder: &Path, cancel: &Cancel) -> Option<PathBuf> {
@@ -73,7 +76,9 @@ impl Link {
                 continue;
             };
             if stem.ends_with(&tag)
-                && (ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("mp3"))
+                && (ext.eq_ignore_ascii_case("wav")
+                    || ext.eq_ignore_ascii_case("mp3")
+                    || cfg!(any(target_os = "macos", windows)) && ext.eq_ignore_ascii_case("m4a"))
                 && item
                     .path()
                     .symlink_metadata()
@@ -146,7 +151,7 @@ mod tests {
             "[aB_-1234567].mp3.part",
             "[ab_-1234567].wav",
             "[aB_-1234567] extra.wav",
-            "[aB_-1234567].m4a",
+            "[aB_-1234567].m4a.part",
         ] {
             std::fs::write(folder.join(bad), []).unwrap();
         }
@@ -157,6 +162,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(link.local(&folder, &cancel), None);
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let native = folder.join("Local [aB_-1234567].M4A");
+            std::fs::write(&native, []).unwrap();
+            assert_eq!(link.local(&folder, &cancel).as_ref(), Some(&native));
+            std::fs::remove_file(native).unwrap();
+        }
         let good = folder.join("Test [aB_-1234567].WAV");
         std::fs::write(&good, soundtrack::wav()).unwrap();
         let chosen = good.canonicalize().unwrap();

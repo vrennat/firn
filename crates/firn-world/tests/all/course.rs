@@ -1,14 +1,15 @@
 //! Clock and gate geometry. The game race test skis a real course.
+use super::home;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::terrain::Terrain;
 use firn_world::course::clock::{Event, Race, State};
-use firn_world::{Mountain, World, mountain};
+use firn_world::{HOME, Mountain, mountain};
 
 /// Run the same boots through the first gate and outside its poles.
 /// Crossing the finish then restarting must leave a clean clock.
 #[test]
 fn a_missed_gate_is_counted_and_never_pays() {
-    for course in &mountain("clatter").unwrap().courses {
+    for course in &mountain(HOME).unwrap().courses {
         let first = &course.gates[0];
         let mut race = Race::default();
         // Ski at 15 m/s, once crossing lines between ticks and once on the metre.
@@ -73,7 +74,7 @@ fn a_missed_gate_is_counted_and_never_pays() {
 
 #[test]
 fn gates_stand_on_the_piste_with_nothing_in_the_way() {
-    let hill = World::build(mountain("clatter").unwrap()).unwrap();
+    let hill = home();
     for course in &hill.mountain().courses {
         for (gate, (x, z), _) in course.poles() {
             assert!(hill.groomed(x, z), "{} m down", gate.at);
@@ -93,23 +94,26 @@ fn gates_stand_on_the_piste_with_nothing_in_the_way() {
     }
 }
 
+const TEXT: &str = include_str!("../../../../data/mountains/alderhorn.ron");
+const HEIGHTS: &[u8] = include_bytes!("../../../../data/mountains/alderhorn.heights");
+
 #[test]
 fn mistakes_in_a_course_are_named() {
-    let text = include_str!("../../../../data/mountains/clatter.ron");
+    let text = TEXT;
     let error = |from: &str, to: &str| {
         assert!(text.contains(from), "{from}");
         let text = text.replacen(from, to, 1);
-        Mountain::parse("race", &text, &[]).err().expect(to)
+        Mountain::parse("race", &text, HEIGHTS).err().expect(to)
     };
-    assert!(error("drop: 1, style", "drop: 7, style").contains("no drop"));
-    assert!(error("count: 6, step: 21", "count: 60, step: 21").contains("needs"));
-    assert!(error("swing: 2.2", "swing: 35").contains("gate 1"));
-    let last = mountain("clatter").unwrap().courses[0].gates.len();
-    let splits = |a, b| format!("splits: [{a}, {b}]");
-    let original = splits(9, 19);
+    assert!(error("drop:9,", "drop:99,").contains("no drop"));
+    assert!(error("count:6,step:21", "count:60,step:21").contains("needs"));
+    assert!(error("swing:1.9", "swing:35").contains("gate 1"));
+    let last = mountain(HOME).unwrap().courses[0].gates.len();
+    let splits = |a, b| format!("splits:[{a},{b}]");
+    let original = splits(9, 17);
     let extremes = text.replacen(&original, &splits(1, last - 1), 1);
-    Mountain::parse("race", &extremes, &[]).unwrap();
-    for (a, b) in [(0, 19), (9, 9), (19, 9), (9, last), (9, 79)] {
+    Mountain::parse("race", &extremes, HEIGHTS).unwrap();
+    for (a, b) in [(0, 17), (9, 9), (17, 9), (9, last), (9, 79)] {
         let err = error(&original, &splits(a, b));
         assert!(err.contains("split"), "{a}, {b}: {err}");
     }
@@ -118,12 +122,9 @@ fn mistakes_in_a_course_are_named() {
 /// Best times are kept for the gates they were skied through.
 #[test]
 fn a_moved_gate_changes_the_key() {
-    let text = include_str!("../../../../data/mountains/clatter.ron");
-    let key = |text: &str| Mountain::parse("race", text, &[]).unwrap().courses[0].key;
-    let same = text.replace("tagline: \"Slalom.", "tagline: \"Still.");
+    let text = TEXT;
+    let key = |text: &str| Mountain::parse("race", text, HEIGHTS).unwrap().courses[0].key;
+    let same = text.replacen("drifts:0.45", "drifts:0.46", 1);
     assert_eq!(key(text), key(&same));
-    assert_ne!(
-        key(text),
-        key(&text.replacen("swing: 2.2", "swing: 2.3", 1))
-    );
+    assert_ne!(key(text), key(&text.replacen("swing:1.9", "swing:2.0", 1)));
 }

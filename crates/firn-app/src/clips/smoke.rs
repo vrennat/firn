@@ -16,7 +16,8 @@ pub(crate) fn save(
 ) -> Result<(), String> {
     let pose = |g: &GameSession| {
         (
-            g.replay_player
+            g.replay
+                .player
                 .as_ref()
                 .map(|p| (p.replay_time(), p.is_paused())),
             g.last_snapshot.time,
@@ -39,13 +40,29 @@ pub(crate) fn save(
     let target = preview.create_view(&Default::default());
     let mut clips = Clips::default();
     game.apply_command(UiCommand::ReplaySaveClip);
-    if game.playback.clip != ClipState::Requested {
+    if game.replay.playback.clip != ClipState::Requested {
         return Err("No replay for clip".into());
     }
     // The CLI accepts a relative --out, while the native movie encoders
     // require a local absolute path. Keep the ordinary Windows drive prefix.
     let folder = std::path::absolute(folder).map_err(|err| err.to_string())?;
-    clips.start(gpu, game, format, size, folder, 1)?;
+    // The smoke test takes exactly one second, including both trim marks.
+    let tape = game
+        .replay
+        .player
+        .as_ref()
+        .ok_or("No replay for clip")?
+        .clip();
+    let start = tape.start_time();
+    let end = start + f64::from(FPS - 1) / f64::from(FPS);
+    if end > tape.end_time() {
+        return Err("Need one second of replay for the export check".into());
+    }
+    let previous = game.replay.playback.trim;
+    game.replay.playback.trim = crate::game::playback::Trim::Selected { start, end };
+    let result = clips.start(gpu, game, format, size, folder);
+    game.replay.playback.trim = previous;
+    result?;
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut frames = 0;
     while let Some(job) = &clips.job {
@@ -71,7 +88,7 @@ pub(crate) fn save(
                     &game.last_snapshot,
                     view,
                     Some(marks),
-                    game.replay_tiles.as_mut(),
+                    game.replay.tiles.as_mut(),
                 );
             });
             frames += 1;
@@ -86,7 +103,7 @@ pub(crate) fn save(
     if pose(game) != before {
         return Err("Clip changed the replay position".into());
     }
-    if let ClipState::Failed(error) = &game.playback.clip {
+    if let ClipState::Failed(error) = &game.replay.playback.clip {
         return Err(error.clone());
     }
     if frames != FPS || clips.latest.is_none_or(|path| !path.is_file()) {

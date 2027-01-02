@@ -11,9 +11,55 @@ pub(super) fn draw(
     scale: f32,
 ) -> UiCommand {
     let custom = session.custom_weather_index();
-    let selected = session.settings.weather_index;
+    let selected = session.settings.run.weather_index;
     let editing = selected == custom;
     let width = ui.available_width() - 14. * scale;
+    if session.lobby.shared {
+        let ink = theme.text_primary();
+        let mut at = ui.next_widget_position() + vec2(14., 10.) * scale;
+        let mut line = |text: &str, size, color, gap| {
+            let block = ui.painter().layout(
+                text.to_owned(),
+                FontId::proportional(size * scale),
+                color,
+                width - 28. * scale,
+            );
+            let y = at.y + block.size().y;
+            ui.painter().galley(at, block, color);
+            at.y = y + gap * scale;
+        };
+        line("Shared mountain", 16., theme.accent(), 8.);
+        if let Some(preset) = session.weather_presets.get(selected) {
+            line(&preset.name, 23., ink, 4.);
+        }
+        if let Some((light, weather)) = session.shared_sky() {
+            line(
+                &format!("{light}  ·  {weather}"),
+                18.,
+                theme.text_primary(),
+                18.,
+            );
+        }
+        line(
+            "A day lasts 40 minutes. Everyone sees the same light and weather.",
+            16.,
+            ink,
+            12.,
+        );
+        line(
+            "Snow showers pass through. The powder underfoot stays the same.",
+            16.,
+            ink,
+            12.,
+        );
+        line(
+            "To choose your own weather, disconnect in Session on the main menu.",
+            16.,
+            theme.text_muted(),
+            0.,
+        );
+        return UiCommand::None;
+    }
     let gap = (3. * scale).round_ui();
     let list_budget = if editing {
         height - (height * 0.76).min(258. * scale)
@@ -48,7 +94,7 @@ pub(super) fn draw(
                     ui,
                     theme,
                     vec2(width, pitch - gap),
-                    on && session.custom_focus == 0,
+                    on && session.menus.custom_focus == 0,
                     scale,
                 );
                 ui.painter().text(
@@ -91,11 +137,11 @@ pub(super) fn draw(
     ui.add_space(6. * scale);
     let slider_h = ((height - list_h - 45. * scale) / 6. - gap).min(32. * scale);
     let mut pointed = None;
-    let cw = &mut session.settings.custom_weather;
+    let cw = &mut session.settings.run.custom_weather;
     let mut edited = false;
     ui.spacing_mut().item_spacing.y = gap;
     let focus = |ui: &Ui, row, response: &egui::Response| {
-        if session.custom_focus == row {
+        if session.menus.custom_focus == row {
             let at = response.rect.left_center() - vec2(4. * scale, 0.);
             let extent = vec2(0., response.rect.height() * 0.38);
             ui.painter().line_segment(
@@ -143,7 +189,7 @@ pub(super) fn draw(
     for (i, (label, value, range, step)) in crate::game::weather_sliders(cw).into_iter().enumerate()
     {
         let (rect, row) = ui.allocate_exact_size(vec2(width, slider_h), egui::Sense::hover());
-        let focused = session.custom_focus == i + 2;
+        let focused = session.menus.custom_focus == i + 2;
         let cy = rect.center().y;
         ui.painter().text(
             pos2(rect.left() + 4.0 * scale, cy),
@@ -185,7 +231,7 @@ pub(super) fn draw(
         focus(ui, i + 2, &row);
     }
     if let Some(row) = pointed {
-        session.custom_focus = row;
+        session.menus.custom_focus = row;
     }
 
     if edited { UiCommand::SaveSettings } else { cmd }

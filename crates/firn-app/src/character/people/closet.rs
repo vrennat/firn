@@ -42,11 +42,12 @@ impl Shape {
         // Brows, lines, freckles and irises are paint. The neutral step
         // leaves each landmark in place except for the facial balance.
         let mut sculpt = look.sculpt;
-        sculpt.0[5] = 0;
-        sculpt.0[10..=12].fill(0);
-        for step in &mut sculpt.0[..10] {
-            if *step == 4 {
-                *step = 0;
+        for i in [5, 10, 11, 12] {
+            sculpt.set_level(i, 0);
+        }
+        for i in (0..10).chain((0..Sculpt::LATER).map(|i| Sculpt::FIRST_LATER + i)) {
+            if sculpt.place(i) == Some(0) {
+                sculpt.inherit(i);
             }
         }
         Self {

@@ -1,4 +1,4 @@
-//! What the menus show of every mountain and park, loaded or not.
+//! What the menus show of the mountain and the Test Hill, loaded or not.
 
 use super::*;
 use crate::ui::relief::Relief;
@@ -7,8 +7,8 @@ use firn_sim::{
     test_hill::{LANES, LENGTH, TestHill},
 };
 use firn_world::{
-    Cover, Kind, Miniature,
-    scenery::{LiftKind, Model as PropModel, Spot},
+    Cover, Miniature,
+    scenery::{Model as PropModel, Spot},
 };
 use std::sync::{Arc, LazyLock};
 
@@ -19,16 +19,6 @@ pub enum LineKind {
     Groomed,
     Race,
     Park,
-}
-
-/// Lift cable shown on the tabletop relief.
-#[derive(Clone, Debug)]
-pub struct MapLift {
-    pub gondola: bool,
-    pub from: DVec2,
-    pub to: DVec2,
-    pub towers: usize,
-    pub height: f64,
 }
 
 /// Notable alpine landmark pin on the tabletop relief.
@@ -44,8 +34,6 @@ pub struct Place {
     pub name: String,
     /// One line about its character.
     pub about: String,
-    pub credit: String,
-    pub kind: &'static str,
     /// Width and length of the map, m.
     pub size: DVec2,
     /// Lowest and highest ground, m.
@@ -56,24 +44,24 @@ pub struct Place {
     pub line_kinds: Vec<LineKind>,
     /// Across each built jump at its lip. Projected only when zoomed in.
     pub lips: Vec<[DVec2; 2]>,
-    /// Lifts standing on this mountain.
-    pub lifts: Vec<MapLift>,
+    /// Whether the key explains the mark of a lift.
+    pub lift_key: bool,
     /// Refuges, churches, huts and summit beacons.
     pub landmarks: Vec<MapLandmark>,
     /// What to call the lines.
     pub lines_are: &'static str,
-    /// None until `cargo xtask world ID` has made its miniature.
+    /// None until `cargo xtask world` has made its miniature.
     pub relief: Option<Arc<Relief>>,
+    pub(crate) chart: std::sync::OnceLock<Arc<egui::ColorImage>>,
 }
 
-/// Every mountain and park, and the Test Hill at the end.
+/// The home mountain, other ski areas and finally the Test Hill.
 pub fn places() -> &'static [Place] {
     static ALL: LazyLock<Vec<Place>> = LazyLock::new(|| {
-        let hill = std::iter::once_with(Place::test_hill);
-        mountains()
-            .iter()
+        std::iter::once(home())
+            .chain(firn_world::other_mountains())
             .map(|m| Place::new(m))
-            .chain(hill)
+            .chain([Place::test_hill()])
             .collect()
     });
     &ALL
@@ -113,7 +101,21 @@ impl Place {
     pub fn new(m: &Mountain) -> Self {
         // Fine enough (~12 m) to hug ridges and bowls cleanly in 3D perspective.
         let line = |i: usize| {
-            let start = m.drops[i].at;
+            let drop = &m.drops[i];
+            let start = drop.at;
+            if m.id == "horseshoe" {
+                // Anchor the sampling at each bend so shared approaches
+                // and exits coincide even when their routes differ in length.
+                let mut points = vec![DVec2::from(start)];
+                for &end in &drop.line {
+                    let a = *points.last().unwrap();
+                    let b = DVec2::from(end);
+                    let steps = (a.distance(b) / 12.).ceil() as usize;
+                    points.extend((1..steps).map(|k| a.lerp(b, k as f64 / steps as f64)));
+                    points.push(b);
+                }
+                return points;
+            }
             let way = m.route(i).step_by(12).chain(m.route(i).last());
             std::iter::once(start).chain(way).map(DVec2::from).collect()
         };
@@ -124,25 +126,13 @@ impl Place {
             .map(|i| {
                 if m.courses.iter().any(|c| c.plan.drop == i) {
                     LineKind::Race
-                } else if m.kind == Kind::Park || m.drops[i].freestyle {
+                } else if m.drops[i].freestyle {
                     LineKind::Park
                 } else if m.drops[i].is_groomed() {
                     LineKind::Groomed
                 } else {
                     LineKind::Freeride
                 }
-            })
-            .collect();
-        let lifts = m
-            .scenery
-            .lifts
-            .iter()
-            .map(|l| MapLift {
-                gondola: l.kind == LiftKind::Gondola,
-                from: DVec2::from(l.from),
-                to: DVec2::from(l.to),
-                towers: l.towers,
-                height: l.height,
             })
             .collect();
         let landmarks = m
@@ -154,7 +144,7 @@ impl Place {
                     PropModel::Refuge | PropModel::Church | PropModel::Hut | PropModel::RimeHut => {
                         true
                     }
-                    PropModel::Mast | PropModel::Bell | PropModel::Cross => false,
+                    PropModel::Mast | PropModel::Cross => false,
                     _ => return None,
                 };
                 Some(MapLandmark {
@@ -167,13 +157,9 @@ impl Place {
             id: m.id.clone(),
             name: m.name.clone(),
             about: m.about.clone(),
-            credit: m.credit.clone(),
-            kind: match m.kind {
-                Kind::Mountain => "MOUNTAIN",
-                Kind::Park => "PARK",
-            },
             size: DVec2::splat(m.size as f64),
             heights: m.heights,
+            chart: Default::default(),
             relief: m
                 .miniature()
                 .map(|g| Arc::new(Relief::new(g, front(&lines)))),
@@ -188,7 +174,7 @@ impl Place {
                 .collect(),
             lines,
             line_kinds,
-            lifts,
+            lift_key: !m.scenery.lifts.is_empty(),
             landmarks,
             lines_are: "Runs",
         }
@@ -238,17 +224,31 @@ impl Place {
             id: TEST_HILL.into(),
             name: info.name.clone(),
             about: "Every kind of snow side by side, to try out skis and turns.".into(),
-            credit: String::new(),
-            kind: "PRACTICE",
             size,
             heights: (hill.height(20., LENGTH), hill.height(20., b.min_z)),
+            chart: Default::default(),
             relief: Some(Arc::new(Relief::new(ground, front(&lines)))),
             lips: Vec::new(),
             lines,
             line_kinds,
-            lifts: Vec::new(),
+            lift_key: false,
             landmarks: Vec::new(),
             lines_are: "Lanes",
         }
     }
+}
+
+#[test]
+fn horseshoe_keeps_each_bend_on_the_shared_west_exit() {
+    let mountain = firn_world::mountain("horseshoe").unwrap();
+    let place = Place::new(mountain);
+    let exit = &place.lines[2].1[1..];
+    for &bend in &mountain.drops[2].line {
+        assert!(exit.contains(&DVec2::from(bend)));
+    }
+    assert!(place.lines[0].1.ends_with(exit));
+    let east = &place.lines[1].1;
+    let fork = east.iter().position(|&p| p == exit[0]).unwrap();
+    assert!(east[fork + 1].x > exit[0].x);
+    assert_eq!(east.last(), Some(&DVec2::from(mountain.stations[1].at)));
 }

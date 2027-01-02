@@ -3,15 +3,13 @@
 // See crates/firn-world/examples/heights/alderhorn.rs for the valley floor.
 (
     name: "Alderhorn",
-    about: "Meet at the bell. Cross the divide to North Star and ski either shoulder home.",
-    kind: Mountain,
+    about: "Meet at Bell House. Cross the divide to North Star and ski either shoulder home.",
     size: 5376,
     heights: (1584,4442),
     seed: 216,
     sun: 26,
     trees: (full: 1965, none: 2240, density: 0.88, south: Some((4768,5138))),
-    ground: Stored((rain:0,slides:0)),
-    relief: Some((detail:0.94,ridge:0.0,rock:1.32)),
+    relief: (detail:0.94,rock:1.32),
     stations: [
         (name:"Bell House",at:(2688,3594),departures:[1,2,3,4,5,11,14,15,17,19,24]),
         (name:"Village Square",at:(2688,5108),departures:[0,6,7,8,9,10,12,13,16,18]),
@@ -28,7 +26,7 @@
         ),
         (
             name: "North Bowl",
-            note: "An open powder face west of the horn. Let the moraine lead you home to the bell",
+            note: "An open powder face west of the horn. Let the moraine lead you home to Bell House",
             at: (2352,2302),
             line: [(2279,2475),(2234,2677),(2304,2872),(2418,3088),(2526,3272),(2640,3476),(2688,3578)],
             run: Some((width:27,bank:1,mouth:Some((33,1.2,126)),even:37,clear:Some(36),pitch:Some((5,43)))),
@@ -120,21 +118,21 @@
                 (60,1981.5),(76,1971.5),(92,1964.9),(102,1963.0),
                 // First lip, 114 m. Roll from the short catch into the steep
                 // landing for riders who tuck and clear over 140 m.
-                (114,1962.9),(120,1963.45),(128,1964.25),(136,1963.7),(148,1961.5),
-                (164,1957.5),(180,1951.8),(188,1948.0),(196,1942.9),(204,1937.15),
-                (212,1931.2),(220,1924.05),(228,1916.6),(236,1909.15),(244,1901.6),
+                (114,1962.9),(120,1963.45),(128,1964.25),(136,1963.7),(148,1961.5),(154,1960.96),
+                (164,1957.99),(172,1955.52),(180,1952.23),(188,1947.64),(196,1942.61),(204,1937.06),
+                (212,1930.93),(220,1924.2),(228,1916.93),(236,1909.32),(244,1901.6),
                 (252,1893.85),(260,1885.95),(268,1877.9),(276,1869),(284,1860.8),
-                (292,1856),(302,1853.1),(314,1851.9),(338,1852.2),
-                // Second lip, 360 m. A shallower kick for the faster approach.
-                (360,1851.52),(366,1851.98),(374,1852.38),(382,1851.99),(398,1850.72),
-                (414,1848.25),(430,1844.87),(446,1840.65),(462,1835.35),(478,1828.88),
-                (494,1821),(510,1811.7),(524,1802),(536,1795.7),(558,1790.1),
-                (574,1786.9),(594,1782.6),(614,1778.85),(628,1777.5),
-                // Last lip, 640 m. Roll out before the turn to the village.
-                (640,1776.98),(646,1777.42),(654,1778.02),(662,1777.64),(678,1775.79),
-                (694,1772.7),(710,1769.18),(726,1764.25),(742,1757.9),(758,1750.4),
-                (774,1741.5),(790,1731.3),(806,1720.2),(818,1713.75),(830,1711.05),
-                (848,1709.65),(870,1708.7),(890,1706.5),(960,1695),
+                (292,1856),(302,1853.1),(314,1851.9),
+                // Second lip, 340 m. A short lead keeps the speed of the first
+                // landing, and the long landing takes a tuck on ice.
+                (340,1851.52),(346,1851.98),(354,1852.38),(362,1851.99),(378,1850.72),(394,1848.25),
+                (410,1844.87),(426,1840.65),(442,1835.35),(458,1828.88),(474,1821),(490,1811.7),
+                (520,1791.44),(532,1785.14),(544,1782),(556,1779.29),(568,1776.91),(585,1774.49),
+                (602,1772.94),
+                // Last lip, 614 m. Roll out before the turn to the village.
+                (614,1772.42),(620,1772.86),(628,1773.46),(636,1773.08),(652,1771.23),(668,1768.14),
+                (684,1764.62),(700,1759.69),(716,1753.34),(732,1745.84),(748,1736.94),(764,1726.74),
+                (780,1715.64),(806,1699.53),(818,1696.83),(836,1695.43),(890,1695.04),(960,1695),
             ])),
         ),
         // The summit cross divides the two faces. Cut a short shelf into
@@ -292,7 +290,7 @@
         // Join the park exit without regrading the shared streets.
         (path:[(3192,4584),(3192,4620),(3180,4674),(3132,4710),(3040,4728),(2922,4742),(2814,4818)],run:(width:25,bank:1.8,even:36,clear:Some(36),groomed:true,pitch:Some((3,23)))),
         // Fan out at the foot of The Wall, then join White Pines below its last jump.
-        (path:[(1814,4378),(1998,4516),(2084,4568),(2180,4611),(2234,4646),(2294,4738)],run:(width:16,bank:1.4,mouth:Some((31,2.1,353)),even:24,clear:Some(23),pitch:Some((3.5,27)))),
+        (path:[(1814,4378),(1998,4516),(2084,4568),(2180,4611),(2234,4646),(2294,4738)],run:(width:16,bank:1.4,mouth:Some((31,2.1,353)),even:24,clear:Some(23),pitch:Some((7,27)))),
         // Stop grading at the merge so a longer itinerary never recuts
         // the shared piste. Cold Storage feeds Ptarmigan.
         (path:[(1232,1536),(1312,1396),(1356,1254),(1410,1128),(1500,1018),(1630,941),(1772,904),(1938,865),(2098,800),(2216,704),(2336,610),(2476,565),(2602,574),(2704,596)],
@@ -355,8 +353,8 @@
         // Route sample zero is one metre below the start. Centre all
         // three crests on posts of the two-metre ground grid.
         (line:13,at:113,side:0,width:11,height:3.6,ramp:32,lip:Kicker),
-        (line:13,at:359,side:0,width:14,height:2.48,ramp:36,lip:Kicker),
-        (line:13,at:639,side:0,width:17,height:3.02,ramp:40,lip:Kicker),
+        (line:13,at:339,side:0,width:14,height:2.3,ramp:36,lip:Kicker),
+        (line:13,at:613,side:0,width:17,height:2.7,ramp:40,lip:Kicker),
     ],
     rails: [
         (at:(2882,3886),rail:(name:"Loading Dock",style:Box,width:1.15,height:0.22,legs:[(long:11)],lip:(run:7.5,gap:0.5,kick:2.0,over:0.05))),
@@ -369,7 +367,7 @@
         (at:(2878,4338),rail:(name:"Yard Kink",style:Square,width:0.16,height:0.46,legs:[(long:5),(long:6,up:-3),(long:5,up:3)],lip:(run:7.5,gap:0.5,kick:2.6,over:0.05))),
         (at:(2882,4443),rail:(name:"Signal",style:Tube,width:0.22,height:0.48,legs:[(long:8),(long:9,to:Some(7))],lip:(run:7.5,gap:0.5,kick:2.6,over:0.05))),
         (at:(2885,4538),turn:-12,rail:(name:"Yard Wall",style:Wall,width:0.38,height:0.55,legs:[(long:14)],lip:(run:7.5,gap:0.5,kick:2.0,over:0.05))),
-        (at:(2001,4216),turn:30,rail:(name:"Windfall",style:Log,width:0.43,height:0.35,legs:[(long:11)])),
+        (at:(2001,4216),turn:30,rail:(name:"Windfall",style:Log,width:0.43,height:0.35,legs:[(long:17)])),
         (at:(2533,4899),turn:38,rail:(name:"Farm Stile",style:Log,width:0.4,height:0.35,legs:[(long:9)])),
         (at:(2709,5000),turn:-7,rail:(name:"Market Steps",style:Tube,width:0.23,height:0.38,legs:[(long:12)])),
         (at:(2964,4633),turn:-22,rail:(name:"Spillway Bar",style:Tube,width:0.24,height:0.42,legs:[(long:16,up:3.5,to:Some(-4.5))],lip:(run:8.0,gap:0.5,kick:1.0,over:0.05))),
@@ -383,8 +381,8 @@
     shapes: [
         (name:"Spillway",at:(3006,3928,1890.15),bearing:180,pitch:16.7,
             form:Pipe(floor:5.2,length:269),wall:(height:6.7,radius:6.6,steep:82,ease:1.2,lip:0.16),deck:9,ends:(24,26)),
-        (name:"The Narrows",at:(3006,4283,1785),bearing:180,pitch:15.35,
-            form:Pipe(floor:6.1,length:210,wander:Some((4,126))),wall:(height:4.8,radius:7,steep:54,ease:1.8,lip:1.8),deck:7,ends:(22,25)),
+        (name:"The Narrows",at:(3006,4283,1785.85),bearing:180,pitch:15.35,
+            form:Pipe(floor:9,length:210,wander:Some((2,126))),wall:(height:4.8,radius:7,steep:54,ease:1.8,lip:1.8),deck:7,ends:(22,25)),
         (name:"Snow Globe",at:(3082,3998,1871.1),bearing:180,pitch:16.1,
             form:Bowl(floor:10,open:(45,46)),wall:(height:3,radius:4.5,steep:60,ease:1.2,lip:0.33),deck:5,ends:(10,10)),
         (name:"The Transfer",at:(3058,4128,1835.8),bearing:180,pitch:15,
@@ -393,11 +391,11 @@
             form:Quarter(width:17,floor:14),wall:(height:4.5,radius:9,steep:52,ease:1.4,lip:0.3),deck:6,ends:(8,10)),
     ],
     courses: [
-        (id:"bobbin",drop:9,through:true,style:Slalom,wand:4,first:26,last:27,gate:5,half:16,penalty:2,splits:[9,17],
+        (id:"bobbin",drop:9,style:Slalom,wand:4,first:26,last:27,gate:5,half:16,penalty:2,splits:[9,17],
             set:[Open(count:6,step:21,swing:1.9),Open(count:6,step:19,swing:1.3),
                  Flush(count:2,step:25,long:8,across:2),Open(count:4,step:23,swing:2.3),
                  Delay(step:31,out:1.5),Open(count:5,step:22,swing:1.9)]),
-        (id:"pendulum",drop:10,through:true,style:Giant,wand:4,first:38,last:38,gate:6,half:19,penalty:2,splits:[5,10],
+        (id:"pendulum",drop:10,style:Giant,wand:4,first:38,last:38,gate:6,half:19,penalty:2,splits:[5,10],
             set:[Open(count:5,step:42,swing:5.3),Open(count:4,step:44,swing:6),
                  Delay(step:53,out:5),Open(count:2,step:46,swing:5.8),Open(count:3,step:44,swing:5)]),
     ],
@@ -405,45 +403,48 @@
         drifts:0.45,
         lifts: [
             // Village platforms for the lodge, race hill and park.
-            (kind:Gondola,setback:21,from:(2681,5157),to:(2736,3580),towers:18,height:25),
-            (kind:Gondola,setback:28,from:(2619,5142),to:(2412,3737),towers:17,height:31),
-            (kind:Gondola,setback:21,from:(2755,5148),to:(2972,3852),towers:15,height:31),
-            // A second interchange above the tree line.
-            (kind:Gondola,setback:31,from:(2632,3539),to:(2339,2249),towers:22,height:25),
-            (kind:Gondola,setback:26,from:(2761,3559),to:(3251,2308),towers:21,height:25),
-            (kind:Gondola,setback:28,from:(2615,3552),to:(1718,2813),towers:17,height:30),
+            (setback:21,from:(2681,5157),to:(2736,3580),towers:15,height:25),
+            (setback:28,from:(2619,5142),to:(2412,3737),towers:15,height:31),
+            (setback:21,from:(2755,5148),to:(2972,3852),towers:12,height:31),
+            // The seven lines out of Bell House share an apron. Space the
+            // cars two normal intervals apart and stagger their departures.
+            // Cross the two narrow chutes on the way to North Bowl.
+            // Use the width of each run where it crosses the rope.
+            (cabins:(148,121),from:(2692,3516),to:(2292,2249),towers:18,height:25),
+            (setback:26,cabins:(148,83),from:(2761,3559),to:(3251,2308),towers:18,height:25),
+            (setback:28,cabins:(148,9),from:(2615,3552),to:(1718,2813),towers:17,height:30),
             // The easternmost village platform spans the parks and unloads
             // behind the Big Air start. Keep the ropes west of all three hits.
-            (kind:Gondola,setback:32,from:(2778,5146),to:(3160,3688),towers:17,height:38),
+            (setback:32,from:(2778,5146),to:(3160,3688),towers:14,height:38),
             // Follow the spine between the chutes from the Bell House apron.
-            (kind:Gondola,setback:26,from:(2712,3513),to:(2759,2281),towers:25,height:35),
+            (setback:26,cabins:(148,27),from:(2712,3513),to:(2759,2281),towers:25,height:35),
             // From the west end of the square, just outside the trees on skier's right.
-            (kind:Gondola,setback:36,from:(2603,5160),to:(1543,4246),towers:17,height:30),
+            (setback:36,from:(2603,5160),to:(1543,4246),towers:17,height:30),
             // Bell House to the crest, the east ridge and the glacier saddle.
-            (kind:Gondola,setback:28,from:(2636,3561),to:(1512,2188),towers:38,height:43),
-            (kind:Gondola,setback:32,from:(2768,3588),to:(4578,2150),towers:38,height:39),
-            (kind:Gondola,setback:23,from:(2718,3596),to:(3404,1682),towers:31,height:37),
+            (setback:28,cabins:(148,45),from:(2636,3561),to:(1512,2188),towers:38,height:43),
+            (setback:32,cabins:(148,64),from:(2768,3588),to:(4578,2150),towers:38,height:39),
+            (setback:23,cabins:(148,102),from:(2718,3596),to:(3404,1682),towers:30,height:37),
             // The village express spans White Pines on the way to the west pass.
-            (kind:Gondola,setback:25,from:(2600,5108),to:(812,2155),towers:56,height:54),
+            (setback:25,from:(2600,5108),to:(812,2155),towers:46,height:54),
             // North Star. The outer platforms serve the passes. The inner
             // ones reach the gorge, the crest and the glacier saddle.
-            (kind:Gondola,setback:34,from:(3224,356),to:(723,2170),towers:56,height:45),
-            (kind:Gondola,setback:33,from:(3366,352),to:(4590,2120),towers:34,height:39),
-            (kind:Gondola,setback:34,from:(3240,315),to:(1162,1550),towers:41,height:42),
-            (kind:Gondola,setback:33,from:(3248,404),to:(1428,2112),towers:46,height:46),
-            (kind:Gondola,setback:32,from:(3350,404),to:(3512,1677),towers:24,height:34),
+            (setback:34,from:(3224,356),to:(723,2170),towers:56,height:45),
+            (setback:33,from:(3366,352),to:(4590,2120),towers:34,height:39),
+            (setback:34,from:(3240,315),to:(1162,1550),towers:41,height:42),
+            (setback:33,from:(3248,404),to:(1428,2112),towers:46,height:46),
+            (setback:32,from:(3350,404),to:(3512,1677),towers:24,height:34),
             // Twin the two outer village lifts. The inner platforms put
             // The Wall and Big Air within reach at the finish arch.
-            (kind:Gondola,setback:28,from:(2604,5132),to:(1598,4268),towers:20,height:35),
-            (kind:Gondola,setback:26,from:(2770,5126),to:(3140,3704),towers:20,height:32),
+            (setback:28,from:(2604,5132),to:(1598,4268),towers:20,height:35),
+            (setback:26,from:(2770,5126),to:(3140,3704),towers:15,height:32),
             // The speed lift stays on the Freefall side of the chute.
-            (kind:Gondola,setback:31,from:(3336,451),to:(1756,2123),towers:42,height:48),
+            (setback:31,from:(3336,451),to:(1756,2123),towers:35,height:48),
         ],
+        variant_gaps: [1, 39, 44, 69, 76],
         places: [
-            // Bell House is visible from both bowl exits. Ski past the bell
+            // Bell House is visible from both bowl exits. Ski past the lodge
             // for the home run, bear right for the trees or left for the park.
-            (what:Refuge,at:At(2749,3626),turn:86,size:1.35),
-            (what:Bell,at:At(2729,3619),turn:90,size:2.1),
+            (what:Refuge,lift_entrance:true,at:At(2749,3626),turn:86,size:1.35),
             (what:Sign,at:At(2721,3626),turn:196,size:1.5),
             (what:PaperLantern,at:At(2733,3636),turn:0,size:1.6),
             (what:OldPine,at:At(2752,3645),size:17),
@@ -452,6 +453,7 @@
             (what:Barn,at:At(2582,3665),turn:-58,size:1.05),
             (what:OldPine,at:At(2626,3643),size:14),
             (what:Lantern,at:At(2633,3649),size:1.8),
+            (what:Groomer,at:At(2715,3668),turn:115),
             (what:Sign,at:At(2710,3754),turn:180,size:1.45),
             // Stone markers on the ridges. The lee of each holds a different
             // kind of snow. The centre tooth is visible from the village.
@@ -470,10 +472,10 @@
             (what:RimeHut,at:At(3214,2353),turn:15,size:1.1),
             (what:Mast,at:At(3195,2339),size:1.4),
             (what:Icefall,at:At(3032,2673),turn:13,size:21,sink:2.6),
-            (what:Serac,at:At(3035,2722),turn:29,size:14,sink:1.9),
-            (what:Serac,at:At(3154,2780),turn:42,size:13,sink:1.3),
+            (what:Serac,at:At(3028,2732),turn:25,size:14,sink:3.1),
+            (what:Serac,at:At(3154,2780),turn:-12,size:13,sink:2.8),
             (what:Icefall,at:At(3144,2797),turn:-10,size:18,sink:2.4),
-            (what:Serac,at:At(3001,2880),turn:-16,size:14),
+            (what:Serac,at:At(3004,2881),turn:42,size:14,sink:3.8),
             (what:Cairn,at:At(3137,2949),size:1.8),
             (what:Hut,at:At(1845,2781),turn:-43,size:1.06),
             (what:OldPine,at:At(2014,3462),size:12),
@@ -483,20 +485,19 @@
             (what:Sign,at:At(2384,3799),turn:180,size:1.6),
             (what:Barn,at:At(2382,3870),turn:-70,size:1.1),
             (what:Refuge,at:At(2953,3879),turn:85,size:1.14),
-            (what:Bell,at:At(2933,3884),turn:180,size:1.6),
             (what:Sign,at:At(2974,3894),turn:180,size:1.6),
             (what:Chalet,at:At(2811,4406),turn:74,size:1.14),
             (what:OldPine,at:At(2795,4391),size:17),
             // Three arrivals come in on either side of the church and funnel
             // through the lit streets. Leave the square itself open.
             (what:Church,at:At(2714,4858),turn:180,size:1.45),
-            (what:Bell,at:At(2705,4835),turn:180,size:1.9),
             (what:OldPine,at:At(2736,4854),size:15),
             (what:Chalet,at:At(2694,4891),turn:68,size:1.19),
             (what:Chalet,at:At(2717,4910),turn:39,size:1.07),
             (what:Chalet,at:At(2695,4926),turn:81,size:1.22),
             (what:Chalet,at:At(2703,4954),turn:56,size:1.07),
             (what:Barn,at:At(2559,4784),turn:-72,size:1.22),
+            (what:Groomer,at:At(2579,4789),turn:-107),
             (what:Chalet,at:At(2559,4819),turn:-90,size:1.07),
             (what:OldPine,at:At(2518,4796),size:14),
             (what:Chalet,at:At(2569,4838),turn:-116,size:1.12),
@@ -515,7 +516,6 @@
             (what:Chalet,at:At(2755,5025),turn:73,size:1.11),
             (what:Chalet,at:At(2745,5060),turn:91,size:1.17),
             (what:Refuge,at:At(2753,5104),turn:111,size:1.2),
-            (what:Bell,at:At(2724,5098),turn:-97,size:1.65),
             (what:Sign,at:At(2650,5107),turn:180,size:1.6),
             // The west gate and the glacial turn on the opposite face.
             (what:Needle,at:By(14,541,-23),turn:28,size:37,sink:4),
@@ -524,7 +524,6 @@
             (what:Serac,at:By(15,588,-36),turn:-26,size:19,sink:3),
             // The north apron lies open straight ahead, between the huts.
             (what:Refuge,at:At(3200,302),turn:123,size:1.36),
-            (what:Bell,at:At(3222,293),turn:143,size:1.86),
             (what:Chalet,at:At(3388,330),turn:241,size:1.08),
             (what:Barn,at:At(3406,297),turn:244,size:1.12),
             (what:OldPine,at:At(3382,304),size:15),
@@ -536,7 +535,7 @@
             (what:Needle,at:By(19,881,53),turn:29,size:32,sink:4),
             (what:Fin,at:By(19,934,51),turn:-41,size:21,sink:2),
             (what:Crag,at:By(20,1195,-47),turn:38,size:19,sink:3),
-            (what:Icefall,at:By(24,544,59),turn:53,size:26,sink:4),
+            (what:Icefall,at:By(24,544,59),turn:31,size:26,sink:4),
             (what:Serac,at:By(24,610,51),turn:18,size:17,sink:2),
         ],
         scatter: [

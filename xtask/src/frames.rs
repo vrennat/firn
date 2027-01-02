@@ -6,7 +6,7 @@ const COLUMNS: [&str; 7] = [
     "tick", "frame_ms", "cpu_ms", "gpu_ms", "room_ms", "size", "wait_ms",
 ];
 
-/// Numbers of one frame. Logs from before 2026-12-26 only have the first.
+/// Numbers of one frame, `None` where a log lacks the column.
 type Row = [Option<f64>; COLUMNS.len()];
 
 pub(super) fn rows(text: &str) -> Vec<Row> {
@@ -26,17 +26,11 @@ pub(super) fn rows(text: &str) -> Vec<Row> {
 /// A picture that stood for longer than this was a pause, ms.
 const PAUSE: f64 = 500.0;
 
-/// How long each picture stood, ms: as measured, or in older logs by the clock of the
-/// skier, which is evened out a little.
+/// How long each picture stood, ms.
 pub(super) fn times(rows: &[Row]) -> Vec<f64> {
-    let real = |r: &Row| r[1].filter(|ms| *ms > 0.0);
-    let ticks = |w: &[Row]| Some(w[1][0]? - w[0][0]?).filter(|ms| *ms > 0.0);
-    let times: Vec<f64> = if rows.iter().any(|r| real(r).is_some()) {
-        rows.iter().filter_map(real).collect()
-    } else {
-        rows.windows(2).filter_map(ticks).collect()
-    };
-    times.into_iter().filter(|ms| *ms < PAUSE).collect()
+    (rows.iter().filter_map(|r| r[1]))
+        .filter(|ms| *ms > 0.0 && *ms < PAUSE)
+        .collect()
 }
 
 fn at(sorted: &[f64], share: f64) -> f64 {
@@ -173,19 +167,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_and_old_logs_are_summed_up() {
-        let old =
-            "# (version:4)\n# (spawn:())\ntick,time\n16,0.016\n33,0.033\n+3 clear\n50,0.050\n";
-        assert!(summary(old).unwrap().starts_with("2 frames, 58.8 a second"));
-        let new = "# (version:4,picture:Some((screen_hz:120.0,vsync:true)))\n\
-            tick,time,frame_ms,cpu_ms,gpu_ms,room_ms,size\n\
+    fn a_log_is_summed_up() {
+        let log = "# (version:5,picture:Some((screen_hz:120.0,vsync:true)))\n\
+            tick,time,frame_ms,cpu_ms,gpu_ms,room_ms,size\n+3 clear\n\
             8,0.008,8.33,3.0,7.0,8.33,0.820\n16,0.016,8.33,3.0,7.2,8.33,0.765\n";
-        let new = summary(new).unwrap();
+        let told = summary(log).unwrap();
         assert!(
-            new.contains("120.0 a second") && new.contains("1 changes"),
-            "{new}"
+            told.contains("120.0 a second") && told.contains("1 changes"),
+            "{told}"
         );
-        assert!(new.contains("screen_hz:120.0,vsync:true)"), "{new}");
+        assert!(told.contains("screen_hz:120.0,vsync:true)"), "{told}");
         assert_eq!(summary("# nothing\n"), None);
     }
 

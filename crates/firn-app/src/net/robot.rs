@@ -3,7 +3,6 @@
 //! on the other. It skis at the pace of a real game and says how the other one
 //! came across.
 
-#[cfg(feature = "grpc")]
 pub mod mountain;
 
 use std::{
@@ -248,7 +247,10 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
         game.step_frame(FRAME, input, DVec2::ZERO, MenuActions::default());
         let began = Instant::now();
         net.play_frame(&mut game, now, true, |_| Default::default());
-        let company = game.company.as_ref().expect("network frame");
+        // The game lets go of a group that refused it or ended.
+        let Some(company) = game.company.as_ref() else {
+            return Err("The other side refused or ended the connection.".into());
+        };
         net.follow(&mut game.ride);
         let took = began.elapsed().as_secs_f64() * 1e3;
         slowest = slowest.max(took);
@@ -348,7 +350,6 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
         at(1.),
         work / f64::from(frames.max(1)),
     );
-    #[cfg(feature = "grpc")]
     if invite == Some(Role::Host) {
         drop(net);
         super::internet::drain_robot_host();
@@ -358,7 +359,6 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "grpc")]
     #[test]
     fn invite_robots_join_the_hosts_run_and_weather() {
         use super::*;
@@ -388,7 +388,10 @@ mod tests {
         .unwrap();
         assert!(host.lobby.invited() && guest.lobby.group_guest());
         assert_eq!(guest.screen, Screen::Together);
-        assert_ne!(guest.settings.weather_index, host.settings.weather_index);
+        assert_ne!(
+            guest.settings.run.weather_index,
+            host.settings.run.weather_index
+        );
         for now in [0.10, 0.16, 0.22] {
             send.play_frame(&mut host, now, true, |_| Default::default());
             receive.play_frame(&mut guest, now, true, |_| Default::default());

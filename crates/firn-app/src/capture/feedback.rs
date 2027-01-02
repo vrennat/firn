@@ -139,7 +139,7 @@ impl Scenario {
             goal: crate::pace::Goal {
                 refresh: 1. / 120.,
                 sync: false,
-                limit: crate::settings::FrameRate::Unlimited,
+                limit: crate::settings::FrameRate::Display,
             },
             frame,
             work: [cpu, f64::from(gpu_ms) * 1e-3],
@@ -171,7 +171,7 @@ impl Scenario {
             .recording(game.ride.start().0)
             .ok_or("No recording for the feedback run")?;
         let tick = game.last_snapshot.tick;
-        let layout = game.settings.ski_controls;
+        let layout = game.settings.controls.ski_controls;
         self.book.begin_note(game, size, None);
         let picture = self.book.note.as_ref().unwrap().path();
         let theme = ui.theme;

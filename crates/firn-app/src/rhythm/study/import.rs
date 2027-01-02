@@ -131,10 +131,10 @@ fn local_drop() {
     assert!(r.stage.is_some(), "a drop on the title builds a ridge");
     let check_g_ignored = |r: &mut Rhythm, g: &mut GameSession| {
         let banner = g.status_banner.clone();
-        let reduced = g.settings.reduced_motion;
+        let reduced = g.settings.ui.reduced_motion;
         r.key(g, KeyCode::KeyG);
         assert_eq!(g.status_banner, banner);
-        assert_eq!(g.settings.reduced_motion, reduced);
+        assert_eq!(g.settings.ui.reduced_motion, reduced);
         assert!(r.song.is_some());
     };
     check_g_ignored(&mut r, &mut g);
@@ -175,9 +175,9 @@ fn local_drop() {
     wait_loading(&mut r, &mut g);
     assert_eq!(clock(&r), paused);
     assert!(g.status_banner.as_ref().unwrap().0.contains("silent"));
-    g.settings.reduced_motion = true;
+    g.settings.ui.reduced_motion = true;
     check_g_ignored(&mut r, &mut g);
-    g.settings.reduced_motion = false;
+    g.settings.ui.reduced_motion = false;
     check_g_ignored(&mut r, &mut g);
     g.apply_command(crate::game::UiCommand::Resume);
     advance(&mut r, &mut g, 230);

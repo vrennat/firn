@@ -7,13 +7,21 @@ pub struct Strap {
     tip: DVec3,
     velocity: DVec3,
     hand: DVec3,
+    /// The tip was in the snow a step ago.
+    dragged: bool,
 }
 
 /// Longest step, s. A pole swings round in a third of a second.
 const STEP: f64 = 1. / 240.;
-/// Drag against the air the hand moves in, 1/s, and grip of the snow on the tip.
-const AIR: f64 = 2.5;
+/// Drag of the strap and the air on the tip, 1/s, and more for every m/s that it
+/// moves past the hand. Snow that catches the tip flips it up. This stops the
+/// flip before the pole goes over the hand and round again.
+const DRAG: [f64; 2] = [1.5, 0.5];
+/// Grip of the snow on the tip, 1/s.
 const SNOW: f64 = 9.;
+/// How fast a tip comes out of the snow, past the hand, m/s. The snow drags it round
+/// behind the skier at any speed but does not throw it: it skips and trails.
+const SKIP: f64 = 2.5;
 /// Room it keeps to the middle of the chest, m.
 const CHEST: f64 = 0.27;
 
@@ -24,6 +32,7 @@ impl Strap {
             tip: hand + way * length,
             velocity,
             hand,
+            dragged: false,
         };
     }
 
@@ -65,13 +74,16 @@ impl Strap {
             let before = (self.tip - self.hand).normalize_or(DVec3::NEG_Y);
             self.hand += pull * h;
             self.velocity.y -= 9.81 * h;
-            self.velocity += (pull - self.velocity) * (AIR * h).min(1.);
+            let past = pull - self.velocity;
+            self.velocity += past * ((DRAG[0] + DRAG[1] * past.length()) * h).min(1.);
             let old = self.tip;
             let mut tip = old + self.velocity * h;
+            let mut dragged = false;
             for _ in 0..3 {
                 let floor = ground(tip.x, tip.z);
                 if tip.y < floor {
                     tip.y = floor;
+                    dragged = true;
                     let slip = (tip - old).with_y(0.);
                     tip -= slip * (SNOW * h).min(1.);
                 }
@@ -91,6 +103,10 @@ impl Strap {
             let way = (tip - self.hand).normalize_or(before);
             tip = self.hand + super::plant::sweep(before, way, 15. * h) * length;
             self.velocity = ((tip - old) / h).clamp_length_max(60.);
+            if self.dragged && !dragged {
+                self.velocity = pull + (self.velocity - pull).clamp_length_max(SKIP);
+            }
+            self.dragged = dragged;
             self.tip = tip;
         }
         self.hand = hand;
@@ -126,5 +142,67 @@ mod tests {
         }
         let end = hand(4.) + way * 1.15;
         assert!(end.y.abs() < 0.006, "it misses the snow at {end}");
+    }
+
+    #[test]
+    fn a_pole_that_catches_the_snow_does_not_go_round_over_the_hand() {
+        use std::f64::consts::PI;
+        // A fallen skier bounces down a slope with one hand in the air: the
+        // steepness, the height of the hand and how fast it bobs.
+        for (steep, high, bob) in [(0.7, 0.8, 6.), (1.48, 0.4, 9.)] {
+            let ground = |_: f64, z: f64| -steep * z;
+            let down = DVec3::new(0., -steep, 1.).normalize();
+            let hand = |t: f64| {
+                let height = high + 0.45 * f64::sin(bob * t);
+                down * (20. * t - 2.5 * t * t)
+                    + DVec3::Y * (height * f64::hypot(1., steep))
+                    + DVec3::X * (0.1 * f64::sin(9. * t))
+            };
+            for hz in [30, 60, 120] {
+                let dt = 1. / f64::from(hz);
+                let mut strap = Strap::default();
+                strap.hold(hand(0.), -down, 1.15, down * 20.);
+                let (mut last, mut round) = (-down, 0f64);
+                for i in 1..hz * 12 / 5 {
+                    let at = hand(f64::from(i) * dt);
+                    let way = strap.swing(at, 1.15, at - DVec3::X, &ground, dt);
+                    round += last.cross(way).x.atan2(last.dot(way));
+                    assert!(round.abs() < PI, "{steep}, {hz} Hz: {round} at {i}");
+                    last = way;
+                }
+            }
+        }
+    }
+
+    /// On a steep face the hill rises behind the skier, and a pole that hangs from a
+    /// raised hand reaches it again and again.
+    #[test]
+    fn a_pole_trails_up_the_hill_behind_a_fast_slide() {
+        use std::f64::consts::PI;
+        let steep = 1.5;
+        let ground = |_: f64, z: f64| -steep * z;
+        let down = DVec3::new(0., -steep, 1.).normalize();
+        for (speed, high) in [(20., 1.), (34., 1.1), (34., 0.8), (45., 1.15)] {
+            let hand = |t: f64| down * (speed * t) + DVec3::Y * (high + 0.05 * f64::sin(5. * t));
+            for hz in [30, 60, 120, 240] {
+                let dt = 1. / f64::from(hz);
+                let mut strap = Strap::default();
+                strap.hold(hand(0.), DVec3::NEG_Y, 1.24, down * speed);
+                let (mut last, mut round) = (DVec3::NEG_Y, 0_f64);
+                for i in 1..hz * 6 {
+                    let at = hand(f64::from(i) * dt);
+                    let way = strap.swing(at, 1.24, at - DVec3::X, &ground, dt);
+                    round += last.cross(way).x.atan2(last.dot(way));
+                    assert!(round.abs() < PI, "{speed} m/s, {hz} Hz: {round} at {i}");
+                    last = way;
+                }
+                let tip = hand(6. - dt) + last * 1.24;
+                let gap = tip.y - ground(0., tip.z);
+                assert!(
+                    gap < 0.1 && last.dot(down) < 0.,
+                    "{speed} m/s, {hz} Hz: {gap}"
+                );
+            }
+        }
     }
 }

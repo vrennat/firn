@@ -17,7 +17,6 @@ pub(super) fn draw_overview(
     let (start_label, back_label) = match session.overview_return.back {
         Screen::MountainMap => ("Drop in", "Map"),
         Screen::Pause => ("Apply & restart", "Cancel"),
-        Screen::Places => ("Drop in", "Mountains"),
         _ => ("Drop in", "Title"),
     };
     let mut cmd = UiCommand::None;
@@ -35,23 +34,6 @@ pub(super) fn draw_overview(
 
     // The map selects the line. Here the player can see the actual conditions.
     let (_, bg) = paint_left_scrim(ctx, "overview_panel_bg", panel_w + 24. * scale);
-    if let Some(info) = session.drop_infos.get(session.settings.drop_index) {
-        let ink = theme.text_primary();
-        let width = (screen.width() - panel_w - 140. * scale).min(400. * scale);
-        let note = bg.layout(
-            info.tagline.clone(),
-            FontId::proportional(17. * scale),
-            ink,
-            width,
-        );
-        let at = screen.right_bottom() - note.size() - vec2(42., 105.) * scale;
-        bg.rect_filled(
-            Rect::from_min_size(at, note.size()).expand(13. * scale),
-            6.,
-            theme.bar_bg(),
-        );
-        bg.galley(at, note, ink);
-    }
     egui::Area::new(egui::Id::unique("overview_panel"))
         .fade_in(false)
         .fixed_pos(pos2(panel_x + 16.0 * scale, panel_y + 14.0 * scale))
@@ -87,8 +69,14 @@ pub(super) fn draw_overview(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
                 for tab in OverviewTab::ALL {
-                    if tab_button(ui, theme, tab.label(), session.overview_tab == tab, scale)
-                        .clicked()
+                    if tab_button(
+                        ui,
+                        theme,
+                        tab.label(),
+                        session.menus.overview_tab == tab,
+                        scale,
+                    )
+                    .clicked()
                     {
                         cmd = UiCommand::SelectOverviewTab(tab);
                     }
@@ -97,11 +85,11 @@ pub(super) fn draw_overview(
             ui.add_space(10.0 * scale);
 
             // Scrollable tab body leaving room for the fixed action footer.
-            let scroll = std::mem::take(&mut session.scroll_to_focus);
+            let scroll = std::mem::take(&mut session.menus.scroll_to_focus);
             let summary_w = inner_w - 39. * scale;
             let summary_h = 62. * scale;
             let body_h = panel_h - 126. * scale - summary_h;
-            let picked = match session.overview_tab {
+            let picked = match session.menus.overview_tab {
                 OverviewTab::Conditions => {
                     conditions::draw(ui, theme, session, body_h, scroll, scale)
                 }
@@ -121,26 +109,28 @@ pub(super) fn draw_overview(
             summary::draw(&bg, theme, session, summary, scale);
         });
 
-    let choose = match session.overview_tab {
-        OverviewTab::GearAndLight => (PromptGlyph::Vertical, "Row"),
-        OverviewTab::Conditions if session.custom_focus > 0 => (PromptGlyph::Navigate, "Adjust"),
-        _ => (PromptGlyph::Navigate, "Choose"),
+    let choose = match session.menus.overview_tab {
+        OverviewTab::GearAndLight => Some((PromptGlyph::Vertical, "Row")),
+        OverviewTab::Conditions if session.lobby.shared => None,
+        OverviewTab::Conditions if session.menus.custom_focus > 0 => {
+            Some((PromptGlyph::Navigate, "Adjust"))
+        }
+        _ => Some((PromptGlyph::Navigate, "Choose")),
     };
-    let action = action_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Confirm, start_label, UiCommand::DropIn),
-            (PromptGlyph::ActionY, "Scout", UiCommand::ScoutDrop),
-            (PromptGlyph::Tabs, "Section", UiCommand::None),
-            (choose.0, choose.1, UiCommand::None),
-            (PromptGlyph::ActionX, "Settings", UiCommand::OpenSettings),
-            (PromptGlyph::Back, back_label, UiCommand::Back),
-        ],
-        scale,
-    );
+    let mut actions = Vec::with_capacity(6);
+    actions.extend([
+        (PromptGlyph::Confirm, start_label, UiCommand::DropIn),
+        (PromptGlyph::ActionY, "Scout", UiCommand::ScoutDrop),
+        (PromptGlyph::Tabs, "Section", UiCommand::None),
+    ]);
+    if let Some((glyph, label)) = choose {
+        actions.push((glyph, label, UiCommand::None));
+    }
+    actions.extend([
+        (PromptGlyph::ActionX, "Settings", UiCommand::OpenSettings),
+        (PromptGlyph::Back, back_label, UiCommand::Back),
+    ]);
+    let action = action_bar(ctx, theme, device, session.pad_style(), &actions, scale);
     if action != UiCommand::None {
         return action;
     }
@@ -154,10 +144,106 @@ mod tests {
     use crate::settings::{TEST_HILL, UiSize, UserSettings};
 
     #[test]
+    fn setup_shows_only_actions_available_on_the_shared_mountain() {
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.screen = Screen::Overview;
+        game.menus.overview_tab = OverviewTab::Conditions;
+        let ctx = egui::Context::default();
+        let size = vec2(800., 450.);
+        game.settings.ui.ui_size = UiSize::Large;
+        for shared in [false, true, false] {
+            game.lobby.shared = shared;
+            painted(&ctx, &mut game, size, vec![]);
+            let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+            let has = |label: &str| texts.iter().any(|(s, _)| s == label);
+            assert!(has(&game.weather_presets[0].name));
+            assert_eq!(has("Custom"), !shared);
+            assert_eq!(has("Choose"), !shared);
+            assert_eq!(has("Shared mountain"), shared);
+            assert!(has("Scout") && has("Drop in"));
+            if shared {
+                let conditions = game.settings.run.weather_index;
+                game.apply_command(UiCommand::SelectWeather(1));
+                assert_eq!(game.settings.run.weather_index, conditions);
+                let light = TimeOfDay::ALL
+                    .into_iter()
+                    .find(|&t| t != game.settings.run.time_of_day)
+                    .unwrap();
+                game.apply_command(UiCommand::SelectTimeOfDay(light));
+                assert_ne!(game.settings.run.time_of_day, light);
+                assert_eq!(game.settings.run.weather_index, conditions);
+            }
+        }
+    }
+
+    #[test]
+    fn setup_keeps_the_run_name_without_repeating_the_map_description() {
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.screen = Screen::Overview;
+        let ctx = egui::Context::default();
+        let size = vec2(1512., 949.);
+        for tab in OverviewTab::ALL {
+            game.menus.overview_tab = tab;
+            painted(&ctx, &mut game, size, vec![]);
+            let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+            let drop = &game.drop_infos[game.settings.run.drop_index];
+            assert!(!drop.tagline.is_empty());
+            assert!(texts.iter().any(|(s, _)| s == &drop.name));
+            assert!(!texts.iter().any(|(s, _)| s == &drop.tagline));
+        }
+    }
+
+    #[test]
+    fn short_setup_keeps_ski_shapes_and_daylight_visible() {
+        use crate::progression::Mode;
+        let mut settings = UserSettings::default();
+        settings.choose_place(TEST_HILL);
+        settings.progress.mode = Mode::Earn;
+        settings.ui.reduced_motion = true;
+        settings.ui.ui_size = UiSize::Large;
+        let mut game = GameSession::new_sync(settings, false).unwrap();
+        game.screen = Screen::Overview;
+        game.menus.overview_tab = OverviewTab::GearAndLight;
+        let ctx = egui::Context::default();
+        let size = vec2(800., 450.);
+        painted(&ctx, &mut game, size, vec![]);
+        let theme = UiTheme::load_embedded();
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| {
+                let scale = UiTheme::scale_for(ctx.content_rect(), UiSize::Large);
+                theme.apply_to_ctx(ctx, scale);
+                draw_overview(ctx, &theme, &mut game, InputDevice::KeyboardMouse, scale);
+            },
+        );
+        // The three starter pairs have a stripe at each tip. Check the
+        // actual drawings, since a full-size hit area can hide a tiny icon.
+        let mut skis = 0;
+        let mut suns = 0;
+        for shape in &out.shapes {
+            match &shape.shape {
+                Shape::Mesh(m) if m.vertices.iter().any(|v| v.color == gear::SKI_STRIPE) => {
+                    assert!(m.calc_bounds().width() > 60.);
+                    skis += 1;
+                }
+                Shape::Circle(c) if c.fill == gear::SUN => {
+                    assert!(c.radius > 1.5);
+                    suns += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((skis, suns), (6, 5));
+    }
+
+    #[test]
     fn pointer_can_scout_go_back_and_drop_in() {
         let mut settings = UserSettings::default();
         settings.choose_place(TEST_HILL);
-        settings.reduced_motion = true;
+        settings.ui.reduced_motion = true;
         let mut game = GameSession::new_sync(settings, false).unwrap();
         let ctx = egui::Context::default();
         let size = vec2(1280., 720.);
@@ -166,7 +252,7 @@ mod tests {
         click_label(&ctx, &mut game, size, "Run setup");
         assert_eq!(game.screen, Screen::Overview);
         click_label(&ctx, &mut game, size, "Skis & light");
-        assert_eq!(game.overview_tab, OverviewTab::GearAndLight);
+        assert_eq!(game.menus.overview_tab, OverviewTab::GearAndLight);
         click_label(&ctx, &mut game, size, "Scout");
         assert!(game.scout_from_overview);
         click_label(&ctx, &mut game, size, "Back to setup");
@@ -188,7 +274,7 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-            game.settings.ui_size = ui_size;
+            game.settings.ui.ui_size = ui_size;
             game.screen = Screen::Overview;
             game.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
             game.apply_command(UiCommand::SelectWeather(game.custom_weather_index()));
@@ -202,7 +288,7 @@ mod tests {
                     .1
             };
             assert!(rect("Seed").top() > rect("Conditions").bottom());
-            let seed = game.settings.custom_weather.seed;
+            let seed = game.settings.run.custom_weather.seed;
             let value = rect(&seed.to_string());
             let randomize = rect("Randomize");
             let label = rect("Snowfall (mm)");
@@ -221,8 +307,8 @@ mod tests {
                 "{size:?}"
             );
             click_label(&ctx, &mut game, size, "Randomize");
-            assert_ne!(game.settings.custom_weather.seed, seed);
-            assert_eq!(game.custom_focus, 1);
+            assert_ne!(game.settings.run.custom_weather.seed, seed);
+            assert_eq!(game.menus.custom_focus, 1);
         }
     }
 }

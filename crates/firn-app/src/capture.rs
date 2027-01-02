@@ -14,10 +14,10 @@ mod logged;
 pub(crate) mod menus;
 mod models;
 pub(crate) mod options;
-mod park;
 mod partner;
 mod people;
 mod rails;
+pub(crate) mod readback;
 mod robot;
 mod skier;
 mod snow;
@@ -26,12 +26,14 @@ mod spray;
 mod trails;
 mod trees;
 mod tricks;
+pub(crate) mod walk;
 mod walls;
 use crate::{
     camera::Camera,
+    render::prefs::SnowLayers,
     render::{Gpu, Renderer},
     ride::Ride,
-    settings::{GraphicsTier, Settings, SnowLayers},
+    settings::{GraphicsTier, Settings},
 };
 use firn_sim::test_hill::Lane;
 use wgpu::*;
@@ -71,13 +73,22 @@ fn follow_session(cfg: &mut Settings, session: Settings) {
     };
 }
 
+/// The run-in to the village square, m.
+const VILLAGE: (f64, f64) = (2672., 5000.);
+
+/// A point of a run of the mountain, this far down it, m.
+fn on_run(run: usize, at: usize) -> (f64, f64) {
+    let mut route = firn_world::home().route(run);
+    route.nth(at).expect("a longer run")
+}
+
 pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut size = [1920, 1080];
     let mut out = None;
     let mut frames = 0usize;
     let mut tier = None;
     let mut snow = None;
-    let mut place = &firn_world::mountains()[0];
+    let mut place = firn_world::home();
     let mut drop_scene = String::from("drop-1");
     for pair in args.chunks(2) {
         match pair {
@@ -93,7 +104,14 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                 })
             }
             [flag, list] if flag == "--snow" => snow = Some(snow_layers(list)?),
-            [flag, id] if flag == "--mountain" => place = crate::find_mountain(id)?,
+            [flag, id]
+                if flag == "--place"
+                    && (name == "drop"
+                        || name.starts_with("drop-")
+                        || name.starts_with("line-")) =>
+            {
+                place = firn_world::mountain(id).ok_or("unknown mountain")?;
+            }
             [flag, n] if flag == "--drop" => drop_scene = format!("drop-{n}"),
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
             [flag, value] if flag == "--size" => {
@@ -114,6 +132,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
     crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
+    crate::settings::Reload::default().update("character.ron", renderer.character_tuning());
     if let Some(tier) = tier {
         tier.apply(&mut renderer.cfg);
     }
@@ -160,9 +179,6 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         let line = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         let line = line.ok_or("lines count from 1")?;
         return lines::run(place, line, out, frames, &gpu, &texture, renderer);
-    }
-    if name.starts_with("park-") {
-        return park::run(name, place, out, &gpu, &texture, renderer);
     }
     if name.starts_with("course-") {
         return course::run(name, place, out, &gpu, &texture, renderer);
@@ -268,17 +284,17 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         | "hill-west" => Ride::new(Lane::Groomed),
         "powder-trench" | "far-tracks" => Ride::new(Lane::Powder),
         "ice" => Ride::new(Lane::Ice),
-        "couloir" => Ride::mountain(place, 1, Some((893., 530.)))?,
-        "forest" => Ride::mountain(place, 0, Some((1831., 2301.)))?,
-        "piste" => Ride::mountain(place, 5, Some((2850., 1080.)))?,
-        "backlit-spray" => Ride::mountain(place, 3, Some((1505., 2990.)))?,
-        "character" => Ride::mountain(place, 5, None)?,
-        "powder" => Ride::mountain(place, 3, Some((1280., 1770.)))?,
+        "couloir" => Ride::mountain(place, 14, Some(on_run(14, 80)))?,
+        "forest" => Ride::mountain(place, 6, Some(on_run(6, 400)))?,
+        "piste" => Ride::mountain(place, 0, Some(on_run(0, 300)))?,
+        "backlit-spray" => Ride::mountain(place, 1, Some(on_run(1, 150)))?,
+        "character" => Ride::mountain(place, 0, None)?,
+        "powder" => Ride::mountain(place, 1, Some(on_run(1, 200)))?,
         "summit-north" | "summit-east" | "summit-south" | "summit-west" => {
-            Ride::mountain(place, 2, None)?
+            Ride::mountain(place, 1, None)?
         }
         "valley" | "valley-north" | "valley-south" | "valley-east" | "valley-west" => {
-            Ride::mountain(place, 3, Some((1580., 3020.)))?
+            Ride::mountain(place, 0, Some(VILLAGE))?
         }
         _ => {
             let i = name
@@ -327,11 +343,11 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     use glam::DVec3;
     if let Some((location @ ("summit" | "valley" | "hill"), direction)) = name.split_once('-') {
         let (x, z, height, pitch) = if location == "summit" {
-            (1140., 433., 28., -0.22)
+            (place.drops[1].at.0, place.drops[1].at.1, 28., -0.22)
         } else if location == "hill" {
             (52., 158., 4., -0.16)
         } else {
-            (1580., 3020., 5., 0.064)
+            (VILLAGE.0, VILLAGE.1, 5., 0.064)
         };
         view.eye = DVec3::new(x, ride.hill.height(x, z) + height, z);
         let axis = match direction {
@@ -509,17 +525,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The gains a logged run is skied with again: its own, or with `NOW` set those of this
-/// build for the same skier.
+/// The gains a logged run is skied with again: its own, or with `NOW` set the stock
+/// ones of this build.
 fn gains(run: &crate::runlog::Run) -> firn_sim::skier::SkierTuning {
-    let then = &run.header.skier;
     if std::env::var_os("NOW").is_none() {
-        return then.clone();
+        return run.header.skier.clone();
     }
-    firn_sim::skier::SkierTuning {
-        size: then.size,
-        ..Default::default()
-    }
+    Default::default()
 }
 
 /// Lights the scene for `TIME=Dawn` (what the player plays in, and the default) or
@@ -566,7 +578,9 @@ fn capture_expedition(
     let (trip, spawn) = Expedition::preview(seed, leg, &world);
     let gate = trip.next_gate().unwrap();
     daylight(&mut renderer);
-    renderer.route_flags(&trip.flags, trip.next);
+    // The approach to the second gate can now start above the first one.
+    let mut next = usize::from(spawn.z >= trip.flags[0][0].z);
+    renderer.route_flags(&trip.flags, next);
     let setup = Setup::in_weather(SkiPreset::AllMountain, &weather);
     let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
     let mut camera = Camera::default();
@@ -586,6 +600,10 @@ fn capture_expedition(
         };
         let input = pilot.drive(ride.sim().unwrap(), &*ride.hill);
         let s = ride.advance(1. / 60., input);
+        if next == 0 && s.com.z >= trip.flags[0][0].z {
+            next = 1;
+            renderer.route_flags(&trip.flags, next);
+        }
         renderer.animate(&s, &*ride.hill);
         let (hill, _, spray) = ride.snow();
         renderer.particles.emit(&gpu.queue, &**hill, spray, s.time);
@@ -639,57 +657,12 @@ pub(crate) fn try_read_pixels(
     extent: Extent3d,
     blocking: impl Fn() -> bool,
 ) -> Result<Vec<u8>, String> {
-    use std::{sync::mpsc, time::Duration};
-    let Extent3d { width, height, .. } = extent;
-    let stride = (width * 4).next_multiple_of(256);
-    let buffer = gpu.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(stride) * u64::from(height),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+    let staging = readback::Staging::new(gpu, extent);
     let mut enc = gpu.device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        extent,
-    );
+    let pending = staging.copy(&mut enc, texture);
     gpu.queue.submit([enc.finish()]);
-    let (tx, rx) = mpsc::sync_channel(1);
-    buffer.map_async(MapMode::Read, .., move |r| {
-        let _ = tx.send(r);
-    });
-    // Submissions service the callback during play. A blocking device poll
-    // shares a lock with present, so only use it offscreen or at shutdown.
-    loop {
-        if blocking() {
-            gpu.device
-                .poll(PollType::wait_indefinitely())
-                .map_err(|e| e.to_string())?;
-        }
-        match rx.recv_timeout(Duration::from_millis(25)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(e) => return Err(e.to_string()),
-            Ok(result) => {
-                result.map_err(|e| e.to_string())?;
-                break;
-            }
-        }
-    }
-    let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for row in data.chunks_exact(stride as usize) {
-        pixels.extend_from_slice(&row[..width as usize * 4]);
-    }
-    drop(data);
-    buffer.unmap();
+    let mut pixels = Vec::new();
+    pending.read(gpu, blocking, &mut pixels)?;
     Ok(pixels)
 }
 
@@ -831,7 +804,7 @@ mod tests {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let format = TextureFormat::Rgba8UnormSrgb;
         let mut hill = Ride::new(Lane::Groomed);
-        let mut mountain = Ride::mountain(&firn_world::mountains()[0], 5, None).unwrap();
+        let mut mountain = Ride::mountain(firn_world::home(), 0, None).unwrap();
         // Snow thrown on the mountain, in the air at the time and place of the
         // picture of the hill.
         let at = DVec3::new(54.7, hill.hill.height(52., 158.) + 3., 163.4);
@@ -850,7 +823,7 @@ mod tests {
         let spray = [(hill.snapshot().time - 0.1, thrown)];
         let ground = firn_sim::test_hill::TestHill::default();
         let mut hill_shot = |r: &mut Renderer| picture(&gpu, r, &mut hill, 52., 158.);
-        let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2850., 1080.);
+        let mut mountain_shot = |r: &mut Renderer| picture(&gpu, r, &mut mountain, 2609., 3898.);
         let (mut a, mut b) = (Renderer::new(&gpu, format), Renderer::new(&gpu, format));
         let fresh = hill_shot(&mut a);
         let mountain_later = mountain_shot(&mut a);

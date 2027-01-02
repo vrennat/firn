@@ -1,22 +1,29 @@
 //! Afterglow. Choose an installed track, drop a file or launch directly.
 //! Music and its chart belong to the native window. Pause lends the ridge
 //! to the session so its cameras can visit the same skier and snow.
+mod best;
 mod decode;
 mod hud;
+mod journal;
 mod lights;
 mod picker;
 mod player;
 mod playlist;
 mod pulse;
+mod recent;
 mod recording;
+mod resample;
+mod scenery;
 mod show;
 mod soundcheck;
 mod soundtrack;
 mod stage;
 #[cfg(test)]
 mod study;
+#[cfg(test)]
+pub(crate) use study::{load_next, song_at_its_end};
 
-use crate::game::{GameSession, Screen};
+use crate::game::{GameSession, Results, Screen};
 use firn_afterglow::{
     Cancel, assist,
     chart::{self, Chart},
@@ -32,7 +39,7 @@ pub(crate) use stage::Stage;
 use std::{path::PathBuf, thread};
 use winit::keyboard::KeyCode;
 
-type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
+type Loaded = Result<(Line, Player, Option<Box<Stage>>, recent::Track), &'static str>;
 
 // Keep the importer until its device and file close, even after cancellation.
 struct Import {
@@ -43,10 +50,18 @@ struct Import {
 #[derive(Default)]
 pub(crate) struct Rhythm {
     picker: picker::Picker,
+    history: recent::History,
+    bests: best::Bests,
     soundtrack: Option<Soundtrack>,
     listening: bool,
     loading: Option<Import>,
     installed: Option<usize>,
+    /// The song of the ridge.
+    track: Option<recent::Track>,
+    /// Songs to ride one after another, kept until the game closes.
+    queue: Vec<recent::Track>,
+    /// Files dropped on the window since the last frame.
+    dropped: Vec<PathBuf>,
     cancel: Cancel,
     launch: bool,
     in_run: bool,
@@ -78,14 +93,23 @@ impl Rhythm {
     }
 
     pub fn file(&mut self, game: &mut GameSession, path: PathBuf) {
-        self.import(game, None, move |cancel| decode::load(&path, cancel));
+        self.local_track(game, path, None);
+    }
+
+    fn local_track(&mut self, game: &mut GameSession, path: PathBuf, video: Option<String>) {
+        self.import(game, None, move |cancel| {
+            let song = decode::load(&path, cancel)?;
+            Ok((song, recent::Track::File { path, video }))
+        });
     }
 
     fn import(
         &mut self,
         game: &mut GameSession,
         slot: Option<usize>,
-        load: impl FnOnce(&Cancel) -> Result<decode::Song, &'static str> + Send + 'static,
+        load: impl FnOnce(&Cancel) -> Result<(decode::Song, recent::Track), &'static str>
+        + Send
+        + 'static,
     ) {
         if self.loading.is_some()
             || game.note_open
@@ -112,7 +136,7 @@ impl Rhythm {
         let job = thread::Builder::new()
             .name("firn-rhythm".into())
             .spawn(move || {
-                let song = load(&cancel)?;
+                let (song, track) = load(&cancel)?;
                 let duration = song.frames.len() as f64 / f64::from(song.rate);
                 let chart = Chart::analyse(&song, &cancel)?;
                 cancel.check()?;
@@ -120,22 +144,26 @@ impl Rhythm {
                     return Err("This track is silent. Choose another.");
                 }
                 let (line, stage) = if generate {
-                    let (stage, line) = Stage::course(chart, duration);
+                    let (stage, line) = Stage::fresh(chart, duration);
                     (line, Some(Box::new(stage)))
                 } else {
                     (Line::new(chart, duration), None)
                 };
                 cancel.check()?;
-                let level = soundcheck::volume(&song, &cancel)?;
+                let level = if generate {
+                    soundcheck::afterglow(&song, &cancel)?
+                } else {
+                    soundcheck::volume(&song, &cancel)?
+                };
                 cancel.check()?;
-                Ok((line, Player::start(song, level)?, stage))
+                Ok((line, Player::start(song, level, &cancel)?, stage, track))
             });
         match job {
             Ok(job) => {
                 self.suspend_soundtrack();
                 self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
                 self.loading = Some(Import { task: job, slot });
-                self.launch = game.afterglow_open;
+                self.launch = game.afterglow_open || game.results.is_some();
             }
             Err(_) if game.afterglow_open => self.picker.failed("Couldn’t open music."),
             Err(_) => message(game, "Couldn’t open music."),
@@ -223,7 +251,13 @@ impl Rhythm {
         if let Some(stage) = self.stage(game)
             && let Some(line) = line
         {
-            show.stage(stage, line, game.settings.reduced_motion);
+            let quiet = game.settings.ui.reduced_motion;
+            show.stage(stage, line, quiet);
+            if let Some(age) = game.results.as_ref().and_then(|r| r.won())
+                && !quiet
+            {
+                show.new_best(age, stage.snap.com.z);
+            }
             return;
         }
         if self.stage.is_none()
@@ -241,11 +275,53 @@ impl Rhythm {
         }
     }
 
+    /// One frame, after the game has moved: the song, the ridge, its history and its lights.
+    pub fn turn(
+        &mut self,
+        game: &mut GameSession,
+        storage: &dyn crate::settings::Storage,
+        show: &mut Show,
+        visible: bool,
+        offline: bool,
+    ) {
+        self.frame(game, visible, offline);
+        if self.history.flush(storage).is_err() {
+            message(game, "Couldn’t save recent tracks.");
+        }
+        if self.bests.flush(storage).is_err() {
+            message(game, "Couldn’t save your best score.");
+        }
+        self.light(game, show);
+    }
+
     pub fn suspend(&self) {
         self.suspend_soundtrack();
         if let Some((_, player)) = &self.song {
             player.set_volume(None);
         }
+    }
+
+    /// The ride is over. Leave the ridge behind the results.
+    fn finish(&mut self, game: &mut GameSession) {
+        let (Some((line, _)), Some(track)) = (&self.song, &self.track) else {
+            return;
+        };
+        let (title, artist) = track.label();
+        let best = self.bests.ridden(track, line.duration, line.score);
+        let results = Results {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            score: line.score,
+            best,
+            moves: line.hits,
+            chain: line.best,
+            seconds: line.duration,
+            next: self.next_track().map(|t| t.label().0.to_owned()),
+            wait: Results::WAIT,
+            countdown: (!self.queue.is_empty()).then_some(Results::COUNTDOWN),
+        };
+        game.finish_song(results);
+        self.park(game);
     }
 
     fn stop(&mut self) {
@@ -254,6 +330,7 @@ impl Rhythm {
         self.launch = false;
         self.song = None;
         self.installed = None;
+        self.track = None;
         self.stage = None;
         self.mountain = None;
         self.input = InputFrame::default();
@@ -264,7 +341,7 @@ impl Rhythm {
             || game.confirm.is_some()
             || game.photo.is_some()
             || game.note_open
-            || game.playback.exporting()
+            || game.replay.playback.exporting()
         {
             return;
         }
@@ -287,7 +364,18 @@ impl Rhythm {
 
     pub fn frame(&mut self, game: &mut GameSession, visible: bool, offline: bool) {
         self.sync_picker(game, offline);
+        self.take_dropped(game);
         self.park(game);
+        if let Some(encore) = game.encore.take() {
+            self.encore(game, encore);
+        }
+        // Nobody is watching: count again from the start when they are back.
+        if !visible
+            && let Some(results) = &mut game.results
+            && let Some(left) = &mut results.countdown
+        {
+            *left = Results::COUNTDOWN;
+        }
         // Leaving a run also cancels an import still decoding, even if
         // not a single audio callback has been delivered yet.
         if !offline || !solo(game) || self.in_run && game.screen == Screen::Title {
@@ -302,6 +390,8 @@ impl Rhythm {
             && !game.note_open
             && (!game.afterglow_open || visible)
             && game.screen != Screen::Replay
+            // Settings opened from the results are closed first.
+            && (game.results.is_none() || game.screen == Screen::Pause && game.confirm.is_none())
             && self
                 .loading
                 .as_ref()
@@ -311,11 +401,22 @@ impl Rhythm {
         {
             let launch = std::mem::take(&mut self.launch);
             match task.join().unwrap_or(Err("Couldn’t read this track.")) {
-                Ok((line, player, stage)) => {
+                Ok((line, player, stage, track)) => {
+                    let ridge = stage.is_some();
+                    self.track = ridge.then(|| track.clone());
+                    if ridge {
+                        self.queue.retain(|t| !t.same(&track));
+                        self.history.remember(track);
+                    }
                     self.song = Some((line, player));
                     self.installed = slot;
                     self.stage = stage;
                     self.mountain = None;
+                    if game.results.take().is_some() {
+                        game.paused_ridge = None;
+                        self.picker = Default::default();
+                        game.apply_command(crate::game::UiCommand::Resume);
+                    }
                     self.park(game);
                     self.input = InputFrame::default();
                     if launch && game.screen == Screen::Title {
@@ -324,11 +425,18 @@ impl Rhythm {
                         game.begin_drop_in();
                     }
                 }
-                Err(reason) if game.afterglow_open => self.picker.failed(reason),
-                Err(reason) => message(game, reason),
+                Err(reason) => {
+                    if game.afterglow_open {
+                        self.picker.failed(reason);
+                    } else {
+                        message(game, reason);
+                    }
+                    self.offer_next(game);
+                }
             }
         }
         let Some((line, player)) = self.song.as_mut() else {
+            game.results = None;
             return;
         };
         let playing = visible && live(game);
@@ -341,10 +449,23 @@ impl Rhythm {
             return;
         }
         match player.time() {
-            Ok(time) if time < line.duration => {
+            Ok(time)
+                if time < line.duration
+                    || self
+                        .stage
+                        .as_ref()
+                        .is_some_and(|stage| !stage.run_out(time - line.duration)) =>
+            {
                 if let Some(stage) = &mut self.stage {
                     let was_down = stage.snap.mode == firn_sim::snapshot::SkierMode::Crashed;
-                    stage.advance(line, time, self.input, game.settings.reduced_motion);
+                    #[cfg(feature = "private-tuning")]
+                    {
+                        stage.ride.feel = game.ride.feel;
+                    }
+                    stage.advance(line, time, self.input, game.settings.ui.reduced_motion);
+                    for line in stage.journal.lines.drain(..) {
+                        crate::logbook::afterglow(&line);
+                    }
                     if !was_down && stage.snap.mode == firn_sim::snapshot::SkierMode::Crashed {
                         player.bail();
                     }
@@ -352,6 +473,7 @@ impl Rhythm {
                     line.step(time, &game.last_snapshot);
                 }
             }
+            Ok(_) if self.stage.is_some() => self.finish(game),
             Ok(_) => {
                 let result = format!("{} linked", line.hits);
                 let summary = format!(

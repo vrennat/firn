@@ -83,20 +83,20 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
         }
         "mountain" => {
             let preset = &presets()[if edge || storm { 2 } else { 0 }];
-            let place = &firn_world::mountains()[0];
+            let place = firn_world::home();
             let world = load_or_build(place, preset, &snow)?;
             (spawn.x, spawn.z) = if deep && !storm {
-                (2839.3, 565.1)
+                super::on_run(20, 150)
             } else if powder || deep || crash {
-                (1570., 610.)
+                super::on_run(1, 150)
             } else if edge {
-                (3165., 1626.)
+                (place.size as f64 - 35., 3000.)
             } else if action == "links" {
                 // The lower piste gives the pilot room for three full
                 // changes of direction before the runout.
-                (place.piste_x(2800.).ok_or("no piste")?, 2800.)
+                super::on_run(0, 700)
             } else {
-                (2850., 1080.)
+                super::on_run(0, 200)
             };
             let n = world.surface(spawn.x, spawn.z).normal();
             let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);

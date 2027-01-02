@@ -51,7 +51,7 @@ impl Worker {
                     count,
                 }) = jobs.recv()
                 {
-                    skier.ski(through, &piste, &hill, &others[..count]);
+                    skier.ski(through, &piste, &hill, &others[..count], true);
                     drop(hill);
                     if return_to.send(skier).is_err() {
                         break;

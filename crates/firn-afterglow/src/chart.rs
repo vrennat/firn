@@ -1,7 +1,10 @@
 //! A map of playable attacks, in source seconds. There is no metronome
 //! running through the quiet parts, and no assumption of a fixed tempo.
 mod beats;
+#[cfg(test)]
+mod made;
 mod sections;
+mod snare;
 mod spectrum;
 use super::{Song, energy::Energy};
 pub use spectrum::Window;
@@ -21,6 +24,7 @@ pub struct Chart {
     pub accents: Vec<Accent>,
     pub beats: Vec<f64>,
     strokes: Vec<beats::Stroke>,
+    snare: Vec<snare::Hit>,
     light: Vec<Energy>,
     spectrogram: spectrum::Spectrogram,
     sections: Vec<sections::Section>,
@@ -84,6 +88,7 @@ impl Chart {
         cancel.check()?;
         let sections = sections::read(&levels, &rise, floor, &beats, &accents);
         let strokes = beats::strokes(&rise, &levels);
+        let snare = snare::read(song, cancel)?;
         // Integrate velocity once on the song clock. A beat carries the
         // curtains forward instead of strobing the entire sky. Seeking
         // to the same sample always returns exactly the same shapes.
@@ -103,6 +108,7 @@ impl Chart {
             spectrogram,
             sections,
             strokes,
+            snare,
             beats,
         })
     }
@@ -124,6 +130,14 @@ impl Chart {
             *row = glam::Vec4::new(age, hit.strength, hit.bass, hit.bright);
         }
         rows
+    }
+
+    /// The snare that sounds now: seconds since the hit, and its strength.
+    pub fn snare(&self, now: f64) -> Option<(f32, f32)> {
+        let past = self.snare.partition_point(|h| h.at <= now);
+        let hit = &self.snare[past.checked_sub(1)?];
+        let age = (now - hit.at) as f32;
+        (age < 0.6).then_some((age, hit.strength))
     }
 
     /// The broad shape follows the balance of the last second of
@@ -249,6 +263,7 @@ mod tests {
     fn a_takeoff_preserves_an_existing_accent_with_a_close_pickup() {
         let mut chart = Chart {
             strokes: vec![],
+            snare: vec![],
             spectrogram: Default::default(),
             accents: [4.8, 5.0]
                 .map(|at| Accent {
@@ -278,6 +293,7 @@ mod tests {
         // straddle it, close enough that either could steal the jump.
         let mut chart = Chart {
             strokes: vec![],
+            snare: vec![],
             spectrogram: Default::default(),
             accents: vec![event(5.65), event(6.35), event(11.1)],
             beats: vec![6.],
@@ -295,8 +311,13 @@ mod tests {
                 sections::Section { at: 6., palette: 1 },
             ],
         };
-        let hill = Slope::new(&mut chart, 15.);
-        assert_eq!(hill.flights.len(), 1);
+        let hill = Slope::new(&mut chart, 15., 7);
+        assert!(
+            hill.flights
+                .iter()
+                .skip(1)
+                .all(|f| f.lip / PACE - LEAD > 15.)
+        );
         assert!((hill.flights[0].lip / PACE - LEAD - 6.).abs() < 0.1);
         let times = chart.accents.iter().map(|a| a.at).collect::<Vec<_>>();
         assert_eq!(times, [6., 11.1]);

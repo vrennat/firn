@@ -1,6 +1,6 @@
 //! Coast every marked line with both sticks and triggers released.
 //! `cargo run --release -p firn-world --example flats`
-//! PLACE=stormglass,kiln, WEATHER=0 and SKI=Compact select a subset or setup.
+//! WEATHER=0 and SKI=Compact select a setup.
 //! SPLITS=1 prints 100 m sections alongside the totals.
 //!
 //! Neutral skis don't follow bends. Put them back on the line at the same
@@ -16,7 +16,7 @@ use firn_sim::{
     terrain::Terrain,
     weather::presets,
 };
-use firn_world::{World, mountains};
+use firn_world::World;
 use glam::DVec3;
 
 #[derive(Clone, Copy, Default)]
@@ -44,10 +44,10 @@ impl Coast {
         self.stalls += other.stalls;
     }
 
-    fn print(&self, place: &str, label: &str, section: &str) {
+    fn print(&self, label: &str, section: &str) {
         let seconds = |ticks: usize| ticks as f64 * TICK;
         println!(
-            "{place},{label},{section},{:.3},{:.3},{:.3},{},{},{}",
+            "{label},{section},{:.3},{:.3},{:.3},{},{},{}",
             seconds(self.ticks),
             seconds(self.below[0]),
             seconds(self.below[1]),
@@ -130,14 +130,13 @@ fn coast(world: &World, index: usize, setup: Setup, splits: bool) -> Coast {
             let pitch = ((height(line[at]) - height(line[end])) / (end - at).max(1) as f64)
                 .atan()
                 .to_degrees();
-            bin.print(&m.id, &d.name, &format!("{at},{pitch:.1}"));
+            bin.print(&d.name, &format!("{at},{pitch:.1}"));
         }
     }
     total
 }
 
 fn main() {
-    let places = std::env::var("PLACE").ok();
     let splits = std::env::var_os("SPLITS").is_some();
     let weather = std::env::var("WEATHER").unwrap_or_else(|_| "0".into());
     let preset = &presets()[weather.parse::<usize>().expect("weather index")];
@@ -146,28 +145,21 @@ fn main() {
             .expect("ski preset");
     let setup = Setup::in_weather(ski, preset);
     eprintln!("{} on {}", ski.name(), preset.name);
-    println!("place,line,metres,pitch,seconds,below10,below14,returns,falls,stalls");
-    for m in mountains() {
-        if places
-            .as_ref()
-            .is_some_and(|ids| !ids.split(',').any(|id| id == m.id))
-        {
-            continue;
+    println!("line,metres,pitch,seconds,below10,below14,returns,falls,stalls");
+    let m = place::home();
+    let mut world = World::build(m).expect("mountain");
+    world.apply_conditions(preset, &SnowTuning::default());
+    let mut total = Coast::default();
+    std::thread::scope(|scope| {
+        let world = &world;
+        let jobs: Vec<_> = (0..m.drops.len())
+            .map(|i| scope.spawn(move || coast(world, i, setup, splits)))
+            .collect();
+        for (i, job) in jobs.into_iter().enumerate() {
+            let r = job.join().unwrap();
+            r.print(&m.drops[i].name, ",");
+            total.add(r);
         }
-        let mut world = World::build(m).expect("mountain");
-        world.apply_conditions(preset, &SnowTuning::default());
-        let mut total = Coast::default();
-        std::thread::scope(|scope| {
-            let world = &world;
-            let jobs: Vec<_> = (0..m.drops.len())
-                .map(|i| scope.spawn(move || coast(world, i, setup, splits)))
-                .collect();
-            for (i, job) in jobs.into_iter().enumerate() {
-                let r = job.join().unwrap();
-                r.print(&m.id, &m.drops[i].name, ",");
-                total.add(r);
-            }
-        });
-        total.print(&m.id, "TOTAL", ",");
-    }
+    });
+    total.print("TOTAL", ",");
 }

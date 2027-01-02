@@ -134,6 +134,6 @@ fn sampleAir(q: vec3f) -> vec4f {
     var p = q * side;
     p.y += dot(p.xz, grid.lean.xy);
     p += grid.corner.xyz;
-    let visible = smoothstep(.75, 2.25, length(p)) * mix(.018, 1., open(p));
+    let visible = smoothstep(.75, 2.25, length(p));
     textureStore(nextAir, at, vec4f(1., direct, ambient, 0.) * (visible * min(dust, 6.)));
 }

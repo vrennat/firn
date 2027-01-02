@@ -5,7 +5,7 @@ use crate::game::hints::{contact::Edge, ease};
 /// Put the shadow behind just this group of labels and button glyphs.
 /// Reuse the laid-out text, including each cue's current opacity. A single
 /// pass behind the group keeps neighbouring strokes off the key faces.
-pub(super) fn on_snow<T>(p: &egui::Painter, scale: f32, draw: impl FnOnce() -> T) -> T {
+pub(crate) fn on_snow<T>(p: &egui::Painter, scale: f32, draw: impl FnOnce() -> T) -> T {
     let behind = p.add(Shape::Noop);
     let result = draw();
     let px = (0.85 * scale).max(1. / p.pixels_per_point());
@@ -57,7 +57,9 @@ pub(super) fn combo(p: &egui::Painter, theme: &UiTheme, score: &crate::game::sco
     } else {
         theme.accent()
     };
-    let label = if *gain == 0 {
+    // On the first link the large pending total is the whole gain.
+    // Banking clears that total, so keep the amount in the notice.
+    let label = if *gain == 0 || score.links == 1 {
         action.clone()
     } else {
         format!("{action}  +{gain}")
@@ -98,9 +100,32 @@ pub(super) fn combo(p: &egui::Painter, theme: &UiTheme, score: &crate::game::sco
     }
 }
 
+pub(crate) fn speed_value(
+    p: &egui::Painter,
+    theme: &UiTheme,
+    (speed, unit): (f64, &str),
+    scale: f32,
+) {
+    // Keep the speed fixed through jumps and changes in wind.
+    let value = p.text(
+        p.clip_rect().left_bottom() + vec2(27., -59.) * scale,
+        Align2::LEFT_CENTER,
+        format!("{speed:.0}"),
+        FontId::monospace(35. * scale),
+        theme.text_primary(),
+    );
+    p.text(
+        pos2(value.right() + 5. * scale, value.center().y + 5. * scale),
+        Align2::LEFT_CENTER,
+        unit,
+        FontId::proportional(15. * scale),
+        theme.text_primary(),
+    );
+}
+
 pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scale: f32) {
     let snap = &game.last_snapshot;
-    let on_rail = game.slide.is_some_and(|s| s.exit.is_none());
+    let on_rail = game.segment.slide.is_some_and(|s| s.exit.is_none());
     let uphill = if snap.mode == SkierMode::Skiing && !on_rail {
         let surf = game.ride.hill.surface(snap.com.x, snap.com.z);
         uphill_degrees(DVec2::new(surf.dhdx, surf.dhdz), snap.velocity)
@@ -114,24 +139,14 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
     let origin = p.clip_rect().left_bottom();
     let at = |x: f32, y: f32| origin + vec2(x, -y) * scale;
     let font = |size| FontId::proportional(size * scale);
-    let (speed, unit) = game.settings.units.speed(snap.velocity.length());
-    // Keep the speed fixed through jumps and changes in wind.
+    speed_value(
+        p,
+        theme,
+        game.settings.ui.units.speed(snap.velocity.length()),
+        scale,
+    );
     let row = 59.;
     let stacked = uphill.is_some() && switch > 0.;
-    let value = p.text(
-        at(27., row),
-        Align2::LEFT_CENTER,
-        format!("{speed:.0}"),
-        FontId::monospace(35. * scale),
-        theme.text_primary(),
-    );
-    p.text(
-        pos2(value.right() + 5. * scale, value.center().y + 5. * scale),
-        Align2::LEFT_CENTER,
-        unit,
-        font(15.),
-        theme.text_primary(),
-    );
     if switch > 0. {
         let mut stance = p.clone();
         stance.set_opacity(switch);
@@ -189,7 +204,7 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
         }
     }
     if wind_speed >= 0.5 {
-        let speed_text = game.settings.units.speed_text(wind_speed);
+        let speed_text = game.settings.ui.units.speed_text(wind_speed);
         let wind_rect = p.text(
             at(243., 26.),
             Align2::RIGHT_CENTER,

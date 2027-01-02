@@ -6,11 +6,11 @@ use firn_sim::{
 };
 use std::sync::OnceLock;
 
-/// The first mountain in winter.
+/// The mountain in winter.
 fn world() -> &'static World {
     static WORLD: OnceLock<World> = OnceLock::new();
     WORLD.get_or_init(|| {
-        let mut w = World::build(&mountains()[0]).unwrap();
+        let mut w = World::build(home()).unwrap();
         w.apply_with_workers(&winter(), &SnowTuning::default(), 1);
         w
     })
@@ -19,19 +19,13 @@ fn world() -> &'static World {
 #[test]
 fn continuous_gradient_and_snow() {
     let w = world();
-    // A pit traps a slow skier even if both sides of a seam agree.
-    let n = w.posts();
-    for k in (n + 1..n * (n - 1)).step_by(97) {
-        if !k.is_multiple_of(n) && k % n != n - 1 {
-            assert_ne!(generate::downstream(w.ground(), n, k).0, k, "pit at {k}");
-        }
-    }
+    let size = w.size();
     let mut rng = Pcg32::new(4, 41);
     let mut p = ContactProfile::default();
     let e = 1e-5;
     for i in 0..1000 {
-        let mut x = rng.range(2., 3198.);
-        let mut z = rng.range(2., 3198.);
+        let mut x = rng.range(2., size - 2.);
+        let mut z = rng.range(2., size - 2.);
         if i % 2 == 0 {
             x = x.round()
         }
@@ -39,8 +33,8 @@ fn continuous_gradient_and_snow() {
             z = z.round()
         }
         if i < 4 {
-            x = if i % 2 == 0 { 0. } else { 3200. };
-            z = if i < 2 { 0. } else { 3200. };
+            x = if i % 2 == 0 { 0. } else { size };
+            z = if i < 2 { 0. } else { size };
         }
         let s = w.surface(x, z);
         for (dx, dz, g) in [(e, 0., s.dhdx), (0., e, s.dhdz)] {
@@ -56,6 +50,36 @@ fn continuous_gradient_and_snow() {
         assert_eq!(p.surface, w.appearance(x, z));
         assert!((p.depth - p.surface.depth as f64).abs() < 1e-5);
     }
+}
+
+/// A pit traps a slow skier even if both sides of a seam agree.
+#[test]
+fn shaped_ground_drains_to_its_edge() {
+    let pits = |h: &[f32], n: usize| {
+        (n..n * (n - 1))
+            .filter(|k| !k.is_multiple_of(n) && k % n != n - 1)
+            .filter(|&k| generate::downstream(h, n, k).0 == k)
+            .count()
+    };
+    let w = scenery::built(&park());
+    assert_eq!(pits(w.ground(), w.posts()), 0);
+    // A slope with hollows all over it, and a level floor in the middle.
+    let n = 161;
+    let mut h: Vec<_> = (0..n * n)
+        .map(|k| {
+            let (x, z) = ((k % n) as f64 * 2., (k / n) as f64 * 2.);
+            let floor = (60. ..90.).contains(&x) && (60. ..90.).contains(&z);
+            let bumps = if floor {
+                -20.
+            } else {
+                3. * generate::noise(5, x / 17., z / 17.)
+            };
+            (900. + 0.1 * z + bumps) as f32
+        })
+        .collect();
+    assert!(pits(&h, n) > 10);
+    generate::drain(&mut h, n);
+    assert_eq!(pits(&h, n), 0);
 }
 
 #[test]
@@ -144,20 +168,17 @@ fn the_land_shapes_the_wind() {
         "{wood} {lee} {ridge}"
     );
 }
-/// A small park on stored ground, unlike the first mountain in every way the
-/// format allows. It is not in the game.
+/// A small place, unlike the mountain of the game in every way the format allows.
 const PARK: &str = r#"(
     name: "Dummy Park",
     about: "A plain slope to the west",
-    credit: "Drawn by a test",
-    kind: Park,
+   
     size: 640,
     heights: (900, 1100),
     seed: 5,
     sun: 90,
     trees: (full: 1040, none: 1060, density: 0.5),
-    ground: Stored((rain: 0, slides: 0)),
-    relief: Some((detail: 0.1, ridge: 0, rock: 0)),
+    relief: (detail: 0.1, rock: 0),
     drops: [
         (name: "West", note: "Groomed", at: (560, 320), line: [(400, 330), (60, 320)],
          run: Some((width: 20, bank: 0, even: 20, groomed: true))),
@@ -191,7 +212,7 @@ fn saved_worlds_are_only_used_for_what_they_were_made_from() {
     let mut dug = slope(81);
     dug[4000] ^= 1;
     other(PARK, &dug);
-    assert!(!is_current(&mountains()[0], &bytes));
+    assert!(!is_current(home(), &bytes));
 }
 
 #[test]
@@ -243,25 +264,9 @@ fn check_graded(w: &World, drop: usize) {
     assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
 
-/// What holds for every mountain and park, whatever its shape.
-#[test]
-fn every_place_is_sound() {
+fn check_mountain(w: &World) {
+    let m = w.mountain();
     scenery::check_clearance_probe();
-    // Let the bigger worlds start first so the last worker does not get them all.
-    let mut places = mountains().to_vec();
-    places.sort_by_key(|m| std::cmp::Reverse(m.size));
-    let done = park::trial::share(&places, check_mountain);
-    assert_eq!(done.len(), places.len());
-}
-
-fn check_mountain(m: &Arc<Mountain>) {
-    let built;
-    let w = if Arc::ptr_eq(m, &mountains()[0]) {
-        world()
-    } else {
-        built = World::build(m).unwrap();
-        &built
-    };
     scenery::check_scenery(w);
     scenery::check_contacts(w);
     finishes::check_world_finishes(w);
@@ -281,42 +286,6 @@ fn check_mountain(m: &Arc<Mountain>) {
     for i in 0..m.drops.len() {
         check_graded(w, i);
     }
-    check_long_descent(w);
-}
-
-// A gentle pitch can pass every 20 m check and still cost a skier all
-// their speed. Measure the drop over the old slow stretches, stopping
-// short of any flat meant for braking at the foot of the mountain.
-fn check_long_descent(w: &World) {
-    let m = w.mountain();
-    let (line, from, to, minimum) = match m.id.as_str() {
-        "firn" => ("Chalk Flute", 2380, 2620, 56.),
-        "kiln" => ("Crucible", 400, 1400, 260.),
-        "stormglass" => ("Falling Glass", 400, 700, 90.),
-        "whalebone" => ("Baleen", 1800, 2200, 85.),
-        "sawtooth" => ("Saddle Chute", 1740, 2440, 150.),
-        "plumbline" => ("Hourglass", 1840, 2560, 155.),
-        "cinderbank" => ("Flashover", 1000, 1900, 185.),
-        "splitstone" => ("Split Rail", 2180, 2620, 90.),
-        _ => return,
-    };
-    let drop = m.drops.iter().position(|d| d.name == line).unwrap();
-    let height = |at: usize| {
-        let (x, z) = m.route(drop).nth(at - 1).unwrap();
-        w.height(x, z)
-    };
-    let fall = height(from) - height(to);
-    assert!(fall > minimum, "{line} falls {fall} m from {from} to {to}");
-}
-
-#[test]
-fn every_place_file_is_in_the_game() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/mountains");
-    for file in std::fs::read_dir(dir).unwrap() {
-        let path = file.unwrap().path();
-        let id = path.file_stem().unwrap().to_str().unwrap();
-        assert!(mountain(id).is_some(), "{id} is missing in mountain.rs");
-    }
 }
 
 mod big_air;
@@ -324,57 +293,8 @@ mod scenery;
 mod summit;
 mod wall;
 
-#[test]
-fn adding_the_two_nightjar_itineraries_keeps_the_old_snow_and_obstacles() {
-    let place = mountain("nightjar").unwrap();
-    let mut original = (**place).clone();
-    original.drops.retain(|d| !d.itinerary);
-    assert_eq!(original.drops.len(), 4);
-    assert_eq!(place.drops.len(), 6);
-    let w = World::build(place).unwrap();
-    // Retain the same cache key on this in-memory copy. The bytes include
-    // ground heights, snow masks and horizon at every post.
-    let before = World::build(&std::sync::Arc::new(original)).unwrap();
-    assert!(w.to_bytes() == before.to_bytes());
-    assert!(w.props.things == before.props.things);
-    assert!(w.props.solids == before.props.solids);
-    assert!(w.miniature_file() == before.miniature_file());
-    assert_eq!(w.drop_points()[4].position, w.drop_points()[0].position);
-    assert_eq!(w.drop_points()[5].position, w.drop_points()[2].position);
-}
-
-#[test]
-fn nightjar_connections_keep_falling_through_the_junctions() {
-    let w = World::build(mountain("nightjar").unwrap()).unwrap();
-    let m = w.mountain();
-    assert_eq!(m.drops[0].at, m.drops[1].at);
-    let fork = |i| m.route(i).find(|&(_, z)| z > 675.).unwrap().0;
-    assert!(fork(1) - fork(0) > 450.);
-    assert_eq!(m.connections().count(), 7);
-    let mut errors = vec![];
-    for (i, way) in m.connections().enumerate() {
-        let line: Vec<_> = crate::mountain::metres(way[0], way).collect();
-        let h: Vec<_> = line.iter().map(|&(x, z)| w.height(x, z)).collect();
-        let worst = h
-            .windows(31)
-            .enumerate()
-            .map(|(i, v)| (i, v[0] - v[30]))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap();
-        if worst.1 < 0.5 {
-            errors.push(format!(
-                "way {} at {} m drops {:.1} m in the next 30 m",
-                i + 1,
-                worst.0,
-                worst.1
-            ));
-        }
-    }
-    assert!(errors.is_empty(), "{errors:?}");
-}
-
-// The natural fall line sent a neutral skier off the side of these
-// starts before they could build up speed on the marked line.
+// The start points along the marked line and drops away at once, so that a skier who
+// does nothing stays on it and gains speed.
 fn check_roll_in(w: &World, drop: usize) {
     let d = &w.drop_points()[drop];
     let (x, z) = w.mountain().route(drop).nth(59).unwrap();
@@ -389,46 +309,37 @@ fn check_roll_in(w: &World, drop: usize) {
 }
 
 #[test]
-fn whalebone_starts_along_the_spines() {
-    let w = scenery::built(mountain("whalebone").unwrap());
-    for drop in [0, 1, 3] {
-        check_roll_in(&w, drop);
-    }
-}
-
-#[test]
-fn stormglass_runs_into_the_bowl_without_a_push() {
-    let w = scenery::built(mountain("stormglass").unwrap());
-    check_roll_in(&w, 0);
-    check_roll_in(&w, 1);
-    check_roll_in(&w, 4);
-    check_long_descent(&w);
-}
-
-#[test]
 fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     use crate::leaps::{WAYS, leap, leaps};
     use crate::rails::trial::{Entry, attempt};
     use firn_sim::ski::SkiPreset;
     use firn_sim::weather::presets;
 
-    let place = mountain(HOME).unwrap();
-    let mut w = World::build(place).unwrap();
+    let mut w = World::build(home()).unwrap();
     // Soundness, scenery/lift clearances, graded pitches, and finishes.
-    check_mountain(place);
+    check_mountain(&w);
     scenery::check_lifts(&w);
 
-    // Test every jump on boilerplate (hardest landings) for both glide and tuck+pop.
-    w.apply_with_workers(&presets()[3], &SnowTuning::default(), 1);
+    // Test every jump on Boilerplate for both glide and tuck+pop.
+    let weather = &presets()[3];
+    w.apply_with_workers(weather, &SnowTuning::default(), 1);
     let jumps = leaps(&w);
     assert!(
         jumps.len() >= 27,
         "expected Alderhorn jumps, got {}",
         jumps.len()
     );
-    for jump in &jumps {
+    let first = jumps
+        .iter()
+        .position(|j| j.line == big_air::BIG_AIR)
+        .unwrap();
+    for (i, jump) in jumps.iter().enumerate() {
+        if i == first {
+            big_air::check_first_drop(&w, jump, weather);
+            continue;
+        }
         for way in [WAYS[0], WAYS[3]] {
-            let from = jump.near[usize::from(way.tuck)];
+            let from = jump.from;
             let told = leap(&w, jump, from, way, SkiPreset::AllMountain);
             assert!(
                 told.air > 0.0 && !told.fell && told.share < 0.98,
@@ -506,7 +417,11 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
                 panic!("alderhorn/{name}: obstacle {o:?} beside rail at {s:.1} m");
             });
             w.contacts(p.x, p.z, 3.5, 0.0, &mut |c| {
-                panic!("alderhorn/{name}: contact {c:?} beside rail at {s:.1} m");
+                // A gondola high above Signal also enters this horizontal search.
+                assert!(
+                    scenery::low_points(&w, c).next().is_none(),
+                    "alderhorn/{name}: contact {c:?} beside rail at {s:.1} m"
+                );
             });
             s += 1.5;
         }
@@ -543,5 +458,52 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
                 "alderhorn/{name} (pace={pace}): {ride:?}",
             );
         }
+    }
+}
+
+mod horseshoe;
+#[cfg(not(target_arch = "wasm32"))]
+mod rockfalls;
+
+#[test]
+fn a_glide_carries_through_the_wall_bend_and_white_arrow_runout() {
+    use firn_sim::{
+        sim::{Setup, Sim, Spawn, TICK},
+        ski::SkiPreset,
+        weather::presets,
+    };
+    let w = crate::rehearsal::world(&presets()[0]);
+    let setup = Setup::in_weather(SkiPreset::AllMountain, &presets()[0]);
+    for (name, at, speed, seconds, minimum) in [
+        ("The Wall", 697, 1.4, 8., 7.),
+        ("White Arrow", 1955, 12., 18., 118.),
+    ] {
+        let m = w.mountain();
+        let i = m.drops.iter().position(|d| d.name == name).unwrap();
+        let mut line = m.route(i).skip(at);
+        let (x, z) = line.next().unwrap();
+        let (u, v) = line.nth(9).unwrap();
+        let heading = DVec3::new(u - x, 0., v - z).normalize();
+        let mut sim = Sim::new(
+            &w,
+            Spawn {
+                x,
+                z,
+                speed,
+                heading,
+            },
+            setup,
+        );
+        for _ in 0..(seconds / TICK) as usize {
+            sim.step(&w, &Default::default());
+            assert!(sim.fall().is_none(), "{name}");
+        }
+        let s = sim.snapshot();
+        let along = (s.com - DVec3::new(x, 0., z)).dot(heading);
+        assert!(
+            along > minimum && s.velocity.length() > 1.,
+            "{name}: {along:.1} m, {:.2} m/s",
+            s.velocity.length()
+        );
     }
 }

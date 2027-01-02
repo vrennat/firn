@@ -1,5 +1,5 @@
 //! Controller output shared by DualSense and DualSense Edge. The game already
-//! owns input through gilrs. These are output reports only, with no changes to
+//! owns input through gilrs or the Gamepad API. These are output reports only, with no changes to
 //! pairing, audio routing, microphone, lights or player number.
 //!
 //! Common report layout and transport lengths:
@@ -9,6 +9,8 @@
 
 use super::{mix::HapticFrame, triggers::TriggerFeel};
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod browser;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -18,6 +20,7 @@ const SONY: u16 = 0x054c;
 const STANDARD: u16 = 0x0ce6;
 const EDGE: u16 = 0x0df2;
 
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn product(vendor: Option<u16>, model: Option<u16>) -> Option<u16> {
     model.filter(|p| vendor == Some(SONY) && matches!(*p, STANDARD | EDGE))
 }
@@ -122,15 +125,19 @@ impl Output {
 // If an animation frame stalls or the player pauses, never replay a queue of old
 // effects. The HID writer owns the device and sends a release without waiting
 // for the next game frame.
+#[cfg(any(target_os = "windows", test))]
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "windows", test))]
 const EXPIRE: Duration = Duration::from_millis(120);
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Default)]
 struct Mailbox {
     latest: Option<(Instant, Output)>,
     closing: bool,
 }
+#[cfg(any(target_os = "windows", test))]
 impl Mailbox {
     fn submit(&mut self, now: Instant, next: Output) {
         self.latest = (next != Output::QUIET).then_some((now, next));
@@ -159,48 +166,6 @@ mod tests {
             assert_eq!(product(Some(SONY), p), None);
         }
         assert_eq!(product(None, Some(STANDARD)), None);
-    }
-
-    #[test]
-    fn transfer_reaches_the_first_active_trigger_zone_in_both_directions() {
-        use crate::haptics::{HapticsConfig, mix::HapticMix};
-        use firn_sim::snapshot::{SkiSnap, SkierMode, Snapshot};
-
-        let first_zone = |bytes: [u8; 11]| {
-            assert_eq!(bytes[0], 0x21);
-            if bytes[1] & 2 == 0 {
-                0
-            } else {
-                1 + ((bytes[3] >> 3) & 7)
-            }
-        };
-        let cfg = HapticsConfig::default();
-        for hz in [30, 60, 120, 240] {
-            let mut mix = HapticMix::new();
-            mix.set_triggers(true, 1.);
-            let mut s = Snapshot {
-                mode: SkierMode::Skiing,
-                skis: [SkiSnap {
-                    attached: true,
-                    side_force: 120.,
-                    hardness: 0.52,
-                    ..Default::default()
-                }; 2],
-                ..Default::default()
-            };
-            for outside in [0, 1, 0] {
-                s.skis[outside].load = 500.;
-                s.skis[1 - outside].load = 240.;
-                // After 100 ms, compare the device's eight force steps,
-                // including the inactive-zone mask.
-                let mut frame = HapticFrame::ZERO;
-                for _ in 0..hz / 10 {
-                    frame = mix.step(&s, 1. / hz as f32, &cfg, Some(0.85));
-                }
-                let force = Output::from_frame(frame).triggers.map(first_zone);
-                assert!(force[outside] > force[1 - outside], "{hz} Hz: {force:?}");
-            }
-        }
     }
 
     fn played() -> Output {

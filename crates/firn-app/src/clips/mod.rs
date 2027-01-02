@@ -2,6 +2,7 @@
 //! The display can wait for the encoder. The file never samples the desktop,
 //! the overlay, microphone, or audio mix.
 mod file;
+pub(crate) use file::reveal;
 #[cfg(any(windows, target_os = "macos"))]
 mod foley;
 #[cfg(any(windows, target_os = "macos"))]
@@ -22,15 +23,12 @@ mod ffmpeg;
 use ffmpeg::{Cues, Encoder};
 
 use crate::{
-    game::{
-        GameSession, Screen,
-        movie::Bookmark,
-        playback::{ClipState, HIGHLIGHT_SECONDS},
-    },
+    capture::readback::Staging,
+    game::{GameSession, Screen, movie::Bookmark, playback::ClipState},
     render::{Export, Gpu, Renderer, texture},
 };
 use std::path::PathBuf;
-use wgpu::{Texture, TextureFormat, TextureUsages, TextureView, util::TextureBlitter};
+use wgpu::{TextureFormat, TextureUsages, TextureView, util::TextureBlitter};
 use worker::Worker;
 
 pub(crate) const FPS: u32 = 60;
@@ -49,7 +47,8 @@ struct Job {
     format: TextureFormat,
     blit: TextureBlitter,
     export: Option<Export>,
-    image: Option<Texture>,
+    image: TextureView,
+    staging: [Staging; worker::SLOTS],
     count: usize,
     sent: usize,
     pending: Option<Cues>,
@@ -69,7 +68,6 @@ impl Clips {
         format: TextureFormat,
         size: [u32; 2],
         folder: PathBuf,
-        seconds: u32,
     ) -> Result<(), String> {
         if !matches!(
             format.remove_srgb_suffix(),
@@ -78,18 +76,41 @@ impl Clips {
             return Err("Clips need a standard color display".into());
         }
         let (start, count) = session
-            .replay_player
+            .replay
+            .player
             .as_ref()
             .and_then(|player| {
-                if session.playback.clip == ClipState::RequestedFull {
+                if session.replay.playback.clip == ClipState::RequestedFull {
                     player.full_movie_range(FPS)
                 } else {
-                    player.movie_range(FPS, seconds)
+                    session
+                        .marked_clip()
+                        .or_else(|| player.run_movie_range(FPS))
                 }
             })
             .ok_or("Record a little more of this run first")?;
         let worker = Worker::new(gpu, size, count, folder.clone())?;
         let before = Bookmark::start(session, start).ok_or("Replay ended")?;
+        // Resolve straight into the encoder’s channel order. The preview
+        // blit converts to the display format, including on BGRA surfaces.
+        let rgba = if format.is_srgb() {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        };
+        let image = texture(
+            &gpu.device,
+            "Replay clip",
+            size[0],
+            size[1],
+            1,
+            rgba,
+            1,
+            TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::COPY_SRC
+                | TextureUsages::TEXTURE_BINDING,
+        );
+        let staging = std::array::from_fn(|_| Staging::new(gpu, image.size()));
         self.job = Some(Job {
             before,
             folder,
@@ -98,12 +119,13 @@ impl Clips {
             format,
             blit: TextureBlitter::new(&gpu.device, format),
             export: None,
-            image: None,
+            image: image.create_view(&Default::default()),
+            staging,
             count,
             sent: 0,
             pending: Some(Cues::at(session)),
         });
-        session.playback.clip = ClipState::Saving(0.);
+        session.replay.playback.clip = ClipState::Saving(0.);
         Ok(())
     }
 
@@ -111,8 +133,8 @@ impl Clips {
         if let Some(job) = self.job.take() {
             job.before.restore(session);
         }
-        session.playback.clip = result;
-        session.playback.wake();
+        session.replay.playback.clip = result;
+        session.replay.playback.wake();
     }
 
     pub fn advance(
@@ -124,30 +146,23 @@ impl Clips {
     ) {
         if session.screen != Screen::Replay {
             self.job = None;
-            session.playback.clip = ClipState::Idle;
-            session.playback.show_clip = false;
+            session.replay.playback.clip = ClipState::Idle;
+            session.replay.playback.show_clip = false;
             return;
         }
-        if std::mem::take(&mut session.playback.show_clip)
+        if std::mem::take(&mut session.replay.playback.show_clip)
             && let Some(path) = &self.latest
-            && matches!(session.playback.clip, ClipState::Saved(_))
+            && matches!(session.replay.playback.clip, ClipState::Saved(_))
             && file::reveal(path).is_err()
         {
-            session.playback.clip =
+            session.replay.playback.clip =
                 ClipState::Failed("Saved in Pictures/Firn. Couldn’t show the file.".into());
         }
-        match session.playback.clip {
+        match session.replay.playback.clip {
             ClipState::Cancel => self.finish(session, ClipState::Idle),
             ClipState::Requested | ClipState::RequestedFull => {
                 let started = file::gallery().and_then(|folder| {
-                    self.start(
-                        gpu,
-                        session,
-                        format,
-                        movie_size(window),
-                        folder,
-                        HIGHLIGHT_SECONDS,
-                    )
+                    self.start(gpu, session, format, movie_size(window), folder)
                 });
                 if let Err(message) = started {
                     self.finish(session, ClipState::Failed(message));
@@ -172,7 +187,7 @@ impl Clips {
                     self.finish(session, result);
                     return;
                 }
-                session.playback.clip =
+                session.replay.playback.clip =
                     ClipState::Saving((job.sent as f32 / job.count as f32).min(0.99));
                 if job.pending.is_none() && job.sent < job.count && job.worker.ready(job.sent) {
                     session.step_movie(1. / f64::from(FPS));
@@ -195,42 +210,27 @@ impl Clips {
         let Some(job) = &mut self.job else {
             return scene(renderer, target, window);
         };
-        if let Some(cues) = job.pending.take() {
-            let image = texture(
-                &gpu.device,
-                "Replay clip",
-                job.size[0],
-                job.size[1],
-                1,
-                job.format,
-                1,
-                TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::COPY_SRC
-                    | TextureUsages::TEXTURE_BINDING,
-            );
-            let view = image.create_view(&Default::default());
+        let mut cmd = gpu.device.create_command_encoder(&Default::default());
+        let frame = job.pending.take().map(|cues| {
+            let image = job.image.texture();
             let export = job.export.get_or_insert_with(|| {
                 // The first movie frame is a cut, even if it happens to
                 // fall within one tick of the paused replay.
                 renderer.camera_cut();
-                Export::movie(gpu, renderer, job.format, job.size, window)
+                Export::movie(gpu, renderer, image.format(), job.size, window)
             });
-            export.render(gpu, renderer, &view, scene);
-            // A disconnected writer reports its specific error through poll.
-            if job.worker.push(image.clone(), cues).is_ok() {
-                job.sent += 1;
-            }
-            job.image = Some(image);
-        }
-        if let Some(image) = &job.image {
-            let mut cmd = gpu.device.create_command_encoder(&Default::default());
-            job.blit.copy(
-                &gpu.device,
-                &mut cmd,
-                &image.create_view(&Default::default()),
-                target,
-            );
-            gpu.queue.submit([cmd.finish()]);
+            export.render(gpu, renderer, &job.image, scene);
+            // Copy before the next frame can overwrite this same texture.
+            let slot = &job.staging[job.sent % worker::SLOTS];
+            (slot.copy(&mut cmd, image), cues)
+        });
+        job.blit.copy(&gpu.device, &mut cmd, &job.image, target);
+        gpu.queue.submit([cmd.finish()]);
+        // A disconnected writer reports its specific error through poll.
+        if let Some((image, cues)) = frame
+            && job.worker.push(image, cues).is_ok()
+        {
+            job.sent += 1;
         }
     }
 }

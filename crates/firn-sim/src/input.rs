@@ -2,10 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::math::smoothstep;
-
 /// One tick of input. Stored as integers so a recording replays exactly.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InputFrame {
     /// Left stick sideways. Positive turns right.
     pub steer: i16,
@@ -18,21 +17,12 @@ pub struct InputFrame {
     pub buttons: Buttons,
     /// Right stick up-down. Positive stands tall, negative crouches. Letting go of a
     /// crouch pops.
-    #[serde(default)]
     pub body: i16,
     /// Right stick sideways. Positive is right. SLIDE assigns it to the
     /// skis on snow. Otherwise it shifts the body or picks a move in the air.
-    #[serde(default)]
     pub side: i16,
     /// Requested shift in support, positive towards the right boot.
-    #[serde(default)]
     pub pressure: i16,
-    /// Opposed ankle roll. Positive adds rightward roll to the left ski.
-    #[serde(default)]
-    pub split: i16,
-    /// Difference in ski lead, positive puts the left ski forward.
-    #[serde(default)]
-    pub lead: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,9 +45,23 @@ impl Buttons {
     pub const SLIDE: Self = Self(64);
     /// The crouch also tucks at speed, without requesting a pole push.
     pub const TUCK: Self = Self(128);
-    /// A player restart goes to the selected drop unless pinned. Older
-    /// recordings and recovery pilots can still ask the terrain for a retry.
+    /// A player restart goes to the selected drop unless pinned. A pilot can
+    /// leave this out and ask the terrain for a retry.
     pub const RUN_START: Self = Self(256);
+    /// Reserved input bits in recordings. Pressure for a carve is now
+    /// measured on the skier and never requested by these buttons.
+    pub const MEDIUM_TURN: Self = Self(4096);
+    pub const LOAD: Self = Self(512);
+    pub const RELEASE_LOAD: Self = Self(1024);
+    /// A push that was sideways before either axis was filtered at the lip.
+    /// A diagonal with its stance filtered away still asks for a combined trick.
+    pub const SIDE_SPIN: Self = Self(2048);
+
+    /// One bumper selects a hand. With neither hand requested the pad
+    /// stick only moves the body. Both together are reserved.
+    pub const GRAB_LEFT: Self = Self(16384);
+    pub const GRAB_RIGHT: Self = Self(32768);
+    pub const NO_GRAB: Self = Self(Self::GRAB_LEFT.0 | Self::GRAB_RIGHT.0);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -95,12 +99,11 @@ impl InputFrame {
         }
     }
 
-    /// Separate feet. The solver limits both requests at the point of contact.
-    pub fn with_feet(self, pressure: f64, split: f64, lead: f64) -> Self {
+    /// The same with weight moved between the feet. The solver limits the request at
+    /// the point of contact.
+    pub fn with_pressure(self, pressure: f64) -> Self {
         Self {
             pressure: axis(pressure),
-            split: axis(split),
-            lead: axis(lead),
             ..self
         }
     }
@@ -109,61 +112,37 @@ impl InputFrame {
         f64::from(self.pressure) / 32_767.0
     }
 
-    pub fn lead(&self) -> f64 {
-        f64::from(self.lead) / 32_767.0
-    }
-
-    pub fn split(&self) -> f64 {
-        f64::from(self.split) / 32_767.0
-    }
-
-    /// Input logged before 2026-12-24, when the right trigger stretched the legs and
-    /// the left one with the stick forward was the tuck.
-    pub fn from_old(steer: i16, stance: i16, right: u16, left: u16, buttons: Buttons) -> Self {
-        let old = Self {
-            steer,
-            stance,
-            slow: left,
-            buttons,
-            ..Self::default()
-        };
-        let tuck = old.slow() * smoothstep(0.2, 0.6, old.stance());
-        let new = Self::from_axes(0.0, 0.0, tuck, old.slow() - tuck, buttons)
-            .with_body(f64::from(right) / 65_535.0, 0.0);
-        Self {
-            steer,
-            stance,
-            ..new
-        }
-    }
-
-    /// Five entries predate the body stick. Seven include it. Ten add foot
-    /// pressure, ankle roll and ski lead in that order.
+    /// Seven numbers in the order of the fields, and the pressure when there was any.
+    /// Older logs have two more after it, which mean nothing now.
     pub fn from_log(numbers: &[i64]) -> Option<Self> {
         let axis = |v: i64| i16::try_from(v).ok();
         let bits = |v: i64| u16::try_from(v).ok();
-        let (&[steer, stance, right, left, buttons], rest) = numbers.split_first_chunk()?;
-        let (steer, stance) = (axis(steer)?, axis(stance)?);
-        let (right, left) = (bits(right)?, bits(left)?);
-        let buttons = Buttons(bits(buttons)?);
-        let (body, side, pressure, split, lead) = match *rest {
-            [] => return Some(Self::from_old(steer, stance, right, left, buttons)),
-            [body, side] => (body, side, 0, 0, 0),
-            [body, side, pressure, split, lead] => (body, side, pressure, split, lead),
+        let (&[steer, stance, go, slow, buttons, body, side], feet) =
+            numbers.split_first_chunk()?;
+        let pressure = match *feet {
+            [] => 0,
+            [pressure] | [pressure, _, _] => pressure,
             _ => return None,
         };
         Some(Self {
-            steer,
-            stance,
-            go: right,
-            slow: left,
-            buttons,
+            steer: axis(steer)?,
+            stance: axis(stance)?,
+            go: bits(go)?,
+            slow: bits(slow)?,
+            buttons: Buttons(bits(buttons)?),
             body: axis(body)?,
             side: axis(side)?,
             pressure: axis(pressure)?,
-            split: axis(split)?,
-            lead: axis(lead)?,
         })
+    }
+
+    /// Mark the mapped request before either axis can be filtered at takeoff.
+    /// Below the stance dead zone a little thumb drift is still sideways.
+    pub fn with_side_spin(mut self) -> Self {
+        if self.steer != 0 && self.stance().abs() < 0.2 {
+            self.buttons = self.buttons.with(Buttons::SIDE_SPIN);
+        }
+        self
     }
 
     pub fn steer(&self) -> f64 {
@@ -205,11 +184,16 @@ impl InputFrame {
     /// The same input reflected left to right.
     pub fn mirrored(&self) -> Self {
         Self {
+            buttons: if self.buttons.has(Buttons::GRAB_LEFT)
+                != self.buttons.has(Buttons::GRAB_RIGHT)
+            {
+                Buttons(self.buttons.0 ^ Buttons::NO_GRAB.0)
+            } else {
+                self.buttons
+            },
             steer: self.steer.saturating_neg(),
             side: self.side.saturating_neg(),
             pressure: self.pressure.saturating_neg(),
-            lead: self.lead.saturating_neg(),
-            // Mirroring swaps feet AND roll direction. Split keeps its sign.
             ..*self
         }
     }
@@ -220,17 +204,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logs_and_mirrors_keep_both_feet() {
-        let old = [123, 12, 111, 211, 1, -42, 19];
-        let read = |feet: &[i64]| InputFrame::from_log(&[&old[..], feet].concat());
+    fn logs_and_mirrors_keep_the_pressure() {
+        let hands = [123, 12, 111, 211, 1, -42, 19];
+        let read = |feet: &[i64]| InputFrame::from_log(&[&hands[..], feet].concat());
         assert_eq!(read(&[]).unwrap().pressure(), 0.);
-        let f = read(&[-32767, 32767, 16384]).unwrap();
-        assert_eq!(f, read(&[]).unwrap().with_feet(-2., 1.5, 0.5));
-        assert_eq!((f.mirrored().pressure(), f.mirrored().split()), (1., 1.));
+        let f = read(&[-32767]).unwrap();
+        assert_eq!(f, read(&[]).unwrap().with_pressure(-2.));
+        assert_eq!(f, read(&[-32767, 32767, 16384]).unwrap(), "an older log");
+        assert_eq!(f.mirrored().pressure(), 1.);
         assert_eq!(f.mirrored().mirrored(), f);
-        assert!(read(&[123]).is_none());
-        assert_eq!(f.mirrored().lead, -16384);
-        assert!(read(&[32768, 0, 0]).is_none());
+        assert!(read(&[32768]).is_none());
         assert!(read(&[0, 0]).is_none());
         assert!(read(&[0, 0, 0, 0]).is_none());
     }
@@ -252,20 +235,14 @@ mod tests {
     }
 
     #[test]
-    fn old_logs_keep_their_meaning() {
-        let read = |n: &[i64]| InputFrame::from_log(n).unwrap();
-        // Left trigger and stick forward was the tuck, alone it was the brake.
-        let tuck = read(&[0, 32_767, 0, 65_535, 0]);
-        assert_eq!((tuck.go(), tuck.slow()), (1.0, 0.0));
-        let brake = read(&[9_000, 0, 0, 65_535, 0]);
-        assert_eq!((brake.go(), brake.slow(), brake.steer), (0.0, 1.0, 9_000));
-        // The right one stretched the legs.
-        let tall = read(&[0, 0, 65_535, 0, 0]);
-        assert_eq!((tall.go(), tall.body()), (0.0, 1.0));
-        let new = read(&[1, 2, 3, 4, 1, -32_767, 5]);
-        assert_eq!((new.go, new.slow, new.body(), new.side), (3, 4, -1.0, 5));
-        assert_eq!(new.go(), 1.0, "the button goes as the whole trigger does");
-        assert!(InputFrame::from_log(&[1, 2, 3, 4]).is_none());
-        assert!(InputFrame::from_log(&[70_000, 2, 3, 4, 5]).is_none());
+    fn a_log_keeps_every_number_in_its_place() {
+        let read = InputFrame::from_log;
+        let f = read(&[1, 2, 3, 4, 1, -32_767, 5]).unwrap();
+        assert_eq!((f.steer, f.stance, f.go, f.slow), (1, 2, 3, 4));
+        assert_eq!((f.body(), f.side), (-1.0, 5));
+        assert_eq!(f.go(), 1.0, "the button goes as the whole trigger does");
+        assert!(read(&[1, 2, 3, 4]).is_none());
+        assert!(read(&[1, 2, 3, 4, 5]).is_none());
+        assert!(read(&[70_000, 2, 3, 4, 5, 0, 0]).is_none());
     }
 }

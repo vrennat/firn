@@ -58,10 +58,6 @@ impl Progress {
                 .any(|&(at, reward, _)| reward == item && self.clean_landings < at)
     }
 
-    pub fn place(self, id: &str) -> bool {
-        self.mode == Mode::AllAccess || id == firn_world::HOME
-    }
-
     pub fn ski(self, ski: SkiPreset) -> bool {
         self.available(Reward::Skis(ski))
     }
@@ -106,7 +102,6 @@ mod tests {
     fn old_saves_and_dev_runs_leave_everything_open_without_earning() {
         let mut p = UserSettings::from_ron_recover("(ski: Powder)").progress;
         assert_eq!(p.mode, Mode::AllAccess);
-        assert!(firn_world::mountains().iter().all(|m| p.place(&m.id)));
         assert!(SkiPreset::ALL.into_iter().all(|ski| p.ski(ski)));
         for part in Part::ALL {
             assert!((0..part.styles().len()).all(|i| p.style(part, i as u8)));
@@ -151,17 +146,13 @@ mod tests {
         assert_eq!(s.progress.next(), None);
         assert_eq!(s.progress.earn(), None);
         assert!(SkiPreset::ALL.into_iter().all(|ski| s.progress.ski(ski)));
-        assert!(!s.progress.place("halfmoon"));
     }
 
     #[test]
     fn track_survives_save_reload_and_dev_access() {
-        let mut s =
-            UserSettings::from_ron_recover("(progress:(mode:Earn),ski:Float,place:\"halfmoon\")");
+        let mut s = UserSettings::from_ron_recover("(progress:(mode:Earn),ski:Float)");
         assert_eq!(s.ski, SkiPreset::AllMountain);
-        assert_ne!(s.place, "halfmoon");
         assert_eq!(Part::Jacket.styles()[1].name, "Puffer");
-        assert!(firn_world::mountain("halfmoon").is_some());
         let mut look = s.look;
         look.part_mut(Part::Jacket).style = 1;
         assert_eq!(s.progress.fit(look, s.look), s.look);
@@ -174,9 +165,7 @@ mod tests {
         assert!(!p.ski(SkiPreset::Float));
         assert_eq!(p.earn(), Some("Float skis"));
         assert!(p.ski(SkiPreset::Float));
-        assert!(!p.place("halfmoon"));
         assert_eq!(p.earn(), Some("Park poles"));
-        assert!(!p.place("halfmoon"));
         assert!(p.style(Part::Poles, 3));
         assert_eq!(p.next(), Some((1, "Powder skis")));
     }

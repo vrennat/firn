@@ -2,34 +2,40 @@
 
 Use the same desktop build. Players see each other’s turns and spray
 and can ski over shared tracks. Firn connects to other players only when
-you choose a multiplayer mode. Separately, the desktop preview downloads missing
+you choose a multiplayer mode. Separately, the desktop game downloads missing
 [soundtrack recordings](../README.md#soundtrack) in the background at launch,
 even if the sound is muted.
 
 ## Joining the shared mountain
 
-Choose **Ski together → Go online** on the title screen. You start skiing
+Choose **Ride with others** on the 0.1.1 title screen. You start skiing
 at Bell House on Alderhorn as soon as you connect. You can arrive first,
 take a lift, or meet someone already on a run. The map marks other skiers
-and the arrow points to the closest one. Everyone shares Bluebird powder.
-You choose your own gear and light. If you edited snow in the F1 tuning
+and the arrow points to the closest one. Everyone skis the same powder under a shared sky. A day takes 40 minutes,
+with snow showers about every 13 minutes. The snow under your skis stays
+the same. Conditions shows the current light and weather. The sky follows
+your computer’s clock, so a clock that’s off will see a different hour.
+Replays and movies follow the sky you skied under.
+
+You choose your own gear. If you edited snow in the F1 tuning
 panel, joining sets those edits aside until you disconnect. Snow editing
 and A/B comparison runs are available again when you leave.
 
 There is one public mountain, with space for 16 skiers. If it fills up,
 try again after someone leaves. The first skier can leave at any time.
 Each connection lasts up to an hour. If yours ends you can finish your
-run alone. Return to the title screen and choose **Ski together → Disconnect**
-to restore your solo mountain, starting point and weather. Choose **Go online**
+run alone. Return to the title screen and choose **Session → Disconnect**
+to restore your solo mountain, starting point and weather. Choose **Ride with others**
 again to rejoin.
 
 Anyone on the shared mountain can see your skier, equipment, movements
-and new ski tracks. You cannot knock another skier over. The relay keeps
-the current group in memory. A newcomer joins the live run without
+and new ski tracks. A glancing hit can nudge you sideways. A fast collision
+can knock both skiers down. The relay keeps the current group in memory.
+A newcomer joins the live run without
 downloading earlier tracks. The game sends no name, chat, voice, songs,
 replays, video or feedback notes to other skiers. Cloudflare relays the
 gameplay over gRPC on port 443. If you play a recorded input run,
-sharing pauses until you use **Choose a run → Drop in**. You can start
+sharing pauses until you use **Mountain map → Drop in**. You can start
 another input recording after that drop. Your next live run uses your
 own skier tuning and the mountain’s shared snow. Wait for the mountain to load before using
 the F1 recorder.
@@ -47,7 +53,7 @@ that changes the snow is logged at the tick you actually felt it.
 Desktop builds from this branch support private invites on macOS, Windows
 and Linux. The 0.1.0 release predates this feature.
 
-1. In **Ski together**, choose **Create invite**, then **Copy invite**.
+1. In **Private group**, choose **Create invite**, then **Copy invite**.
 2. Send the 32-character code privately. Anyone with the code can take
    the guest spot when it is empty, including after your friend leaves.
 3. Your friend chooses **Use invite**, pastes or types the code and
@@ -63,6 +69,16 @@ locally. The guest code gives no hosting access. Choosing **Disconnect**
 ends the host's invitation. Create a fresh invite if recovery expires or
 the relay restarts. There are no accounts.
 
+In a one-to-one run, open **Watch replay** and choose **Friend** with
+`C` or D-pad up. The chase camera and jump markers follow the other
+skier. Press the same control again to cycle through your own views.
+Free orbit and MP4 exports stay on your skier.
+
+Firn keeps up to a minute of the poses you received in local memory.
+You can scrub back to a stunt after your friend leaves. Gaps show your
+own skier, and **Friend** appears only when the replay has friend poses.
+The poses stay out of saved runs and clips.
+
 Both clients make an outgoing gRPC call over HTTP/2 and TLS on port 443.
 The invite contains no address. Cloudflare terminates each connection
 and relays gameplay between the two clients. The relay can see the data,
@@ -70,14 +86,11 @@ including the skiers’ gear, conditions, poses and tracks. It does not
 receive your local music, replay files or video clips. The room is held
 in memory. It cannot restore a session after a restart.
 
-The default desktop transport is in `net/internet/grpc.rs`. Mac and
-Windows developers can build with `--no-default-features` to test the
-older WebSocket transport. Both transports can share a room. The game
-never switches transports automatically.
+The desktop transport is in `net/internet/grpc.rs`.
 
 ### Testing an invite without a window
 
-In a default desktop build, `--robot-invite-host SECONDS` and
+In a desktop build, `--robot-invite-host SECONDS` and
 `--robot-invite-join SECONDS` open the same connections as **Create invite**
 and **Use invite**. Read the host’s first line (`INVITE <code>`) from a pipe.
 Send only the code and a newline to each guest’s stdin pipe. Keep the code
@@ -89,7 +102,7 @@ guest spot to clear before starting the next guest with the same code.
 Local play uses a trusted home network. For an existing Tailscale network
 on macOS or Windows, use the two Tailscale choices instead.
 
-In **Ski together**, choose **Host with Tailscale** and **Join with Tailscale**.
+In **Private group**, choose **Host with Tailscale** and **Join with Tailscale**.
 Each player enters the other player’s Tailscale IPv4 address. The command-line
 equivalents are `--tailscale-host <joiner-ip>` and `--tailscale-join <host-ip>`.
 Both computers need the same build and a trusted route between them.
@@ -125,7 +138,8 @@ present, their skis leave physical tracks.
 
 - Each machine simulates only its own skier, at 1 kHz as today. Other skiers
   arrive as poses about 20 times a second and are drawn about 100 ms late.
-- Nobody collides, friends included. Another skier fades out when close.
+- Players can bump each other or fall. A skier between you and the camera fades
+  near the sightline so you can still see your own line.
 - Strangers have no names, chat or voice. No arrival notices.
 - At most 16 people per copy of a mountain. More people get another copy.
 - A lost connection never stops, slows or resets the run. Others fade out, their
@@ -161,12 +175,12 @@ Three things follow from feeling everyone's tracks:
 
 One Worker finds or makes a room. One Durable Object per room passes poses on,
 keeps the list of cuts for those who join later, and runs party rules. It does
-no physics. Clients connect outward over an encrypted WebSocket, which browsers
-can use too. Players never see each other's address.
+no physics. Clients connect outward over encrypted gRPC. Players never see each
+other's address.
 
-A WebSocket delivers in order, so one lost packet holds up the ones behind it.
-That is acceptable because nothing collides and drawing lags 100 to 200 ms
-anyway. The trial uses a plain ordered connection for the same reason.
+The stream delivers in order, so one lost packet holds up the ones behind it.
+If updates go quiet, a skier can still appear in the picture for a moment
+while the game stops checking for contact. The trial uses an ordered connection too.
 
 A machine shares a room only with the same mountain, weather and snow settings.
 Otherwise it stays alone, silently.
@@ -253,19 +267,33 @@ only when a player hosts or joins. Local Skiers run offline.
   square of 6.4 m and 200,000 in all, the newest ones. A message that cannot be read ends
   the conversation. 270,000 made-up pieces dug 0.6 m at the deepest, in snow where that is
   the limit.
-- **Run logs** hold the friend's pieces with the tick before which each was pressed
-  (version 4 of the format), and also when all tracks were cleared. `--review` skis such a
-  run again bit for bit, also with pauses. Pieces in a log are at most as long and as deep as
+- **Run logs** hold the friend's pieces with the tick before which each was pressed,
+  and also when all tracks were cleared. `--review` skis such a
+  run of the same build again bit for bit, also with pauses. Pieces in a log are at most as long and as deep as
   any skis make them, and the snow table has to make sense, or the log is refused. A log
-  stops at the last complete frame that fits within 128 MiB. Only tracks from
-  other skiers are recorded, without their poses or outfits.
+  stops at the last complete frame that fits within 128 MiB. A run records
+  incoming tracks and the change in velocity from a bump at the affected tick.
+  Another player's pose and outfit stay out of the file.
+- **Contact.** Each game checks where the jackets of two skiers met between
+  frames, using their shoulders and hips. Crossing ski tips alone is fine.
+  Your game moves your skier. It never accepts a force from the other machine.
+  It estimates the other skier's position from recent poses. When a friend
+  acknowledges your tracks, the round trip helps time a close pass even if
+  your clocks disagree. If they give way first, a light brush can use the
+  speed just before they slowed. The jackets still have to meet here.
+  The two games can disagree, especially on a glancing hit with a slow connection. New
+  arrivals have to separate before contact counts. Practice partners and passing
+  skiers can bump you too. A passing skier you hit leaves the timed line and
+  reacts on your machine alone. Other players still see the scheduled run.
 - **Spray.** Worked out on this side from how the friend's skis move and how deep they
   are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
   none beyond.
 - **When it is drawn.** By the sender's own clock, 100 ms late plus what the
   network needs, at most 250 ms. A gap is bridged for 0.15 s, then the skier
-  fades out within 0.35 s and comes back when poses do. Nearer than 2 m to the
-  line from the camera to your own skier they fade, and are gone at 0.8 m. For the
+  fades out within 0.35 s and comes back when poses do. On a close approach the
+  picture eases towards the position used for contact. After a brush it
+  leaves room for both jackets while the next poses arrive. Nearer than 1 m to the
+  line from the camera to your own skier they fade, and are gone at 0.5 m. For the
   lines from bone to bone, as they are drawn, that is 1 and 0.45 m. In poses that
   skiers take, no part of the mesh is farther than 0.35 m from those lines. That does
   not hold for every pose somebody could make up. A test takes 400 made-up ones that

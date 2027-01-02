@@ -13,7 +13,8 @@ use firn_sim::input::InputFrame;
 use glam::DVec2;
 
 fn select(game: &mut GameSession, id: OptionId, value: Value) {
-    game.options_focus = game
+    game.menus.options_focus = game
+        .menus
         .options_tab
         .options()
         .iter()
@@ -25,11 +26,50 @@ fn select(game: &mut GameSession, id: OptionId, value: Value) {
     }
 }
 
+/// The box that saves a log, over a made-up profile.
+fn report(
+    game: &mut GameSession,
+    draw: &mut impl FnMut(Option<&str>, &mut GameSession, InputDevice) -> Result<(), String>,
+) -> Result<(), String> {
+    let root = std::env::temp_dir().join(format!("firn-report-shot-{}", std::process::id()));
+    let made = std::fs::create_dir_all(root.join("sessions")).and_then(|()| {
+        let log = "0 session unix_ms=9 version=0.1.1\n";
+        std::fs::write(root.join("sessions/session-20-7.log"), log)
+    });
+    made.map_err(|e| e.to_string())?;
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    let mut settle = |game: &mut GameSession| {
+        while let Some(archive) = game.archive.as_mut() {
+            archive.poll(&root, 20, &mut runs);
+            if !archive.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Interface));
+    game.apply_command(UiCommand::OpenReports);
+    settle(game);
+    draw(Some("19-report"), game, KeyboardMouse)?;
+    if let Some(archive) = &mut game.archive {
+        archive.choose(1, false);
+        archive.choose(2, false);
+    }
+    settle(game);
+    draw(Some("19-report-saved"), game, Gamepad)?;
+    game.apply_command(UiCommand::Back);
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
 pub(crate) fn run(
     game: &mut GameSession,
     mut draw: impl FnMut(Option<&str>, &mut GameSession, InputDevice) -> Result<(), String>,
 ) -> Result<(), String> {
-    game.settings.drop_index = 3;
+    game.question = Some(Default::default());
+    draw(Some("19-share"), game, KeyboardMouse)?;
+    game.question = None;
+    game.settings.run.drop_index = 3;
     game.drop_in_sync()?;
     let mut cameras = CameraPreset::ALL.map(|preset| {
         let mut camera = game.camera.clone();
@@ -71,7 +111,7 @@ pub(crate) fn run(
     game.transition_t = 1.;
     let tick = game.last_snapshot.tick;
     // Headless surfaces have no monitor. Supply two representative refresh
-    // intervals so both a split rate and a single legal rate can be checked.
+    // intervals to check how the available frame limits change.
     game.pacing = Some(Report {
         goal: Goal {
             refresh: 1. / 144.,
@@ -90,6 +130,7 @@ pub(crate) fn run(
         let name = format!("13-settings-{}", tab.label().to_lowercase());
         draw(Some(&name), game, KeyboardMouse)?;
     }
+    report(game, &mut draw)?;
     use OptionId::*;
     use UiCommand::{Back, SelectOptionsTab, ToggleSettingsPreview};
     use Value::{Index, Number};
@@ -119,7 +160,7 @@ pub(crate) fn run(
     select(game, ReducedMotion, Index(0));
 
     game.apply_command(SelectOptionsTab(OptionsTab::Display));
-    select(game, Resolution, Index(2));
+    select(game, Resolution, Number(0.75));
     draw(Some("17-fixed"), game, KeyboardMouse)?;
     game.apply_command(ToggleSettingsPreview);
     draw(Some("17-preview-fixed"), game, KeyboardMouse)?;
@@ -134,10 +175,10 @@ pub(crate) fn run(
     select(game, Sharpening, Number(1.));
     game.apply_command(SelectOptionsTab(OptionsTab::Display));
     game.apply_command(ToggleSettingsPreview);
-    select(game, Resolution, Index(4));
+    select(game, Resolution, Number(1.));
     draw(Some("17-preview-full"), game, KeyboardMouse)?;
     game.apply_command(Back);
-    select(game, Resolution, Index(5));
+    select(game, Resolution, Value::Auto);
     game.render_cfg.scale = 0.812;
     draw(Some("17-auto"), game, KeyboardMouse)?;
     game.fps = 141.;
@@ -149,8 +190,8 @@ pub(crate) fn run(
     select(game, VSync, Index(1));
     draw(Some("17-sync"), game, Gamepad)?;
     select(game, VSync, Index(0));
-    select(game, FrameRate, Index(1));
-    draw(Some("17-unlimited"), game, Gamepad)?;
+    select(game, FrameRate, Index(0));
+    draw(Some("17-capped"), game, Gamepad)?;
 
     game.apply_command(SelectOptionsTab(OptionsTab::Graphics));
     select(game, Graphics, Index(0));
@@ -181,7 +222,7 @@ pub(crate) fn run(
     }
     game.apply_command(Back);
     game.apply_command(SelectOptionsTab(OptionsTab::Audio));
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let previous = game.settings.volumes.music;
         select(game, MusicVolume, Number(0.35));
@@ -200,7 +241,7 @@ pub(crate) fn run(
     game.apply_command(UiCommand::Resume);
     game.last_view.shot.glass = 0.62;
     for (side, amount) in [("full", 1.), ("low", 0.)] {
-        game.settings.lens_snow = amount;
+        game.settings.view.lens_snow = amount;
         game.apply_command(UiCommand::OptionChanged(LensSnow));
         draw(Some(&format!("18-lens-{side}")), game, Gamepad)?;
     }

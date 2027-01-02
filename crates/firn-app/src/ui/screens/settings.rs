@@ -17,7 +17,7 @@ pub(super) fn draw_settings(
 ) -> UiCommand {
     let screen = ctx.content_rect();
     let s = scale.min(screen.width() / 896.).min(screen.height() / 525.);
-    let tab = game.options_tab;
+    let tab = game.menus.options_tab;
     let preview = game.settings_preview;
     let active = game.confirm.is_none();
     let mut command = UiCommand::None;
@@ -68,9 +68,26 @@ pub(super) fn draw_settings(
                     FontId::proportional(28. * s),
                     theme.text_primary(),
                 );
+                let right = inner.right() - 10. * s;
+                #[cfg(target_arch = "wasm32")]
+                let right = if tab == OptionsTab::Controls
+                    && let Some(label) = crate::haptics::trigger_link::action()
+                {
+                    let size = vec2(216., 34.) * s;
+                    let button = Rect::from_center_size(pos2(right - size.x * 0.5, title.y), size);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(button), |ui| {
+                        let link = action_button(ui, theme, size, &label, false, s);
+                        if active && link.clicked_by(egui::PointerButton::Primary) {
+                            crate::haptics::trigger_link::connect();
+                        }
+                    });
+                    button.left() - 14. * s
+                } else {
+                    right
+                };
                 if let Some(status) = summary(ctx, game) {
                     ui.painter().text(
-                        pos2(inner.right() - 10. * s, title.y),
+                        pos2(right, title.y),
                         Align2::RIGHT_CENTER,
                         status,
                         FontId::proportional(15. * s),
@@ -94,6 +111,19 @@ pub(super) fn draw_settings(
             let rows = tab.options();
             let top = inner.top() + if preview { 4. } else { 101. } * s;
             let bottom = inner.bottom() - if preview { 44. } else { 54. } * s;
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            if game.debug_tools {
+                let rect = Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), bottom));
+                ui.interact(rect, crate::panel::tools_id(), egui::Sense::hover());
+                ui.painter().text(
+                    pos2(inner.left() + 10. * s, inner.bottom() - 26. * s),
+                    Align2::LEFT_CENTER,
+                    "Advanced tuning   ·   Scroll to view more. Drag a number or click it to type.",
+                    FontId::proportional(15. * s),
+                    theme.text_muted(),
+                );
+                return;
+            }
             let pitch = if preview {
                 bottom - top
             } else {
@@ -111,13 +141,13 @@ pub(super) fn draw_settings(
                     if ui.rect_contains_pointer(area(i))
                         && !matches!(id.control(&game.settings, refresh), Control::Unavailable(_))
                     {
-                        game.options_focus = i;
+                        game.menus.options_focus = i;
                         break;
                     }
                 }
             }
             for (i, &id) in rows.iter().enumerate() {
-                let focused = i == game.options_focus;
+                let focused = i == game.menus.options_focus;
                 if preview && !focused {
                     continue;
                 }
@@ -125,7 +155,7 @@ pub(super) fn draw_settings(
                     && active
                     && id.set(&mut game.settings, value, refresh)
                 {
-                    game.options_focus = i;
+                    game.menus.options_focus = i;
                     command = UiCommand::OptionChanged(id);
                 }
             }
@@ -137,7 +167,7 @@ pub(super) fn draw_settings(
                     Stroke::new(1., theme.outline()),
                 );
             }
-            let id = rows[game.options_focus];
+            let id = rows[game.menus.options_focus];
             let y = inner.bottom() - 26. * s;
             let mut start = pos2(inner.left() + 16. * s, y);
             let shortcut = match (device, id) {
@@ -171,10 +201,34 @@ pub(super) fn draw_settings(
         });
 
     if active && !preview {
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        if game.debug_tools {
+            return action_bar(
+                ctx,
+                theme,
+                device,
+                game.pad_style(),
+                &[(PromptGlyph::Back, "Ride settings", UiCommand::Back)],
+                s,
+            );
+        }
         let mut actions = vec![
             (PromptGlyph::Tabs, "Section", UiCommand::None),
             (PromptGlyph::Navigate, "Choose & adjust", UiCommand::None),
         ];
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        if tab == OptionsTab::Debug {
+            actions.push((PromptGlyph::Confirm, "Advanced", UiCommand::DebugTools));
+            actions.push((PromptGlyph::ActionY, "Copy values", UiCommand::CopyFeel));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if tab == OptionsTab::Interface {
+            actions.push((
+                PromptGlyph::ActionY,
+                "Feedback & logs",
+                UiCommand::OpenReports,
+            ));
+        }
         if tab == OptionsTab::Controls {
             actions.push((
                 PromptGlyph::ActionY,
@@ -282,26 +336,25 @@ fn summary(ctx: &egui::Context, game: &GameSession) -> Option<String> {
     if let Some((message, _)) = &game.status_banner {
         return Some(message.clone());
     }
-    let summary = match game.options_tab {
+    let summary = match game.menus.options_tab {
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        OptionsTab::Debug if game.company.is_some() || game.lobby.locks_snow_tuning() => {
+            Some("Ride changes paused online".into())
+        }
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        OptionsTab::Debug if game.ride.is_recording() || game.ride.began_with_playback() => {
+            Some("Ride changes paused for recording or playback".into())
+        }
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        OptionsTab::Debug => Some("Solo   ·   This session only".into()),
         OptionsTab::Controls => game.controller_name().map(format_controller_label),
         OptionsTab::Display => Some(dimensions(ctx, game)),
-        OptionsTab::Camera => {
-            let names = game
-                .settings
-                .camera
-                .on_snow()
-                .iter()
-                .copied()
-                .map(CameraPreset::label)
-                .collect::<Vec<_>>();
-            Some(format!("On snow    {}", names.join("   ·   ")))
-        }
         OptionsTab::Audio if game.settings.volumes.master == 0. => Some("All sound muted".into()),
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         OptionsTab::Audio if game.settings.volumes.music == 0. => Some("Music muted".into()),
         _ => None,
     };
-    if game.settings.show_fps && game.fps > 0. {
+    if game.settings.ui.show_fps && game.fps > 0. {
         let fps = format!("{:.0} fps", game.fps);
         Some(match summary {
             Some(context) => format!("{context}    ·    {fps}"),
@@ -314,39 +367,46 @@ fn summary(ctx: &egui::Context, game: &GameSession) -> Option<String> {
 
 fn explanation(ctx: &egui::Context, game: &GameSession, id: OptionId) -> String {
     let settings = &game.settings;
-    let camera = settings.camera;
+    let camera = settings.view.camera;
     match id {
-        OptionId::SkiLayout if settings.ski_controls == crate::settings::SkiControls::Carve => {
-            "Steer with the left stick. Squeeze the left trigger to carve tighter. Brake with the right bumper.".into()
+        #[cfg(target_arch = "wasm32")]
+        OptionId::AdaptiveTriggers => "Use Connect DualSense to allow trigger resistance for this tab. Rumble strength also affects it.".into(),
+        OptionId::SkiLayout if settings.controls.ski_controls == crate::settings::SkiControls::Advanced => {
+            "Swing the skis sideways with the right stick. Squeeze the left trigger to brake.".into()
         }
         OptionId::Camera => match camera {
             CameraPreset::Action => "Close behind you with a wide lens and a clear view of your line.",
             CameraPreset::Chase => "Further back with straighter edges and less roll through turns.",
             CameraPreset::First => "Look down the line from your helmet, with the ski tips in view.",
-            CameraPreset::Chest => "A lower first-person view with more of your arms, skis and lean in each turn.",
             CameraPreset::Ski => "Ride low beside the ski tails for a close look at the snow.",
             CameraPreset::Drone => "Follow from above to see more of the terrain ahead.",
         }.into(),
         OptionId::FieldOfView => {
             let [from, to] = game.camera.ski_fov(CamMode::from_preset(camera));
-            if settings.reduced_motion || (from - to).abs() < 0.5 {
+            if settings.ui.reduced_motion || (from - to).abs() < 0.5 {
                 format!("{} stays near {from:.0}°. The offset applies to all views.", camera.label())
             } else {
                 format!("{} widens from {from:.0}° to {to:.0}° with speed. The offset applies to all views.", camera.label())
             }
         }
         OptionId::Resolution if game.settings_preview => dimensions(ctx, game),
-        OptionId::Resolution if settings.resolution != Resolution::Automatic => {
+        OptionId::Resolution if settings.picture.resolution != Resolution::Automatic => {
             "This percentage scales both width and height. The interface stays at full size.".into()
         }
-        OptionId::Graphics => match settings.tier {
+        OptionId::Graphics => match settings.picture.tier {
             GraphicsTier::High => "The finest terrain and the highest limit for snow and lighting detail.",
             GraphicsTier::Medium => "Lighter terrain, snow and lighting. Distant shadows are still available.",
             GraphicsTier::Low => "Lightest terrain and snow. Distant shadows, soft shading and light shafts stay off.",
         }.into(),
-        OptionId::FrameRate if settings.vsync != Some(false) => {
+        OptionId::FrameRate if settings.window.vsync != Some(false) => {
             "VSync holds each frame for a whole number of refreshes. The targets vary by display.".into()
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        OptionId::ShareReports if game.no_unsaved => UNSAVED_NO.into(),
         _ => id.help().into(),
     }
 }
+
+/// While the old answer may still be in its file.
+#[cfg(not(target_arch = "wasm32"))]
+const UNSAVED_NO: &str = "Nothing is sent, but this choice could not be saved. Firn keeps trying. If it is still not saved when you quit, check this setting next time.";

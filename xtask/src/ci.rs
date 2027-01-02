@@ -12,24 +12,12 @@ pub fn run(_args: &[String]) -> Result<(), String> {
             "--locked",
             "--workspace",
             "--all-targets",
-            "--features",
-            "firn-app/rhythm",
             "--",
             "-D",
             "warnings",
         ],
     )?;
-    sh(
-        "cargo",
-        &[
-            "test",
-            "--locked",
-            "--workspace",
-            "--features",
-            "firn-app/rhythm",
-            "--quiet",
-        ],
-    )?;
+    sh("cargo", &["test", "--locked", "--workspace", "--quiet"])?;
     sh(
         "cargo",
         &[

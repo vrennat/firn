@@ -1,4 +1,4 @@
-//! Perspective map of the place chooser's terrain. The contour texture,
+//! Perspective map of the selected mountain. The contour texture,
 //! route ink and pointer all use the same triangles.
 use super::*;
 use egui::{Painter, TextureId, Vec2, vec2};
@@ -69,7 +69,7 @@ impl<'a> Projection<'a> {
         let stride = (g.across.min(g.rows()) / 48).max(1);
         for j in (0..g.rows()).step_by(stride).chain([g.rows() - 1]) {
             for i in (0..g.across).step_by(stride).chain([g.across - 1]) {
-                bounds.extend_with(view.at(model.raw_post(j * g.across + i)));
+                bounds.extend_with(view.at(model.post(j * g.across + i)));
             }
         }
         let scale = (room.width() / bounds.width()).min(room.height() / bounds.height())
@@ -151,7 +151,7 @@ impl<'a> Projection<'a> {
         let mesh = match cached {
             Some(old) if old.view == self.view && old.mesh.texture_id == texture => old.mesh,
             _ => {
-                let mesh = Arc::new(self.model.surface(&self.view, 1, Some(texture)));
+                let mesh = Arc::new(self.model.surface(&self.view, texture));
                 p.ctx().data_mut(|d| {
                     d.insert_temp(
                         key,
@@ -166,7 +166,7 @@ impl<'a> Projection<'a> {
         };
         self.model.paint_table_shadow(p, &self.view);
         p.add(Shape::Mesh(mesh));
-        self.model.paint_sides(p, &self.view, 1);
+        self.model.paint_sides(p, &self.view);
     }
 }
 
@@ -180,7 +180,7 @@ mod tests {
         let room = Rect::from_min_size(pos2(279., 22.), vec2(456., 448.));
         let mut samples = 0;
         let mut worst = 0_f64;
-        for name in ["alderhorn", "kiln", "sidetrack", crate::settings::TEST_HILL] {
+        for name in [firn_world::HOME, crate::settings::TEST_HILL] {
             let place = places().iter().find(|p| p.id == name).unwrap();
             let hill = place.relief.as_ref().unwrap();
             for (_, line) in &place.lines {

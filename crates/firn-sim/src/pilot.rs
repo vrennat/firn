@@ -229,7 +229,7 @@ pub fn ski(sim: &mut Sim, terrain: &dyn Terrain, pilot: &mut Pilot, seconds: f64
         }
         r.top_speed = fmax(r.top_speed, s.velocity().length());
         // Settling after being placed does not count.
-        want += (c.lean - want) * TICK / 0.3;
+        want += (c.lean() - want) * TICK / 0.3;
         if i < 200 {
             continue;
         }
@@ -239,7 +239,7 @@ pub fn ski(sim: &mut Sim, terrain: &dyn Terrain, pilot: &mut Pilot, seconds: f64
         r.light += f64::from(load < 0.1 * weight);
         r.rough += fabs(load - last) / weight;
         last = load;
-        r.skid += fmax(fabs(c.sense.skid - c.skid) - 0.05, 0.0);
+        r.skid += fmax(fabs(c.sense.skid - c.skid()) - 0.05, 0.0);
         r.strain += f64::from(c.effort > 0.99);
         let pitch = asin(clamp(s.pelvis.pose.up().dot(c.sense.heading), -1.0, 1.0));
         r.slouch += fmax(fabs(pitch - s.tune.bend[1]) - 0.15, 0.0);

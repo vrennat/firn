@@ -15,16 +15,11 @@ type Answer = (&'static str, &'static str, Option<PromptGlyph>);
 fn basics(session: &GameSession, device: InputDevice) -> Vec<Answer> {
     use PromptGlyph::*;
     let pad = device == InputDevice::Gamepad;
-    let trigger_turns = pad && session.settings.ski_controls == SkiControls::TriggerTurns;
     let expedition = session.expedition.is_some();
     let mut rows = vec![
         (
             "How do I stop?",
-            if trigger_turns {
-                "Brake to slow. To stop fast, push the left stick across and squeeze the trigger on that side."
-            } else {
-                "Braking alone only makes a wedge. Hold it and turn hard across the slope to stop fast."
-            },
+            "Braking alone only makes a wedge. Hold it and turn hard across the slope to stop fast.",
             Some(Slow),
         ),
         (
@@ -51,12 +46,12 @@ fn basics(session: &GameSession, device: InputDevice) -> Vec<Answer> {
         rows.extend([
             (
                 "How do I clear a leg?",
-                "Ski through at least three of the four gates, then reach the finish on your skis.",
+                "Pass at least 9 of the 12 gates, then reach the finish on your skis.",
                 None,
             ),
             (
                 "What if I fall?",
-                "A fall or a second missed gate ends the leg. Trying it again costs one recovery.",
+                "A fall or a fourth missed gate ends the leg. Trying again costs one recovery.",
                 None,
             ),
             (
@@ -69,7 +64,7 @@ fn basics(session: &GameSession, device: InputDevice) -> Vec<Answer> {
         rows.extend([
             (
                 "How do I score?",
-                "Link carves, slides and tricks up to ×5. Ride out 5 s to bank. Falls break the combo.",
+                "Link carves, hangtime, slides and tricks up to ×5. Ride 5 s to bank. Falls break the combo.",
                 None,
             ),
             (
@@ -128,107 +123,75 @@ pub(super) fn draw_controls(
     } else {
         "Hold to restart the run"
     };
-    let layout = session.settings.ski_controls;
-    let (rows, tip): (&[(PromptGlyph, &str)], &str) = match session.guide {
+    let layout = session.settings.controls.ski_controls;
+    const HAND: (PromptGlyph, &str) = (Grab, "Hold either bumper for Safety (key down)");
+    const PICK: (PromptGlyph, &str) = (Orbit, "Mute across, Tail down (keys left, right)");
+    const SHIFTY: (PromptGlyph, &str) = (Orbit, "Up for Truck Driver. Roll Safety for Shifty");
+    const APPROACH: (PromptGlyph, &str) = (Turn, "Steer before a rail to line up");
+    const STANCE: (PromptGlyph, &str) = (Turn, "Turn on a rail. Let go to hold the angle");
+    const EXIT: (PromptGlyph, &str) = (Pop, "Pop off a rail, box or table");
+    let (rows, tip): (&[(PromptGlyph, &str)], &str) = match session.menus.guide {
         Guide::Basics => (
             &[],
-            "Choose Classic, Trigger Turns, Two Feet or Carve in Settings under Controls.",
+            "Choose Classic or Advanced in Settings under Controls.",
         ),
-        Guide::Skiing if layout == SkiControls::Carve => (
+        Guide::Skiing if layout == SkiControls::Advanced => (
             &[
-                (Turn, "Steer"),
-                (Pressure, "Lean into the turn to carve tighter"),
+                (Turn, "Steer and carve"),
                 (Go, "Push off, then tuck for speed"),
-                (Slow, "Brake to slow down. Hold and turn hard to stop."),
+                (Shift, "Swing the skis sideways"),
+                (Slow, "Squeeze to brake harder"),
+                (HardStop, "Brake hard. Turn across to stop"),
                 (Pop, "Crouch, then flick up to pop"),
-                (Shift, "Shift your weight"),
                 (Switch, "Ski backwards or face forward again"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
-            "Carve   •   Steer with the left stick and squeeze the left trigger to tighten your turn.",
-        ),
-        Guide::Skiing if layout == SkiControls::TwoFeet => (
-            &[
-                (Turn, "Roll each ski with its stick"),
-                (Pop, "Crouch, then flick up to pop"),
-                (SkiLead, "Slide one ski ahead of the other"),
-                (Go, "Push off or tuck for speed"),
-                (Slow, "Brake, or tip both sticks inward for a wedge"),
-                (Switch, "Ski backwards or face forward again"),
-                (SetPin, "Set a restart pin"),
-                (HoldRestart, restart),
-            ],
-            "Two Feet   •   Tip both sticks to turn. The right trigger adds speed and the left brakes.",
-        ),
-        Guide::Skiing if layout == SkiControls::TriggerTurns => (
-            &[
-                (Turn, "Turn left or right"),
-                (Shift, "Pivot the skis with the left stick"),
-                (Slow, "Brake"),
-                (Go, "Push off"),
-                (Tuck, "Tuck for speed"),
-                (Pop, "Preload, then flick up or release Space to pop"),
-                (Switch, "Ski backwards or face forward again"),
-                (SetPin, "Set a restart pin"),
-                (HoldRestart, restart),
-            ],
-            "Trigger Turns   •   Right stick down tucks and preloads. To stop, pivot and squeeze the matching trigger.",
+            "Advanced   •   Hold the right stick sideways to slide. Squeeze the left trigger to dig in the edges.",
         ),
         Guide::Skiing => (
             &[
                 (Turn, "Steer and carve"),
                 (Go, "Push off, then tuck for speed"),
-                (Slow, "Wedge to slow down"),
+                (Slow, "Brake in a wedge"),
+                (Pop, "Crouch, then flick up to pop"),
                 (Switch, "Ski backwards or face forward again"),
-                (Shift, "Shift your weight"),
+                (Shift, "Shift your weight into or out of a turn"),
                 (Stand, "Stand tall"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
             "To stop quickly, brake and steer hard across the slope.",
         ),
-        Guide::Tricks if layout == SkiControls::Carve => (
+        Guide::Tricks if layout == SkiControls::Advanced => (
             &[
                 (Pop, "Crouch, then flick up or release the key to pop"),
-                (Spin, "Wind up at takeoff or turn in the air to spin"),
+                (Spin, "Push sideways to spin. Hold against it to reverse"),
                 (Flip, "Pull back or push forward in the air to flip"),
-                (Grab, "Reach left for mute or right for tail"),
-                (Grab, "Reach up for truck driver or down for safety"),
-                (Turn, "On a box, tap to angle or hold to spin"),
+                HAND,
+                PICK,
+                SHIFTY,
+                APPROACH,
+                STANCE,
+                EXIT,
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
-            "Carve   •   Release the left trigger to wind up. After a carve, center the left stick and push sideways early in the air.",
-        ),
-        Guide::Tricks if layout == SkiControls::TriggerTurns => (
-            &[
-                (Pop, "Preload, then flick up or release Space to pop"),
-                (Spin, "Spin left or right in the air"),
-                (
-                    Pressure,
-                    "Squeeze either trigger in the air to spin that way",
-                ),
-                (Flip, "Pull back or push forward in the air to flip"),
-                (Grab, "Grab in the air and release before landing"),
-                (Turn, "On a box, tap to angle or hold to spin"),
-                (Switch, "Land a 180 backwards, then turn forward"),
-            ],
-            "Trigger Turns   •   Release both triggers before a new squeeze. Spin or flip with the right stick and grab with the left.",
+            "Advanced   •   Let go of the brake before the lip. To spin, push sideways as you pop or in the air.",
         ),
         Guide::Tricks => (
             &[
                 (Pop, "Crouch, then flick up or release the key to pop"),
-                (Spin, "Hold at takeoff to spin"),
+                (Spin, "Push sideways to spin. Hold against it to reverse"),
                 (Flip, "Pull back or push forward in the air to flip"),
-                (Grab, "Grab in the air and release before landing"),
-                (Turn, "On a box, tap to angle or hold to spin"),
+                HAND,
+                PICK,
+                SHIFTY,
+                APPROACH,
+                STANCE,
+                EXIT,
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
-            if layout == SkiControls::Classic {
-                "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip."
-            } else {
-                "Hold the left stick sideways at takeoff to spin. Reach with the right stick to grab."
-            },
+            "Wind up sideways in a crouch, then pop at the lip. On a short hop, let go on cue to land backwards.",
         ),
         Guide::Camera => (
             &[
@@ -246,9 +209,11 @@ pub(super) fn draw_controls(
                 (Pause, "Pause"),
             ],
             if cfg!(target_arch = "wasm32") {
-                "Preview your starting view in Camera settings. Replay includes all six views."
+                "Preview your starting view in Camera settings. Replay includes all five views."
+            } else if cfg!(any(windows, target_os = "macos")) {
+                "Replay has five cameras. Save run writes an MP4 with ski sounds to Pictures/Firn."
             } else {
-                "Replay includes all six cameras. Save clip writes a silent MP4 to Pictures/Firn."
+                "Replay has five cameras. Save run writes a silent MP4 to Pictures/Firn."
             },
         ),
     };
@@ -259,8 +224,14 @@ pub(super) fn draw_controls(
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for page in Guide::ALL {
-                    if tab_button(ui, theme, page_name(page), session.guide == page, scale)
-                        .clicked()
+                    if tab_button(
+                        ui,
+                        theme,
+                        page_name(page),
+                        session.menus.guide == page,
+                        scale,
+                    )
+                    .clicked()
                     {
                         cmd = UiCommand::SelectGuide(page);
                     }
@@ -269,12 +240,21 @@ pub(super) fn draw_controls(
         });
 
     let style = session.pad_style();
-    if session.guide == Guide::Basics {
+    if session.menus.guide == Guide::Basics {
         paint_basics(&bg, theme, session, device, panel, scale);
     } else {
         paint_bindings(&bg, theme, session, device, panel, rows, scale);
     }
 
+    if session.menus.guide == Guide::Tricks {
+        bg.text(
+            pos2(left, panel.bottom() - 46. * scale),
+            Align2::LEFT_CENTER,
+            "Hold hard to slide off the side. A box gives you more time to turn.",
+            FontId::proportional(14. * scale),
+            theme.text_muted(),
+        );
+    }
     bg.text(
         pos2(left, panel.bottom() - 28. * scale),
         Align2::LEFT_CENTER,
@@ -313,7 +293,6 @@ fn paint_basics(
     let left = panel.left() + 26. * scale;
     let right = panel.right() - 26. * scale;
     let answer = left + (right - left) * 0.26;
-    // Two sticks in a chord are the widest control on this page.
     let key = right - 128. * scale;
     let top = panel.top() + 108. * scale;
     let row_h = ((panel.bottom() - top - 50. * scale) / rows.len() as f32).min(54. * scale);
@@ -340,7 +319,7 @@ fn paint_basics(
             theme.text_muted(),
         );
         if let Some(glyph) = glyph {
-            let glyph = glyph.skiing(session.settings.ski_controls, device);
+            let glyph = glyph.skiing(session.settings.controls.ski_controls, device);
             let style = session.pad_style();
             paint_badge(bg, theme, pos2(key, cy), glyph, device, style, scale);
         }
@@ -358,7 +337,7 @@ fn paint_bindings(
 ) {
     let left = panel.left() + 26. * scale;
     let width = panel.width() - 52. * scale;
-    let layout = session.settings.ski_controls;
+    let layout = session.settings.controls.ski_controls;
     let top = panel.top() + 126. * scale;
     let row_h = ((panel.bottom() - top - 74. * scale) / rows.len() as f32).min(50. * scale);
     let cols = [left + width * 0.51, left + width * 0.76];
@@ -416,18 +395,13 @@ fn basics_fit_every_layout_and_device_on_small_and_large_screens() {
     use InputDevice::{Gamepad, KeyboardMouse};
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
     game.settings.progress.mode = Mode::Earn;
-    game.settings.ui_size = UiSize::Large;
-    game.guide = Guide::Basics;
+    game.settings.ui.ui_size = UiSize::Large;
+    game.menus.guide = Guide::Basics;
     game.transition_t = 1.;
     for expedition in [false, true] {
         game.expedition = expedition.then(|| Expedition::new(7, SkiPreset::AllMountain));
-        for layout in [
-            SkiControls::Classic,
-            SkiControls::TriggerTurns,
-            SkiControls::TwoFeet,
-            SkiControls::Carve,
-        ] {
-            game.settings.ski_controls = layout;
+        for layout in [SkiControls::Classic, SkiControls::Advanced] {
+            game.settings.controls.ski_controls = layout;
             for (device, pad) in [
                 (KeyboardMouse, PadStyle::Xbox),
                 (Gamepad, PadStyle::Xbox),
@@ -469,50 +443,10 @@ fn basics_fit_every_layout_and_device_on_small_and_large_screens() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn trigger_turns_explains_both_sticks_and_fresh_trigger_spins_on_small_screens() {
+fn help_pairs_the_advanced_buttons_and_shows_the_grab_stick() {
+    use SkiControls::{Advanced, Classic};
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    game.settings.ski_controls = SkiControls::TriggerTurns;
-    game.settings.ui_size = crate::settings::UiSize::Large;
-    game.transition_t = 1.;
-    let ctx = egui::Context::default();
-    let size = vec2(800., 450.);
-    for (page, phrases) in [
-        (
-            Guide::Skiing,
-            ["left stick", "tucks and preloads", "matching trigger"],
-        ),
-        (
-            Guide::Tricks,
-            [
-                "Release both triggers",
-                "spin that way",
-                "grab with the left",
-            ],
-        ),
-    ] {
-        game.guide = page;
-        let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
-            draw_controls(ctx, theme, g, InputDevice::Gamepad, scale)
-        });
-        for phrase in phrases {
-            let (_, bounds) = labels
-                .iter()
-                .find(|(text, _)| text.contains(phrase))
-                .unwrap_or_else(|| panic!("missing {phrase}"));
-            assert!(
-                Rect::from_min_size(Pos2::ZERO, size).contains_rect(*bounds),
-                "{phrase} {bounds:?}"
-            );
-        }
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn carve_help_pairs_the_trigger_and_brake_and_names_the_grabs() {
-    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    game.settings.ski_controls = SkiControls::Carve;
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     game.transition_t = 1.;
     let size = vec2(800., 450.);
     for (style, trigger, brake) in [
@@ -521,14 +455,30 @@ fn carve_help_pairs_the_trigger_and_brake_and_names_the_grabs() {
     ] {
         game.set_controller(Some("Pad"), style);
         let ctx = egui::Context::default();
-        for guide in [Guide::Skiing, Guide::Tricks] {
-            game.guide = guide;
+        for (layout, guide) in [
+            (Advanced, Guide::Skiing),
+            (Classic, Guide::Skiing),
+            (Advanced, Guide::Tricks),
+            (Classic, Guide::Tricks),
+        ] {
+            game.settings.controls.ski_controls = layout;
+            game.menus.guide = guide;
             let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
                 draw_controls(ctx, theme, g, InputDevice::Gamepad, scale)
             });
-            let rect = |phrase: &str| labels.iter().find(|(s, _)| s.contains(phrase)).unwrap().1;
+            let rect = |phrase: &str| {
+                labels
+                    .iter()
+                    .find(|(s, _)| s.contains(phrase))
+                    .unwrap_or_else(|| panic!("{layout:?} missing {phrase}"))
+                    .1
+            };
             if guide == Guide::Skiing {
-                for (action, button) in [("Lean into", trigger), ("Brake to slow", brake)] {
+                let buttons = match layout {
+                    Advanced => &[("Squeeze to brake", trigger), ("Brake hard.", brake)][..],
+                    Classic => &[("Brake in a wedge", trigger)][..],
+                };
+                for &(action, button) in buttons {
                     let (row, glyph) = (rect(action), rect(button));
                     assert!(
                         row.right() < glyph.left()
@@ -536,7 +486,40 @@ fn carve_help_pairs_the_trigger_and_brake_and_names_the_grabs() {
                     );
                 }
             } else {
-                assert!(rect("mute").bottom() < rect("truck driver").top());
+                {
+                    let spin = rect("Hold against it to reverse");
+                    let flip = rect("Pull back or push forward");
+                    assert!(rect("Crouch, then flick").bottom() < spin.top());
+                    assert!(spin.bottom() < flip.top());
+                    assert!(flip.bottom() < rect("either bumper for Safety").top());
+                }
+                let across = rect("either bumper for Safety");
+                let vertical = rect("Mute across, Tail down");
+                let shifty = rect("Roll Safety for Shifty");
+                let entry = rect("before a rail to line up");
+                let stance = rect("Let go to hold the angle");
+                let exit = rect("Pop off a rail");
+                let defaults = rect("Hold hard to slide off the side");
+                assert!(shifty.bottom() < entry.top() && entry.bottom() < stance.top());
+                assert!(stance.bottom() < exit.top());
+                assert!(rect("Land a 180").bottom() < defaults.top());
+                for row in [entry, stance, exit, defaults] {
+                    for (_, other) in &labels {
+                        assert!(row == *other || !row.shrink(0.5).intersects(*other));
+                    }
+                }
+                assert!(across.bottom() < vertical.top());
+                assert!(vertical.bottom() < shifty.top());
+                for name in [if style == PadStyle::Xbox { "LB" } else { "L1" }, brake] {
+                    assert!(labels.iter().any(|(text, glyph)| text == name
+                        && across.right() < glyph.left()
+                        && (across.center().y - glyph.center().y).abs() < 2.));
+                }
+                for row in [vertical, shifty] {
+                    assert!(labels.iter().any(|(text, glyph)| text == "R"
+                        && row.right() < glyph.left()
+                        && (row.center().y - glyph.center().y).abs() < 2.));
+                }
             }
             for (text, bounds) in labels {
                 assert!(
@@ -552,8 +535,8 @@ fn carve_help_pairs_the_trigger_and_brake_and_names_the_grabs() {
 #[test]
 fn look_behind_help_pairs_the_correct_buttons_on_a_small_screen() {
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    game.settings.ui_size = crate::settings::UiSize::Large;
-    game.guide = Guide::Camera;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
+    game.menus.guide = Guide::Camera;
     game.transition_t = 1.;
     let size = vec2(800., 450.);
     for (style, button) in [(PadStyle::Xbox, "RS"), (PadStyle::PlayStation, "R3")] {
@@ -572,4 +555,26 @@ fn look_behind_help_pairs_the_correct_buttons_on_a_small_screen() {
             assert!((badge.center().y - row.center().y).abs() < 2.);
         }
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn camera_help_describes_the_platforms_clip_audio() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
+    game.menus.guide = Guide::Camera;
+    game.transition_t = 1.;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+        draw_controls(ctx, theme, g, InputDevice::KeyboardMouse, scale)
+    });
+    let (tip, bounds) = labels
+        .iter()
+        .find(|(text, _)| text.contains("Pictures/Firn"))
+        .expect("desktop clip destination");
+    assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(*bounds));
+    let audio = cfg!(any(windows, target_os = "macos"));
+    assert_eq!(tip.contains("ski sounds"), audio);
+    assert_eq!(tip.contains("silent"), !audio);
 }

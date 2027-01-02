@@ -1,6 +1,6 @@
 //! Expedition stops share the shell's type, focus and input conventions.
 use super::*;
-use crate::game::expedition::{Expedition, LEGS, Outcome, Phase, REQUIRED};
+use crate::game::expedition::{Expedition, GATES, LEGS, Outcome, Phase, REQUIRED};
 
 pub(super) fn draw(
     ctx: &egui::Context,
@@ -99,21 +99,21 @@ pub(super) fn draw(
         );
     }
     let x = 276.;
-    let units = session.settings.units;
+    let units = session.settings.ui.units;
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
     let gate_line = format!(
-        "Ski through 3 of 4 gates, {} wide. Finish on your skis.",
+        "Pass at least {REQUIRED} of {GATES} gates, {} wide. Finish on your skis.",
         units.height_text(e.gate_half_width() * 2.)
     );
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",
         Phase::Recover if e.outcome == Some(Outcome::Missed) => {
-            "Two gates missed. Ski through at least three pairs of flags."
+            "Four gates missed. You can miss up to three on each descent."
         }
         Phase::Recover => "A crash ends the attempt. Retry the same route and skis.",
         Phase::Won => "All six descents complete. You made it to the valley.",
         Phase::Lost if e.outcome == Some(Outcome::Missed) => {
-            "Missed two gates with no recoveries left."
+            "Missed four gates with no recoveries left."
         }
         Phase::Lost => "Out of recoveries. Your next expedition starts at the summit.",
         _ => gate_line.as_str(),
@@ -218,18 +218,18 @@ pub(super) fn hud(
                     );
                 let gate = e.gate_number();
                 let label = if u < 0. {
-                    format!("< Gate {gate}")
+                    format!("< Gate {gate} of {GATES}")
                 } else if u > 1. {
-                    format!("Gate {gate} >")
+                    format!("Gate {gate} of {GATES} >")
                 } else {
-                    format!("Gate {gate}")
+                    format!("Gate {gate} of {GATES}")
                 };
                 paint_world_beacon(
                     bg.ctx(),
                     theme,
                     point,
                     &label,
-                    &session.settings.units.distance_text(distance),
+                    &session.settings.ui.units.distance_text(distance),
                     theme.accent(),
                     scale,
                 );
@@ -261,7 +261,7 @@ pub(super) fn hud(
                     theme,
                     point,
                     label,
-                    &session.settings.units.distance_text(distance),
+                    &session.settings.ui.units.distance_text(distance),
                     theme.accent_warm(),
                     scale,
                 );
@@ -272,16 +272,16 @@ pub(super) fn hud(
     let card = Rect::from_min_size(pos, vec2(302., 72.) * scale);
     bg.rect_filled(card, 7., theme.panel_bg());
     let z = session.last_snapshot.com.z;
-    let remaining = session.settings.units.distance_text(e.remaining(z));
+    let remaining = session.settings.ui.units.distance_text(e.remaining(z));
     let status = match e.outcome {
         Some(Outcome::Fall) => "Fall".into(),
-        Some(Outcome::Missed) => "Missed two gates".into(),
+        Some(Outcome::Missed) => "Missed four gates".into(),
+        Some(Outcome::Clear) if e.tumbled => "Finished, the hard way".into(),
         Some(Outcome::Clear) if e.cleared + 1 == LEGS => "Valley reached".into(),
         Some(Outcome::Clear) => "Descent cleared".into(),
         None => format!(
-            "{remaining} left   •   {}/{} gates   •   {} {}",
-            e.passed.min(REQUIRED),
-            REQUIRED,
+            "{remaining} left   •   {}/{GATES} gates   •   {} {}",
+            e.passed,
             e.recoveries,
             if e.recoveries == 1 {
                 "retry"
@@ -290,6 +290,20 @@ pub(super) fn hud(
             },
         ),
     };
+    if e.outcome.is_none() {
+        let goal = match REQUIRED.saturating_sub(e.passed) {
+            0 if e.next_gate().is_none() => "Finish on skis".into(),
+            0 => "Gate goal met".into(),
+            n => format!("{n} more needed"),
+        };
+        bg.text(
+            card.right_top() + vec2(-16., 18.) * scale,
+            Align2::RIGHT_CENTER,
+            goal,
+            FontId::proportional(14. * scale),
+            theme.accent_warm(),
+        );
+    }
     for (y, label, c) in [
         (
             18.,
@@ -312,5 +326,44 @@ pub(super) fn hud(
             [start, start + vec2(270. * fraction, 0.) * scale],
             Stroke::new(3. * scale, color),
         );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn expedition_shows_the_tally_beyond_the_target() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    let ctx = egui::Context::default();
+    let mut trip = Expedition::new(389255672, game.settings.ski);
+    trip.phase = Phase::Riding;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
+    for (passed, next, hint) in [
+        (8, 10, "1 more needed"),
+        (9, 10, "Gate goal met"),
+        (11, 11, "Gate goal met"),
+        (12, 12, "Finish on skis"),
+    ] {
+        trip.passed = passed;
+        trip.next = next;
+        let (labels, _) = painted_by(
+            &ctx,
+            &mut game,
+            vec2(800., 450.),
+            vec![],
+            |ctx, theme, game, scale| {
+                hud(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    theme,
+                    game,
+                    &trip,
+                    scale,
+                );
+                UiCommand::None
+            },
+        );
+        let count = format!("{passed}/12 gates");
+        assert!(labels.iter().any(|(s, _)| s.contains(&count)), "{labels:?}");
+        let rect = |text: &str| labels.iter().find(|(s, _)| s.contains(text)).unwrap().1;
+        assert!(rect(trip.line_name()).right() < rect(hint).left());
     }
 }

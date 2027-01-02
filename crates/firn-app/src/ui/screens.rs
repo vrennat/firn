@@ -7,24 +7,38 @@ mod expedition;
 mod help;
 mod hud;
 mod map;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use map::prepare_chart;
+mod name;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod navigation;
 mod overview;
 mod photo;
-mod places;
 mod playback;
 mod race;
+mod seafarer;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use seafarer::cover as seafarer_cover;
+#[cfg(not(target_arch = "wasm32"))]
+mod reports;
 mod settings;
+#[cfg(not(target_arch = "wasm32"))]
+mod sharing;
 mod together;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 mod wardrobe;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use hud::{
+    corner::{on_snow, speed_value},
+    technique::landing::combo as trick_name,
+};
 
 use crate::{
     camera::Mode as CamMode,
     controls::InputDevice,
-    game::{
-        Confirm, GameSession, MenuItem, OverviewTab, PlacesTab, Screen, Tone, UiCommand,
-        trail::Trail,
-    },
+    game::{Confirm, GameSession, MenuItem, OverviewTab, Screen, Tone, UiCommand},
     replay::ShotKind,
     settings::{HudMode, TimeOfDay},
     ui::{
@@ -48,6 +62,20 @@ pub fn draw_screen(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    #[cfg(not(target_arch = "wasm32"))]
+    if session.archive.is_some() {
+        return reports::draw(ctx, theme, session, device, scale);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if session.asks_to_share() {
+        return sharing::draw(ctx, theme, session, device, scale);
+    }
+    if session.name_editor.is_some() {
+        if !session.note_open {
+            name::draw(ctx, theme, session, device, scale);
+        }
+        return UiCommand::None;
+    }
     if session.photo.is_some() {
         let command = photo::draw(ctx, theme, session, device, scale);
         paint_toast(ctx, theme, session, scale);
@@ -59,16 +87,9 @@ pub fn draw_screen(
         Screen::Expedition => expedition::draw(ctx, theme, session, device, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
         Screen::Together => together::draw(ctx, theme, session, device, scale),
-        Screen::Places => places::draw_places(
-            ctx,
-            theme,
-            session,
-            crate::game::places::places(),
-            device,
-            scale,
-        ),
         Screen::Overview => overview::draw_overview(ctx, theme, session, device, scale),
         Screen::Skiing => hud::draw_skiing(ctx, theme, session, device, scale),
+        Screen::MountainMap if !session.covers_run() => UiCommand::None,
         Screen::MountainMap => map::draw(ctx, theme, session, device, scale),
         Screen::Replay => playback::draw_replay(ctx, theme, session, device, scale),
         Screen::Pause => draw_pause(ctx, theme, session, device, scale),
@@ -84,12 +105,26 @@ pub fn draw_screen(
         paint_toast(ctx, theme, session, scale);
     }
     let mut top = paint_version(ctx, theme, session, scale);
-    if session.settings.show_fps
+    if session.settings.ui.show_fps
         && (!matches!(session.screen, Screen::Settings { .. }) || session.settings_preview)
     {
         top = paint_fps(ctx, theme, session, scale, top);
     }
     company::paint(ctx, theme, session, scale, top);
+    let fade = session.lift_fade().max(session.water_fade());
+    if fade > 0. {
+        let night = session
+            .ride
+            .public_light(session.last_snapshot.time)
+            .map_or(f32::from(session.render_cfg.night), |(_, night)| night);
+        let tint = |day: f32, dark: f32| (day + night * (dark - day)).round() as u8;
+        let shade = Color32::from_rgb(tint(171., 66.), tint(193., 86.), tint(213., 111.));
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("lift_fade"),
+        ));
+        p.rect_filled(ctx.content_rect(), 0., shade.gamma_multiply(fade));
+    }
     match session.confirm {
         Some(confirm) => confirm::draw_confirm(ctx, theme, session, confirm, device, scale),
         None => below,
@@ -104,7 +139,7 @@ pub(super) fn paint_version(
     session: &GameSession,
     scale: f32,
 ) -> f32 {
-    if session.settings.build_label_menus_only
+    if session.settings.ui.build_label_menus_only
         && matches!(session.screen, Screen::Skiing | Screen::Replay)
         && !session.note_open
         && session.confirm.is_none()
@@ -154,27 +189,26 @@ fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scal
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
+/// The longest that each line of the frame statistics gets, and its size.
+const FPS_LONGEST: [(&str, f32); 2] = [
+    ("000 FPS  ·  Target 000", 13.),
+    ("Scale 100%  ·  Display limit", 11.),
+];
+
 /// Keep the overlay narrow enough to stay clear of the line ahead.
 fn fps_lines(session: &GameSession) -> (String, Option<String>) {
-    let fps = format!("{:.0} FPS", session.fps);
+    let fps = format!("{:>3.0} FPS", session.fps);
     #[cfg(not(target_arch = "wasm32"))]
-    if !session.settings.fps_only
+    if !session.settings.ui.fps_only
         && let Some(p) = &session.pacing
     {
-        let unlimited = !p.goal.sync && p.goal.limit == crate::settings::FrameRate::Unlimited;
         let target = p.goal.period().recip();
-        let first = if unlimited {
-            format!("{fps}  ·  Unlimited")
-        } else {
-            format!("{fps}  ·  Target {target:.0}")
-        };
-        let mut second = format!("Scale {:.0}%", p.size * 100.0);
+        let first = format!("{fps}  ·  Target {target:.0}");
+        let mut second = format!("Scale {:>3.0}%", p.size * 100.0);
         // A player-chosen scale below 100% says nothing about GPU load
         // when the target is being met.
         if let Some(who) = p.held_by
-            && (session.render_cfg.dynamic
-                || unlimited
-                || f64::from(session.fps).round() < target.round())
+            && (session.render_cfg.dynamic || f64::from(session.fps).round() < target.round())
         {
             second += match who {
                 "graphics chip" => "  ·  GPU limit",
@@ -205,9 +239,17 @@ fn paint_fps(
     let mut lines = vec![line(rate, 13., theme.text_primary())];
     lines.extend(details.map(|text| line(text, 11., theme.text_muted())));
     let screen = ctx.content_rect();
-    let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
+    let mut size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
         vec2(all.x.max(l.size().x), all.y + l.size().y)
     });
+    if lines.len() > 1 {
+        // The panel keeps its width while what it says changes.
+        for (longest, points) in FPS_LONGEST {
+            size.x = size
+                .x
+                .max(line(longest.into(), points, Color32::WHITE).size().x);
+        }
+    }
     let left = session.screen == Screen::Skiing
         && session.expedition.is_none()
         && session.camera.mode != CamMode::Scout;
@@ -433,11 +475,22 @@ fn draw_loading(
 /// The left edge must carry small text even on a sunlit slope. Fade to
 /// the untouched scene before the skier, including in a short window.
 fn paint_left_scrim(ctx: &egui::Context, id: &'static str, width: f32) -> (Rect, egui::Painter) {
+    fading_left_scrim(ctx, id, width, 1.)
+}
+
+/// What is painted on it afterwards is as faint as the shade itself.
+fn fading_left_scrim(
+    ctx: &egui::Context,
+    id: &'static str,
+    width: f32,
+    opacity: f32,
+) -> (Rect, egui::Painter) {
     let screen = ctx.content_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(
+    let mut painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::unique(id),
     ));
+    painter.set_opacity(opacity);
     let mut shade = egui::Mesh::default();
     for (i, (t, a)) in [
         (0., 247),
@@ -477,7 +530,6 @@ fn draw_title(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     if session.afterglow_open {
         return UiCommand::None;
     }
@@ -493,7 +545,7 @@ fn draw_title(
     let x = left + 15. * scale;
     let s = scale.min(screen.height() / 720.);
     let logo_h = 52. * s;
-    let top = screen.top() + 48. * s;
+    let top = screen.top() + 28. * s;
     paint_italic_wordmark(
         &bg,
         pos2(x, top),
@@ -503,8 +555,17 @@ fn draw_title(
         Color32::TRANSPARENT,
     );
 
+    let credit = bg.text(
+        pos2(x, top + logo_h + 11. * s),
+        Align2::LEFT_TOP,
+        "Music by",
+        FontId::proportional(18. * s),
+        theme.accent(),
+    );
+    seafarer::wordmark(&bg, credit, s, theme.accent());
+
     let mut cmd = UiCommand::None;
-    let mut menu_top = top + logo_h + 27. * s;
+    let mut menu_top = credit.bottom() + 15. * s;
     if let Some(err) = session.load_error() {
         let note = bg.layout(
             err.to_owned(),
@@ -534,6 +595,7 @@ fn draw_title(
             .map_or("Test Hill", |m| m.name.as_str());
         let run = &session.drop_infos[session
             .settings
+            .run
             .drop_index
             .min(session.drop_infos.len() - 1)];
         let location = if run.is_test_hill {
@@ -568,7 +630,7 @@ fn draw_title(
         .position(|item| item.command == UiCommand::OpenControls)
         .unwrap();
     let room = screen.bottom() - 114. * scale - menu_top;
-    let mut focus = session.title_focus;
+    let mut focus = session.menus.title_focus;
     egui::Area::new(egui::Id::unique("title_menu_area"))
         .fade_in(false)
         .fixed_pos(pos2(left, menu_top))
@@ -623,7 +685,11 @@ fn draw_title(
             }
         });
     if session.confirm.is_none() {
-        session.title_focus = focus;
+        session.menus.title_focus = focus;
+        #[cfg(not(target_arch = "wasm32"))]
+        if cmd == UiCommand::None {
+            cmd = update::draw(ctx, theme, session, device, scale);
+        }
     }
     let mut prompts = vec![
         (PromptGlyph::Navigate, "Choose"),
@@ -646,6 +712,11 @@ fn draw_title(
     cmd
 }
 
+/// Keep the run stats and the optional soundtrack above them on the same grid.
+pub(crate) fn pause_scale(screen: Rect, scale: f32) -> f32 {
+    scale.min(screen.height() / 540.).min(screen.width() / 900.)
+}
+
 fn draw_pause(
     ctx: &egui::Context,
     theme: &UiTheme,
@@ -653,15 +724,20 @@ fn draw_pause(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    if session.afterglow_open {
+        return UiCommand::None;
+    }
     let screen = ctx.content_rect();
-    let scale = scale.min(screen.height() / 540.).min(screen.width() / 900.);
+    let scale = pause_scale(screen, scale);
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    let (panel, bg) = paint_left_scrim(
+    let shown = session.results.as_ref().map_or(1., |r| r.shown());
+    let (panel, bg) = fading_left_scrim(
         ctx,
         "pause_scrim",
         (407. * scale).min(screen.width() * 0.45),
+        shown,
     );
 
     let card_w = (340.0 * scale).min(panel.width() - 72.0 * scale);
@@ -670,7 +746,11 @@ fn draw_pause(
     bg.text(
         pos2(left_x + 15. * scale, top_y),
         Align2::LEFT_TOP,
-        if session.on_ridge() {
+        if session.choosing_replay() {
+            "Watch replay"
+        } else if session.results.is_some() {
+            "Song finished"
+        } else if session.on_ridge() {
             "Afterglow"
         } else {
             "Paused"
@@ -680,13 +760,14 @@ fn draw_pause(
     );
 
     let items = session.pause_items();
-    let mut focus = session.pause_focus;
+    let mut focus = session.menus.pause_focus;
     let menu_top = top_y + 74.0 * scale;
     let room = screen.bottom() - 66.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
+            ui.set_opacity(shown);
             if session.confirm.is_some() {
                 ui.disable();
             }
@@ -701,15 +782,37 @@ fn draw_pause(
             );
         });
     if session.confirm.is_none() {
-        session.pause_focus = focus;
+        session.menus.pause_focus = focus;
     }
 
-    if !session.on_ridge() {
+    if let Some(results) = &session.results {
+        super::results::paint(&bg, theme, results, screen, scale);
+    } else if !session.on_ridge() && !session.choosing_replay() {
         paint_run_card(&bg, theme, session, screen, scale);
     }
 
     if session.confirm.is_some() {
         return cmd;
+    }
+    // The prompts come last, when a press counts.
+    if session.results.as_ref().is_some_and(|r| !r.ready()) {
+        return UiCommand::None;
+    }
+    let settled = session.results.as_ref().is_none_or(|r| r.settled());
+    if let Some(results) = &mut session.results
+        && results.countdown.is_some()
+    {
+        // The menu hears the mapped buttons. Any other key and a click stop it too.
+        if ctx.input(|i| {
+            let key = |e: &egui::Event| matches!(e, egui::Event::Key { pressed: true, .. });
+            i.pointer.any_pressed() || i.events.iter().any(key)
+        }) {
+            results.countdown = None;
+        }
+        let stop = [(PromptGlyph::Back, "Stop the countdown", UiCommand::None)];
+        let style = session.pad_style();
+        action_bar(ctx, theme, device, style, &stop, scale * 0.875);
+        return UiCommand::None;
     }
     let mut prompts = vec![
         (PromptGlyph::Navigate, "Choose", UiCommand::None),
@@ -720,7 +823,21 @@ fn draw_pause(
     }
     #[cfg(not(target_arch = "wasm32"))]
     prompts.push((PromptGlyph::Feedback, "Feedback", UiCommand::None));
-    prompts.push((PromptGlyph::Back, "Resume", UiCommand::Resume));
+    prompts.push((
+        PromptGlyph::Back,
+        if session.choosing_replay() {
+            "Back"
+        } else if session.results.is_some() {
+            "Main menu"
+        } else {
+            "Resume"
+        },
+        if session.choosing_replay() {
+            UiCommand::Back
+        } else {
+            UiCommand::Resume
+        },
+    ));
     let shortcut = action_bar(
         ctx,
         theme,
@@ -729,7 +846,9 @@ fn draw_pause(
         &prompts,
         scale * 0.875,
     );
-    if shortcut != UiCommand::None {
+    if !settled {
+        UiCommand::None
+    } else if shortcut != UiCommand::None {
         shortcut
     } else {
         cmd
@@ -758,7 +877,7 @@ fn paint_run_card(
         || {
             session
                 .drop_infos
-                .get(session.settings.drop_index)
+                .get(session.settings.run.drop_index)
                 .map_or("", |d| d.name.as_str())
         },
         |e| e.line_name(),
@@ -777,18 +896,18 @@ fn paint_run_card(
         FontId::proportional(13.5 * scale),
         theme.accent(),
     );
-    let stats = session.stats;
-    let units = session.settings.units;
+    let stats = session.segment.stats;
+    let units = session.settings.ui.units;
     let seconds = stats.time as u64;
     for (i, (label, value)) in [
         ("Time", format!("{}:{:02}", seconds / 60, seconds % 60)),
         ("Top speed", units.speed_text(stats.top_speed)),
         ("Vertical", units.height_text(stats.vertical)),
         ("Distance", units.distance_text(stats.distance)),
-        ("Banked score", session.score.banked.to_string()),
-        ("Best combo", session.score.best.to_string()),
-        ("Technique", session.score.technique.to_string()),
-        ("Tricks & rails", session.score.freestyle.to_string()),
+        ("Banked score", session.segment.score.banked.to_string()),
+        ("Best combo", session.segment.score.best.to_string()),
+        ("Technique", session.segment.score.technique.to_string()),
+        ("Freestyle", session.segment.score.freestyle.to_string()),
     ]
     .into_iter()
     .enumerate()
@@ -894,7 +1013,7 @@ fn paint_world_beacon(
 
 /// Runs one frame and returns every text painted, with its area.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-fn painted(
+pub(crate) fn painted(
     ctx: &egui::Context,
     session: &mut GameSession,
     size: egui::Vec2,
@@ -922,7 +1041,7 @@ fn painted_by(
             ..Default::default()
         },
         |ctx| {
-            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui.ui_size);
             theme.apply_to_ctx(ctx, scale);
             cmd = draw(ctx, &theme, session, scale);
         },
@@ -998,16 +1117,16 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
         click_at(&ctx, &mut session, size, at),
         UiCommand::OpenSettings
     );
-    let hovered = session.pause_focus;
+    let hovered = session.menus.pause_focus;
     assert_eq!(
         session.pause_items()[hovered].command,
         UiCommand::OpenSettings
     );
 
     // A resting pointer leaves the focus to the keyboard and pad.
-    session.pause_focus = 0;
+    session.menus.pause_focus = 0;
     painted(&ctx, &mut session, size, vec![]);
-    assert_eq!(session.pause_focus, 0);
+    assert_eq!(session.menus.pause_focus, 0);
 
     session.confirm = Some(Confirm::ClearTracks);
     painted(&ctx, &mut session, size, vec![]);

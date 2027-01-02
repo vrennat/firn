@@ -3,31 +3,24 @@ use firn_sim::{
     terrain::Terrain,
     weather::{BasePack, WeatherPreset},
 };
-use firn_world::{Mountain, TARGETS, World, mountains, stats::Targets};
+use firn_world::World;
 use glam::{DVec3, Vec3};
-use std::{fs, hint::black_box, path::Path, sync::Arc, time::Instant};
+use std::{fs, hint::black_box, path::Path, time::Instant};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+/// Builds the mountain, measures it and draws it into `evidence/<place>`.
 pub fn run(args: &[String]) -> std::result::Result<(), String> {
-    let find = |id: &String| firn_world::mountain(id).ok_or_else(|| format!("no place {id}"));
-    let chosen: Vec<_> = match args {
-        [] => vec![&mountains()[0]],
-        [all] if all == "all" => mountains().iter().collect(),
-        ids => ids
-            .iter()
-            .map(find)
-            .collect::<std::result::Result<_, _>>()?,
+    let mountain = match args {
+        [] => firn_world::home(),
+        [id] => firn_world::mountain(id).ok_or_else(|| format!("unknown mountain {id}"))?,
+        _ => return Err("usage: cargo xtask world [place]".into()),
     };
-    (chosen.into_iter()).try_for_each(|m| build(m).map_err(|e| e.to_string()))
+    build(mountain).map_err(|e| e.to_string())
 }
-/// Builds a place, measures it and draws it into `evidence/<id>`.
-fn build(mountain: &Arc<Mountain>) -> Result<()> {
+fn build(mountain: &std::sync::Arc<firn_world::Mountain>) -> Result<()> {
     let out = &Path::new("evidence").join(&mountain.id);
     let saved = format!("cache/{}.bin", mountain.id);
     fs::create_dir_all("cache")?;
     fs::create_dir_all(out)?;
-    let targets: Targets = ron::from_str(
-        &fs::read_to_string("data/terrain_targets.ron").unwrap_or_else(|_| TARGETS.into()),
-    )?;
     let start = Instant::now();
     let mut w = World::build(mountain)?;
     let cache = w.to_bytes();
@@ -52,11 +45,6 @@ fn build(mountain: &Arc<Mountain>) -> Result<()> {
             return Err("cache mismatch".into());
         }
     }
-    let stats = w.statistics();
-    println!(
-        "ground {stats:?}, normalized errors {:?}",
-        targets.error(stats).values()
-    );
     let min = w.ground().iter().copied().fold(f32::MAX, f32::min);
     let max = w.ground().iter().copied().fold(f32::MIN, f32::max);
     println!(
@@ -68,15 +56,12 @@ fn build(mountain: &Arc<Mountain>) -> Result<()> {
         out.join("summary.txt"),
         format!(
             "{}, elevation {min:.1} to {max:.1} m, {} trees and {} rocks.\n\
-         Orange marks the piste and yellow marks the cat track. Drop numbers match drops.csv.\n\
+         Orange marks the piste. Drop numbers match drops.csv.\n\
          Slope bands in degrees are blue below 15, green 15–25, yellow 25–35, orange 35–45, red 45–55 and purple above 55.\n\
-         Contours every 20 m, heavier lines at 100 m. Coloured routes are suggestions. Each timing row covers a disk read and decode, a snow rebuild or one million snow surface queries.\n\
-         Unfitted = {}. Ground measurements {stats:?}\nFractions of allowed errors {:?}\n",
+         Contours every 20 m, heavier lines at 100 m. Coloured routes are suggestions. Each timing row covers a disk read and decode, a snow rebuild or one million snow surface queries.\n",
             mountain.name,
             w.trees().len(),
-            w.rocks().len(),
-            targets.unfitted,
-            targets.error(stats).values()
+            w.rocks().len()
         ),
     )?;
     maps(&w, min, max, out)?;
@@ -139,12 +124,7 @@ fn build(mountain: &Arc<Mountain>) -> Result<()> {
             &w,
             &mesh,
             p + DVec3::Y * 7.,
-            look - DVec3::Y
-                * if mountain.drops[i].on_piste {
-                    0.38
-                } else {
-                    0.69
-                },
+            look - DVec3::Y * 0.69,
             795.,
             &out.join(format!("drop-{}.png", i + 1)),
         )?;
@@ -324,6 +304,27 @@ struct Vertex {
     p: Vec3,
     color: Vec3,
 }
+/// 1 where the low sun in the southeast reaches a post of the ground, 0 in the shadow
+/// of the mountain.
+fn sunlit(w: &World, post: usize) -> f32 {
+    let (n, ground) = (w.posts(), w.ground());
+    let (east, north) = 121f64.to_radians().sin_cos();
+    let climb = 0.48_f64.tan();
+    let mut away = 4.;
+    loop {
+        let x = (post % n) as f64 + east * away * 0.5;
+        let z = (post / n) as f64 - north * away * 0.5;
+        let last = (n - 1) as f64;
+        if !(0. ..=last).contains(&x) || !(0. ..=last).contains(&z) {
+            return 1.;
+        }
+        let there = ground[z.round() as usize * n + x.round() as usize];
+        if f64::from(there - ground[post]) > climb * away {
+            return 0.;
+        }
+        away += 2. + 0.02 * away;
+    }
+}
 fn mesh(w: &World) -> Vec<Vertex> {
     let n = w.posts();
     let sun = Vec3::new(0.76, 0.46, 0.46).normalize();
@@ -344,8 +345,7 @@ fn mesh(w: &World) -> Vec<Vertex> {
             let (x, z) = ((i % n * 2) as f64, (i / n * 2) as f64);
             let s = w.surface(x, z);
             let up = s.normal().as_vec3();
-            let light =
-                shade[i] * up.dot(sun).max(0.) * w.sun_visibility(x, z, 121f64.to_radians(), 0.48);
+            let light = shade[i] * up.dot(sun).max(0.) * sunlit(w, i);
             let appearance = w.appearance(x, z);
             let rock = up.y < 0.643 || appearance.depth < 0.015;
             let color = if rock {
@@ -421,7 +421,7 @@ fn vista(
     path: &Path,
 ) -> Result<()> {
     let n = w.posts();
-    // Height as on the first mountain.
+    // Height over a valley at `VALLEY`.
     let level = eye.y - w.mountain().lift();
     let forward = dir.normalize().as_vec3();
     let right = forward.cross(Vec3::Y).normalize();

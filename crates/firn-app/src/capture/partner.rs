@@ -199,7 +199,7 @@ impl Two {
         let game = |look| {
             let mut settings = UserSettings::default();
             settings.choose_place(&place.id);
-            settings.drop_index = drop;
+            settings.run.drop_index = drop;
             if let Some(seed) = look {
                 settings.look = crate::character::Look::random(seed);
             }
@@ -223,8 +223,8 @@ impl Two {
 
     fn start(&mut self, place: &firn_world::Mountain, scene: &Scene) -> Result<(), String> {
         for game in &mut self.games {
-            if game.settings.weather_index != scene.weather {
-                game.settings.weather_index = scene.weather;
+            if game.settings.run.weather_index != scene.weather {
+                game.settings.run.weather_index = scene.weather;
                 game.drop_in_sync()?;
             }
         }

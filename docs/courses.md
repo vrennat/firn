@@ -2,7 +2,6 @@
 
 On Alderhorn choose **Bobbin** for slalom or **Pendulum** for giant slalom.
 Both courses let you ski through the finish and on to Village Square.
-Clatter Hill remains an offline course test in the source tree.
 
 ## For a player
 
@@ -24,32 +23,10 @@ A missed gate costs time and does not end the run, so that a run with one mistak
 still worth finishing. Two seconds is more than any gate saves: robots that skip one to
 five gates on purpose are 1.5 to 9 s slower than those that make them all.
 
-On Clatter Hill the air is still and the snow is firm whatever the weather, so times can
-be compared. The player's first run on Short Fuse was on the storm day, with 11 m/s of wind
-mostly in his face. Played again, his own stick and R2 give 26 to 30 km/h in that wind
-and 37 to 40 without it.
-
-## What to expect
-
-`--example course` first sends down a player: full stick from side to side, 0.2 to 0.3 s
-late, go held 60% of the time, every turn misjudged by up to 0.4 m. 100 runs on each
-course, measured on 2026-12-24:
-
-| | Finish | Without a miss | Gates missed a run | Time, penalties included | At the gates |
-| --- | --- | --- | --- | --- | --- |
-| Short Fuse | 100 | 36 | 0.9 of 28 | 49.2 to 58.1 s, mean 52.3, standard deviation 2.0 | 43 to 59 km/h |
-| Long Reach | 100 | 27 | 1.2 of 15 | 44.7 to 53.3 s, mean 47.7, standard deviation 2.0 | 48 to 69 km/h |
-
-On Short Fuse the misses are spread over the whole course, at most one run in ten at any
-gate. A player who leaves 0.4 m less room at every pole misses 1.6 gates a run and gains
-nothing (mean 52.6 s). One who leaves 0.4 m more is 2.2 s slower (54.5 s).
-
-Robots with a steady hand show what a good line is worth. On Short Fuse the closest one
-takes 37.6 s, those with 0.4 to 0.8 m more room 40.1 to 42.1 s, and one that never pushes
-47.3 s. Only 55 of 144 make every gate there. On Long Reach it is 36.4 s, and 45.3 s
-without a push.
-
-"Without a miss" goes by the easy rule for gates above.
+`cargo run --release -p firn-world --example course` tells what to expect. It first
+sends down a player: full stick from side to side, 0.2 to 0.3 s late, go held 60% of
+the time, every turn misjudged by up to 0.4 m. Robots with a steady hand then show
+what a good line is worth.
 
 ## How far apart gates stand
 
@@ -64,13 +41,9 @@ turn and hardly on the speed, the pitch, or whether go is held:
 That is about twice as far as before one turn went into the next at once. The pitch sets
 the speed: in turns of 1.2 to 1.5 s it is 9 m/s on 6°, 15 on 9°, 19 on 12° and 22 on 15°.
 
-Real slalom gates stand about 8 to 13 m apart, under a second a turn. **Short Fuse** has
-18.5 to 25 m from turn to turn, 31 at the delay gate, and a turn every 1.3 to 2 s, because
-a person also needs a quarter of a second to react. With 30 gates at 17 to 24 m only 2 of
-40 runs by the player above were clean. The course changes its rhythm with the hill: round
-turns on 9.5°, quick ones and a hairpin on 7°, the steep pitch of 11.5° with rounder turns
-and a delay gate, then 7.5° with a flush and two last quick gates. **Long Reach** is a giant slalom with 42
-to 54 m and a turn every 2.3 to 3 s.
+Real slalom gates stand about 8 to 13 m apart, under a second a turn. **Bobbin** has 19 to
+25 m from turn to turn and 31 at the delay gate, because a person also needs a quarter of
+a second to react. **Pendulum** is a giant slalom with 42 to 53 m.
 
 To set gates, take the speed there and give a turn about a fifth more time than the table
 says for the metres across, with 0.6 m of room at each pole counted in. Then let the
@@ -78,11 +51,11 @@ player ski it.
 
 ## `courses`
 
-A list in the place's file. Courses stand on the finished ground and never change it.
+A list in `data/mountains/alderhorn.ron`. Courses stand on the finished ground and never change it.
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Best times are kept under this and the place's id |
+| `id` | Best times are kept under this and the id of the mountain |
 | `drop` | The drop whose line it follows, counted from 0 |
 | `style` | `Slalom`: single poles. `Giant`: pairs of poles with a panel |
 | `wand`, `first`, `last` | Metres from the start to the wand, on to the first gate, and from the last gate to the finish |
@@ -112,9 +85,8 @@ gate; a pin set by the player still wins.
 ```sh
 cargo run --release -p firn-world --example course          # the player and the robots on each
 GATES=1 COURSE=1 cargo run --release -p firn-world --example course # speed and room at every gate
-PLACE=my.ron cargo run --release -p firn-world --example course     # a file, without building again
 cargo run --release -p firn-world --example weave           # how tightly turns can follow
-VIEW=chase cargo run --release -p firn-app -- --capture course-1 --mountain clatter --out DIR
+VIEW=chase cargo run --release -p firn-app -- --capture course-1 --out DIR
 ```
 
 The capture plays the whole game with a robot at the stick and takes pictures of the

@@ -1,5 +1,6 @@
 //! Centre the selection on short screens. The wheel and D-pad use the same rows.
 //! The numbered row doubles as the heading for the profile below it.
+use super::grade::Grade;
 use super::*;
 
 impl Legend<'_> {
@@ -15,7 +16,21 @@ impl Legend<'_> {
         let index = g.map.preview_run();
         let at = |y| r.min + vec2(0., y) * s;
         self.text(at(19.), &place.name, 30., t.text_primary());
-        let subtitle = format!("{}  {}/{}", place.lines_are, index + 1, place.lines.len());
+        if let Some(n) = g.lobby.public_skiers {
+            let total = if n == 1 {
+                "Only you here".to_owned()
+            } else {
+                format!("{n} skiers")
+            };
+            p.text(
+                pos2(r.right(), at(19.).y),
+                Align2::RIGHT_CENTER,
+                total,
+                FontId::proportional(15. * s),
+                t.accent(),
+            );
+        }
+        let subtitle = format!("{}  ·  {}", place.lines_are, place.lines.len());
         self.text(at(57.), subtitle, 16., t.text_muted());
         let mut action = UiCommand::None;
         if g.map.ascent.is_none() {
@@ -43,7 +58,13 @@ impl Legend<'_> {
             );
         }
         let start = at(76.);
-        let foot = r.left_bottom() - vec2(0., 122.) * s;
+        // Keep the list still when switching between short and long notes.
+        let profile = g.map.ascent.is_some() || g.map.target == Target::Run;
+        let describe = profile
+            && g.drop_infos
+                .get(index)
+                .is_some_and(|info| !info.is_test_hill);
+        let foot = r.left_bottom() - vec2(0., if describe { 226. } else { 122. }) * s;
         let room = foot.y - start.y;
         let rows = ((room / (23. * s).max(20.)).floor() as usize).clamp(1, place.lines.len());
         let row_h = (room / rows as f32).min(44. * s);
@@ -122,6 +143,40 @@ impl Legend<'_> {
                 17f32.min(row_h * 0.7 / s),
                 fg,
             );
+            if let Some(grade) = g
+                .drop_infos
+                .get(i)
+                .and_then(|info| Grade::of(info, place.line_kinds[i]))
+            {
+                grade.draw(
+                    p,
+                    row.right_center() - vec2(18. * s, 0.),
+                    (7. * s).min(row_h * 0.30),
+                );
+            } else if place.line_kinds[i] == LineKind::Park {
+                // Dedicated park lanes keep their authored skill marks above.
+                // Long, level sides distinguish the park sign at small sizes.
+                let radius = (7. * s).min(row_h * 0.30);
+                let sign = Rect::from_center_size(
+                    row.right_center() - vec2(18. * s, 0.),
+                    vec2(3.5, 1.48) * radius,
+                );
+                p.rect(
+                    sign,
+                    (sign.height() * 0.5).ceil(),
+                    Color32::from_rgb(251, 132, 29),
+                    Stroke::new(radius * 0.17, Color32::from_gray(228)),
+                    egui::StrokeKind::Middle,
+                );
+            } else if place.line_kinds[i] == LineKind::Race {
+                p.text(
+                    row.right_center() - vec2(4. * s, 0.),
+                    Align2::RIGHT_CENTER,
+                    "Race",
+                    FontId::proportional(13. * s),
+                    fg,
+                );
+            }
             if click {
                 action = UiCommand::MapRun(i);
             }
@@ -129,7 +184,7 @@ impl Legend<'_> {
         self.rule(r, foot.y + 8. * s);
         let next = g.next_skier();
         let panel = Rect::from_min_max(foot, r.max);
-        if g.map.ascent.is_none() && g.map.target != Target::Run {
+        if !profile {
             let cmd = self.rider(panel, next);
             return if cmd == UiCommand::None { action } else { cmd };
         }
@@ -139,39 +194,42 @@ impl Legend<'_> {
             LineKind::Race => "Race",
             LineKind::Park => "Park",
         };
-        let units = g.settings.units;
+        let units = g.settings.ui.units;
         if let Some(info) = g.drop_infos.get(index).filter(|i| !i.is_test_hill) {
-            use firn_world::park::parts::Level;
-            let kind = match info.profile.as_ref().and_then(|p| p.level) {
-                Some(Level::Black) => "Black",
-                Some(Level::Red) => "Red",
-                Some(Level::Green) => "Green",
-                Some(Level::Blue) => "Blue",
-                None if info.tagline.starts_with("Double black") => "Double black",
-                None => kind,
-            };
+            let kind = Grade::of(info, place.line_kinds[index]).map_or(kind, Grade::name);
+            let route = info
+                .tagline
+                .strip_prefix("Double black. ")
+                .unwrap_or(&info.tagline);
+            let note = p.layout(
+                route.to_owned(),
+                FontId::proportional(15. * s),
+                t.text_primary(),
+                r.width(),
+            );
+            p.galley(foot + vec2(0., 152.) * s, note, t.text_primary());
             if let Some(seat) = next {
                 let label = if seat == 0 {
-                    "Find partner".to_owned()
+                    "Find partner"
                 } else {
-                    format!("Find skier  ·  {}", g.map_riders().count())
+                    "Find skier"
                 };
                 let row = Rect::from_min_size(foot + vec2(0., 12.) * s, vec2(162., 36.) * s);
-                if self.control(row, PromptGlyph::MapSkier, &label) {
+                if self.control(row, PromptGlyph::MapSkier, label) {
                     action = UiCommand::MapSkier(seat);
                 }
                 p.text(
                     panel.right_top() + vec2(0., 30.) * s,
                     Align2::RIGHT_CENTER,
-                    format!("{kind}  /  {}°", info.pitch_deg),
-                    FontId::proportional(14. * s),
+                    format!("{kind} · {}° start", info.pitch_deg),
+                    FontId::proportional(13. * s),
                     t.text_muted(),
                 );
             } else {
                 self.text(
                     foot + vec2(0., 30.) * s,
                     format!(
-                        "{kind}   /   {}°   /   {}",
+                        "{kind}   ·   {}° start   ·   {}",
                         info.pitch_deg,
                         units.height_text(info.elevation_m.into())
                     ),
@@ -180,18 +238,32 @@ impl Legend<'_> {
                 );
             }
             if let Some(profile) = &info.profile {
+                let steep = steepest(profile);
+                if let Some(part) = &steep {
+                    self.text(
+                        foot + vec2(0., 56.) * s,
+                        format!(
+                            "Steepest {:.0}° for {}",
+                            part.degrees,
+                            units.distance_text(part.metres)
+                        ),
+                        16.,
+                        t.accent_warm(),
+                    );
+                }
                 overview::summary::chart(
                     p,
                     t,
                     Rect::from_min_max(
-                        foot + vec2(3., 52.) * s,
-                        r.right_bottom() - vec2(3., 34.) * s,
+                        foot + vec2(3., 76.) * s,
+                        foot + vec2(r.width() - 3. * s, 112. * s),
                     ),
                     profile,
+                    steep.map(|part| part.samples),
                     s,
                 );
                 self.text(
-                    foot + vec2(0., 108.) * s,
+                    foot + vec2(0., 132.) * s,
                     format!(
                         "{}   /   {} vertical",
                         units.distance_text(profile.length_m),
@@ -229,6 +301,7 @@ impl Legend<'_> {
             let here = g.last_snapshot.com;
             let distance = g
                 .settings
+                .ui
                 .units
                 .distance_text((pos.x - here.x).hypot(pos.z - here.z));
             let name = if seat == 0 {

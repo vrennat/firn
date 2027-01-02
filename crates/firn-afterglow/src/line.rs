@@ -10,13 +10,18 @@ use glam::{DVec2, Vec3Swizzles};
 
 mod air;
 mod carve;
+mod gates;
+mod reach;
 mod rotations;
+
+pub use gates::{Gate, Knock};
 
 pub(crate) const WINDOW: f64 = 0.18;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Move {
     Carve { right: bool },
+    Gate,
     Launch,
     Grind,
     Slide,
@@ -31,7 +36,7 @@ impl Move {
     fn base(self) -> usize {
         match self {
             Self::Carve { .. } | Self::Launch | Self::Grind => 200,
-            Self::Slide | Self::Land | Self::Spin => 300,
+            Self::Gate | Self::Slide | Self::Land | Self::Spin => 300,
             Self::Pop | Self::Grab => 400,
             Self::Trick(t) => {
                 500 + 100 * usize::from(t.spins.unsigned_abs())
@@ -75,8 +80,13 @@ pub struct Line {
     pub last: Option<Link>,
     // Keep the catch readable when the next carve starts immediately.
     pub last_landing: Option<Link>,
+    // A carve can score in the same frame as a gate crossing.
+    pub last_gate: Option<Link>,
+    /// The last flag the skier went through.
+    pub knock: Option<Knock>,
     pub impact: Option<Impact>,
     carves: carve::Carves,
+    gates: gates::Gates,
     air: air::Air,
     turns: rotations::Turns,
     sideways: Option<f64>,
@@ -97,8 +107,11 @@ impl Line {
             score: 0,
             last: None,
             last_landing: None,
+            last_gate: None,
+            knock: None,
             impact: None,
             carves: Default::default(),
+            gates: Default::default(),
             air: Default::default(),
             turns: Default::default(),
             sideways: None,
@@ -123,8 +136,8 @@ impl Line {
         let points = (action.base() + spin + across) * self.multiplier();
         self.score += points;
 
-        // A nearby attack can tint a link. Neither the score nor the
-        // lifetime of a combo depends on the presence of any attacks.
+        // A nearby attack can tint any link. Only the optional gate
+        // bonus requires one, so quiet sections keep the chain alive.
         let accents = &self.chart.accents;
         let i = accents.partition_point(|a| a.at < self.time - WINDOW);
         let offset = accents.get(i).map_or(f64::INFINITY, |a| self.time - a.at);
@@ -159,6 +172,7 @@ impl Line {
     }
 
     pub fn step(&mut self, now: f64, s: &Snapshot) {
+        self.gates.fallen();
         self.riding(now, s, None);
     }
 
@@ -183,8 +197,10 @@ impl Line {
                 )
             });
         if cut {
+            self.gates.fallen();
             self.last = None;
             self.last_landing = None;
+            self.last_gate = None;
             self.chain = 0;
             self.direction = DVec2::ZERO;
         }

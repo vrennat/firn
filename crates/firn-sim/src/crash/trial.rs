@@ -424,6 +424,8 @@ const HUMAN: [(Bone, Bone, f64, [(f64, f64); 3]); 14] = [
 /// What is wrong with a fall, and how it went, from what is drawn.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Seen {
+    /// Whether the skier wears a backpack.
+    pub pack: bool,
     /// Seconds until the skier has the skis under them again, or until now.
     pub time: f64,
     pub up_again: bool,
@@ -513,6 +515,8 @@ impl Seen {
                 }
             }
         }
+        let pack = self.pack;
+        let solid = |i: usize| i != super::PACK || pack;
         let limb = |i: usize| {
             let (long, r) = SIZE[i];
             let axis = if matches!(i, 0 | 2 | 14) {
@@ -529,9 +533,9 @@ impl Seen {
         };
         let mut inside: f64 = 0.;
         let mut pierced: f64 = 0.;
-        for a in 0..RAGDOLL_BODIES {
+        for a in (0..RAGDOLL_BODIES).filter(|&i| solid(i)) {
             let (one, r) = limb(a);
-            for b in 0..a {
+            for b in (0..a).filter(|&i| solid(i)) {
                 if !joined(a, b) {
                     let (two, q) = limb(b);
                     inside = fmax(inside, r + q - between(one, two));
@@ -553,7 +557,7 @@ impl Seen {
                 buried = (deep, part);
             }
         };
-        for a in 0..RAGDOLL_BODIES {
+        for a in (0..RAGDOLL_BODIES).filter(|&i| solid(i)) {
             let (ends, r) = limb(a);
             for p in ends {
                 under(a, p, r);

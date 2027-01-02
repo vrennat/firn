@@ -40,7 +40,6 @@ pub struct SkiMark {
     /// a fallen skier: the limbs in the order of `RagdollBone`, then the skis.
     pub ski: u8,
     /// Accumulated weather when this mark was printed. Replays keep it.
-    #[serde(default)]
     pub weather: f32,
 }
 

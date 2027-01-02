@@ -10,14 +10,14 @@ pub(super) struct Section {
 }
 
 // Matched pairs for the valley and the aurora hem, in linear light.
-// Keep the opening on blue ice. Give each return a recognisable
-// tint, from fresh spruce through violet curtains to a sunlit rim.
+// Keep the opening on blue ice. Give the first change a sunlit rim
+// even on tracks that alternate between just two passages.
 const POLAR: [[Vec3; 2]; 5] = [
     [Vec3::new(0.007, 0.136, 0.94), Vec3::new(0.023, 0.94, 0.79)],
-    [Vec3::new(0.002, 0.30, 0.36), Vec3::new(0.31, 1.01, 0.035)],
+    [Vec3::new(0.001, 0.23, 0.51), Vec3::new(0.96, 0.54, 0.033)],
     [Vec3::new(0.18, 0.037, 0.91), Vec3::new(0.044, 0.79, 1.08)],
+    [Vec3::new(0.002, 0.30, 0.36), Vec3::new(0.31, 1.01, 0.035)],
     [Vec3::new(0.060, 0.044, 0.83), Vec3::new(1.04, 0.29, 0.007)],
-    [Vec3::new(0.001, 0.23, 0.51), Vec3::new(0.93, 0.76, 0.018)],
 ];
 
 pub(super) fn palette(sections: &[Section], at: f64) -> [Vec3; 2] {
@@ -154,7 +154,9 @@ mod tests {
         assert_eq!(form[2].at, 16.);
         let start = palette(&form, 2.);
         let middle = palette(&form, 12.);
-        assert_ne!(start, middle);
+        // A verse and chorus may be the only two distinct passages.
+        assert!(start[1].y > start[1].x);
+        assert!(middle[1].x > middle[1].y && middle[1].x > middle[1].z);
         assert_eq!(start, palette(&form, 21.));
         assert_ne!(start, palette(&form, 7.4));
         let mut old = start;

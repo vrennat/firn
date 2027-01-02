@@ -1,5 +1,6 @@
 //! Live skiing, the mountain map and cinematic playback.
 
+use super::ashore::ASHORE;
 use super::*;
 use crate::settings::TRICKS_LEARNT;
 
@@ -42,7 +43,7 @@ impl GameSession {
         }
         let aspect = f64::from(width) / f64::from(height);
         self.replay_cfg.director.default_aspect = aspect;
-        if let Some(player) = &mut self.replay_player {
+        if let Some(player) = &mut self.replay.player {
             player.set_aspect(aspect);
         }
     }
@@ -50,31 +51,41 @@ impl GameSession {
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
     pub fn enter_replay(&mut self) {
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         self.begin_ridge_capture();
         let clip = self.replay_buffer.freeze_through(self.ride.snapshot());
+        self.watch_clip(clip, false);
+    }
+
+    pub(super) fn watch_clip(&mut self, clip: crate::replay::buffer::ReplayClip, previous: bool) {
         if clip.is_empty() {
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             self.end_ridge_capture();
             self.show_banner("No run recorded yet", 2.0);
             return;
         }
         self.remember_live_view();
-        self.playback = playback::Playback::new(&clip.events);
-        let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
-        player.set_reduced_motion(self.settings.reduced_motion);
-        self.pending_spray.clear();
-        self.clear_spray_needed = true;
-        self.replay_spray_cursor = None;
-        self.reset_replay_snow_state();
+        self.replay.previous = previous;
+        self.replay.playback = playback::Playback::new(&clip.events);
+        let mut player = ReplayPlayer::with_air(
+            clip,
+            &*self.ride.hill,
+            self.replay_cfg.clone(),
+            self.ride.air(),
+            matches!(self.ride.hill, crate::ride::Hill::Descent(_)),
+        );
+        if let Some(world) = self.ride.hill.world() {
+            player.set_lip_flags(world);
+        }
+        player.set_reduced_motion(self.settings.ui.reduced_motion);
+        self.replay.forget_snow();
+        self.queued.start_over();
         let first_frame = player.step_on(0.0, |t| self.ride.hill.replay_surface(t));
-        self.replay_player = Some(player);
+        self.replay.player = Some(player);
         if let Some(frame) = first_frame {
             self.queue_replay_spray(&frame);
             self.queue_replay_marks(&frame);
             self.last_view = View::from_replay(&frame);
             self.last_snapshot = frame.snapshot.clone();
-            self.last_replay_frame = Some(frame);
+            self.replay.frame = Some(frame);
         }
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::Replay);
@@ -112,6 +123,9 @@ impl GameSession {
                 self.begin_drop_in();
                 return;
             }
+            if actions.action_y {
+                self.apply_command(UiCommand::ScoutFlyover);
+            }
             self.last_view = self.camera.update(
                 &self.last_snapshot,
                 &*self.ride.hill,
@@ -138,8 +152,13 @@ impl GameSession {
             .expedition
             .as_ref()
             .is_some_and(|e| e.outcome.is_some());
+        if (actions.confirm || actions.back || actions.action_x || actions.action_y)
+            && let Some(e) = &mut self.expedition
+        {
+            e.go_on();
+        }
         if actions.camera_cycle {
-            self.camera.cycle_ski_mode(self.settings.camera);
+            self.camera.cycle_ski_mode();
             self.camera_cut_needed = true;
             self.play_ui(UiSound::Move);
             self.show_banner(self.camera.mode.label(), 1.);
@@ -148,7 +167,7 @@ impl GameSession {
         // After a crash has settled, Y/North launches instant Replay!
         if !ending
             && self.last_snapshot.mode == SkierMode::Crashed
-            && self.crash_timer > 0.6
+            && self.segment.crash_timer > 0.6
             && actions.action_y
         {
             self.enter_replay();
@@ -186,27 +205,40 @@ impl GameSession {
             sim_input.buttons = sim_input.buttons.with(Buttons::NO_POLES);
         }
         let old_pin = self.ride.pin();
+        if !self.ride.is_playing_back()
+            && let Some(sim) = self.ride.sim_mut()
+        {
+            sim.heap = self.expedition.as_ref().and_then(|e| e.heap());
+        }
         let playback = self.ride.is_playing_back();
-        let active_drop = self.settings.drop_index;
+        let active_drop = self.settings.run.drop_index;
         self.race.place(&self.ride);
         self.finishes.place(&self.ride);
+        let hill = self.ride.hill.clone();
         let mut completed = false;
+        self.segment.ashore = (self.segment.ashore - dt_clamped).max(0.);
+        let in_water = self.ride.sim().is_some_and(|s| s.ashore_in().is_some());
+        // The water setting the skier ashore is a cut in the replay and not its end.
+        let by_hand = !in_water || sim_input.buttons.has(Buttons::RESTART);
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
-            if tick.events.contains(&SimEvent::Restart) {
-                self.replay_buffer.clear();
+            if by_hand && tick.events.contains(&SimEvent::Restart) {
+                self.history
+                    .restart(&mut self.replay_buffer, &self.replay_cfg, active_drop);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.friend_track.clear();
             }
-            Slide::tick(&mut self.slide, tick);
+            Slide::tick(&mut self.segment.slide, tick);
             let was_complete = completed;
             if !playback && !ending {
-                self.score.tick(tick);
+                self.segment.score.tick_on(tick, hill.world());
             }
             self.replay_buffer.record(tick, &[], &[]);
             if !playback && let Some(e) = &mut self.expedition {
                 let before = e.outcome;
                 e.observe(tick);
-                if before.is_none() && e.outcome == Some(expedition::Outcome::Clear) {
+                let clear = Some(expedition::Outcome::Clear);
+                if before != clear && e.outcome == clear {
                     completed = true;
-                    self.finish_chime = true;
                 }
             }
             let bests = &mut self.settings.bests;
@@ -218,19 +250,18 @@ impl GameSession {
                 let racing = self.race.on().is_some();
                 if self
                     .finishes
-                    .observe(active_drop, tick, &self.stats, racing)
+                    .observe(active_drop, tick, &self.segment.stats, racing)
                 {
                     // Crossing a sibling finish on the way down is not a
                     // completion of the selected run.
                     completed |= self.finishes.arrival().is_some_and(|a| a.is_target);
-                    self.finish_chime = true;
                 }
             }
             if completed && !was_complete {
-                self.score.bank();
+                self.segment.score.bank();
             }
         });
-        if let Some(slide) = &mut self.slide
+        if let Some(slide) = &mut self.segment.slide
             && slide.rail.is_none()
         {
             slide.rail = self.ride.sim().map(|s| s.skier.grind.rail);
@@ -238,20 +269,22 @@ impl GameSession {
         self.race.follow(&self.last_snapshot, &snap);
         let restarted = snap.events.iter().any(|e| matches!(e, SimEvent::Restart));
         if restarted {
-            self.pending_spray.clear();
-            self.clear_spray_needed = true;
-            self.pending_marks.clear();
+            self.segment.travel = Default::default();
+            self.queued.start_over();
             self.last_mark_record_time = self.replay_buffer.record_time();
         }
+        if self.settings.ui.minimap && !in_scout && !self.on_ridge() {
+            self.segment.travel.update(&snap, dt_clamped);
+        }
         let now = self.ride.snapshot().time;
-        let start = self.pending_spray.len();
-        self.pending_spray
+        let start = self.queued.spray.len();
+        self.queued
+            .spray
             .extend(self.ride.snow().2.drain_timed(now));
-        self.replay_buffer
-            .record_spray(&self.pending_spray[start..]);
-        if self.pending_spray.len() > 768 {
-            let drop = self.pending_spray.len() - 768;
-            self.pending_spray.drain(..drop);
+        self.replay_buffer.record_spray(&self.queued.spray[start..]);
+        if self.queued.spray.len() > 768 {
+            let drop = self.queued.spray.len() - 768;
+            self.queued.spray.drain(..drop);
         }
         if !playback
             && let Some(pin) = self.ride.pin()
@@ -262,37 +295,38 @@ impl GameSession {
             self.hints.pin_set();
             self.play_ui(UiSound::Select);
         }
-        self.restart_hold_progress = self.ride.restart_progress();
+        self.segment.restart_hold_progress = self.ride.restart_progress();
         if playback && !self.ride.is_playing_back() {
             self.restore_pin();
             self.sync_settings_to_subsystems();
         }
         if snap.events.iter().any(|e| matches!(e, SimEvent::Restart)) {
-            self.crash_timer = 0.0;
-            self.restart_hold_progress = 0.0;
+            self.segment.crash_timer = 0.0;
+            self.segment.restart_hold_progress = 0.0;
+            self.segment.ashore = if in_water { ASHORE } else { 0. };
             self.camera.reset_cut();
             self.camera_cut_needed = true;
         }
         if snap.mode == SkierMode::Crashed {
-            self.crash_timer += dt_clamped;
+            self.segment.crash_timer += dt_clamped;
         } else {
-            self.crash_timer = 0.0;
+            self.segment.crash_timer = 0.0;
         }
 
         // Keep the landing and its matching control on the same run clock.
-        if let Some((.., t)) = &mut self.trick_note {
+        if let Some((.., t)) = &mut self.segment.trick_note {
             *t -= dt_clamped as f32;
             if *t <= 0.0 {
-                self.trick_note = None;
+                self.segment.trick_note = None;
             }
         }
         for e in &snap.events {
             if let SimEvent::Trick { trick, landed } = *e {
-                self.trick_note = Some((trick, landed, TRICK_SECS));
+                self.segment.trick_note = Some((trick, landed, TRICK_SECS));
                 let known = if trick.flips != 0 {
-                    Some(&mut self.settings.flips_landed)
+                    Some(&mut self.settings.ui.flips_landed)
                 } else if trick.spins.abs() > 1 {
-                    Some(&mut self.settings.spins_landed)
+                    Some(&mut self.settings.ui.spins_landed)
                 } else {
                     None
                 };
@@ -319,11 +353,11 @@ impl GameSession {
         // One frame can contain both the last landing and a fresh takeoff.
         // Keep the score, but do not show that landing again on the next bump.
         if restarted || snap.mode == SkierMode::Airborne {
-            self.trick_note = None;
+            self.segment.trick_note = None;
         }
 
         self.trail.record(&snap);
-        self.stats.record(&snap);
+        self.segment.stats.record(&snap);
         self.finishes.tick_ui(dt_clamped as f32);
         self.last_snapshot = snap;
         self.check_expedition();
@@ -358,29 +392,18 @@ impl GameSession {
     pub fn lets_go_now(&self) -> bool {
         let trick = &self.last_snapshot.trick;
         // A stick that is not quite over tucks a spin up by a quarter.
-        self.settings.button_hints && trick.tuck > 0.2 && trick.due
+        self.settings.ui.button_hints && trick.tuck > 0.2 && trick.due
     }
 
     /// The same, for as long as the player is new to it.
     pub fn says_let_go(&self) -> bool {
         let [_, over] = self.last_snapshot.trick.turned;
         let landed = if over.abs() > TURNED_OVER {
-            self.settings.flips_landed
+            self.settings.ui.flips_landed
         } else {
-            self.settings.spins_landed
+            self.settings.ui.spins_landed
         };
         self.lets_go_now() && landed < TRICKS_LEARNT
-    }
-
-    /// On the way out at the end of a line that is skied over and over.
-    pub fn lap_over(&self) -> bool {
-        let at = self.last_snapshot.com;
-        self.ride.pin().is_none()
-            && self.ride.hill.world().is_some_and(|w| {
-                w.lap(at.x, at.z).is_some_and(|l| l.over)
-                    || (w.mountain().courses.is_empty()
-                        && w.park().is_some_and(|p| p.on_runout(at.x, at.z)))
-            })
     }
 
     pub(super) fn step_replay(
@@ -394,15 +417,15 @@ impl GameSession {
         // Back wins over a clip asked for on the same frame.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.playback.age_notice(dt_clamped as f32);
+            self.replay.playback.age_notice(dt_clamped as f32);
             self.step_clip_shortcuts(actions);
         }
         // Hold the exact frame that was on screen for the exporter.
-        if self.playback.exporting() {
+        if self.replay.playback.exporting() {
             if actions.back {
                 self.apply_command(UiCommand::Back);
             }
-            self.playback.wake();
+            self.replay.playback.wake();
             return;
         }
         if actions.back {
@@ -412,7 +435,8 @@ impl GameSession {
         if camera_confirm
             || (actions.confirm
                 && !self
-                    .replay_player
+                    .replay
+                    .player
                     .as_ref()
                     .is_some_and(ReplayPlayer::is_free_orbit))
         {
@@ -436,11 +460,11 @@ impl GameSession {
         if actions.photo.reset {
             self.apply_command(UiCommand::ReplayRecenter);
         }
-        if let Some(player) = &mut self.replay_player {
+        if let Some(player) = &mut self.replay.player {
             if player.is_paused() || actions != MenuActions::default() {
-                self.playback.wake();
+                self.replay.playback.wake();
             } else {
-                self.playback.advance(dt_clamped as f32);
+                self.replay.playback.advance(dt_clamped as f32);
             }
             if actions.frame_step != 0 {
                 player.step_sample(actions.frame_step > 0);
@@ -449,7 +473,7 @@ impl GameSession {
                 let zoom = input.slow() - input.go();
                 if !actions.photo.reset && (look != DVec2::ZERO || pan != DVec2::ZERO || zoom != 0.)
                 {
-                    self.playback.wake();
+                    self.replay.playback.wake();
                     orbit_camera(player, look, pan, zoom, dt_clamped);
                 }
             } else {
@@ -468,11 +492,11 @@ impl GameSession {
     /// view change can arrive before the next playback step.
     pub(super) fn refresh_replay(&mut self) {
         self.present_replay(0.);
-        self.playback.wake();
+        self.replay.playback.wake();
     }
 
     pub(super) fn present_replay(&mut self, dt: f64) {
-        if let Some(player) = &mut self.replay_player {
+        if let Some(player) = &mut self.replay.player {
             let stepped = player.step_on(dt, |t| self.ride.hill.replay_surface(t));
             if let Some(frame) = stepped {
                 if frame.cut {
@@ -481,21 +505,19 @@ impl GameSession {
                 // A cut between lenses on one pose is not a seek. Replaying
                 // the spray ring would reshuffle snow in the frozen frame.
                 if self
-                    .last_replay_frame
+                    .replay
+                    .frame
                     .as_ref()
                     .is_none_or(|last| last.replay_time != frame.replay_time)
                 {
                     self.queue_replay_spray(&frame);
                     self.queue_replay_marks(&frame);
                 }
-                self.last_view = match &mut self.replay_camera {
+                self.last_view = match &mut self.replay.camera {
                     Some(camera) if !frame.free_orbit => {
                         // The same cameras as in play, over the recorded run.
                         let step = frame.snapshot.time - self.last_snapshot.time;
-                        let left_orbit = self
-                            .last_replay_frame
-                            .as_ref()
-                            .is_some_and(|f| f.free_orbit);
+                        let left_orbit = self.replay.frame.as_ref().is_some_and(|f| f.free_orbit);
                         if !(0.0..0.25).contains(&step) || (left_orbit && frame.cut) {
                             camera.reset_cut();
                         }
@@ -504,24 +526,50 @@ impl GameSession {
                     }
                     _ => View::from_replay(&frame),
                 };
-                if !self.playback.exporting() {
+                if !self.replay.previous && !self.replay.playback.exporting() {
                     self.race.follow(&self.last_snapshot, &frame.snapshot);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(follow) = &mut self.replay.playback.friend {
+                    self.camera_cut_needed |= follow.step(
+                        &self.friend_track,
+                        frame.replay_time,
+                        frame.free_orbit,
+                        &*self.ride.hill,
+                    );
+                }
                 self.last_snapshot = frame.snapshot.clone();
-                self.last_replay_frame = Some(frame);
+                self.replay.frame = Some(frame);
             }
         }
     }
 
+    pub(crate) fn replay_view_action(&self) -> &'static str {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.offer_friend() {
+            return "Friend";
+        }
+        "View"
+    }
+
     /// From the director's shots to every view to ski with, and back.
     pub(super) fn next_replay_view(&mut self) {
-        if let Some(player) = &mut self.replay_player
+        if let Some(player) = &mut self.replay.player
             && player.is_free_orbit()
         {
             exit_free_orbit(player);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.replay.playback.friend.take().is_none() && self.offer_friend() {
+            self.replay.playback.friend = Some(Box::new(friend::Follow::new(
+                self.camera.clone(),
+                &self.friend_track,
+            )));
+            self.camera_cut_needed = true;
+            return;
+        }
         let views = CameraPreset::ALL;
-        let next = match &self.replay_camera {
+        let next = match &self.replay.camera {
             None => Some(views[0]),
             Some(camera) => views
                 .iter()
@@ -529,7 +577,7 @@ impl GameSession {
                 .and_then(|i| views.get(i + 1))
                 .copied(),
         };
-        self.replay_camera = next.map(|view| {
+        self.replay.camera = next.map(|view| {
             let mut camera = self.camera.clone();
             camera.set_mode(CamMode::from_preset(view));
             camera.reset_cut();
@@ -538,16 +586,24 @@ impl GameSession {
         self.camera_cut_needed = true;
     }
 
+    pub(super) fn shot_subject(&self) -> (View, &Snapshot) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(subject) = self.friend_picture() {
+            return subject;
+        }
+        (self.last_view, &self.last_snapshot)
+    }
+
     /// The view to draw, with the player's share of the motion blur.
     pub fn view(&self) -> View {
         if let Some(photo) = &self.photo {
             return photo.view();
         }
-        let mut view = self.last_view;
+        let mut view = self.shot_subject().0;
         // The title pilot can demonstrate a camera in motion. In pause,
         // reframe the same snapshot without advancing the run or its camera.
         if self.settings_preview
-            && self.options_tab == OptionsTab::Camera
+            && self.menus.options_tab == OptionsTab::Camera
             && !matches!(
                 self.screen,
                 Screen::Settings {
@@ -556,7 +612,7 @@ impl GameSession {
             )
         {
             let mut preview = self.camera.clone();
-            preview.set_mode(CamMode::from_preset(self.settings.camera));
+            preview.set_mode(CamMode::from_preset(self.settings.view.camera));
             view = preview.update(
                 &self.last_snapshot,
                 &*self.ride.hill,
@@ -571,7 +627,7 @@ impl GameSession {
             view.shot.shutter = 0.;
         } else {
             // Slow motion is a faster camera with a shorter shutter.
-            let rate = match &self.last_replay_frame {
+            let rate = match &self.replay.frame {
                 Some(f) if self.screen == Screen::Replay => f.playback_speed.clamp(0., 1.),
                 _ => 1.,
             };
@@ -582,12 +638,16 @@ impl GameSession {
 
     /// Focus distance and f-stop of the shot in a replay, 0 for a deep focus.
     pub fn focus(&self) -> (f32, f32) {
-        match &self.last_replay_frame {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.friend_picture().is_some() {
+            return (0., 0.);
+        }
+        match &self.replay.frame {
             Some(f)
                 if self.screen == Screen::Replay
                     && self.photo.is_none()
-                    && !self.settings.reduced_motion
-                    && (self.replay_camera.is_none() || f.free_orbit) =>
+                    && !self.settings.ui.reduced_motion
+                    && (self.replay.camera.is_none() || f.free_orbit) =>
             {
                 (f.focus_distance, f.aperture)
             }
@@ -596,7 +656,7 @@ impl GameSession {
     }
 
     pub(super) fn queue_replay_marks(&mut self, frame: &ReplayFrame) {
-        let Some(player) = &self.replay_player else {
+        let Some(player) = &self.replay.player else {
             return;
         };
         let clip = player.clip();
@@ -615,10 +675,10 @@ impl GameSession {
             .map_or(0., |m| {
                 f64::from(m.mark.weather) + rate * (now_t - m.record_time)
             });
-        let jumped = match self.replay_marks_cursor {
+        let jumped = match self.replay.marks_cursor {
             None => true,
             Some((prev_seg, prev_t)) => {
-                self.replay_tiles.is_none() || frame.cut || prev_seg != seg || now_t < prev_t - 1e-9
+                self.replay.tiles.is_none() || frame.cut || prev_seg != seg || now_t < prev_t - 1e-9
             }
         };
         // Keep the original age of a collapsing ski cut across cuts and seeks,
@@ -627,7 +687,7 @@ impl GameSession {
             self.ride.replay_prints = Default::default();
             0
         } else {
-            let prev = self.replay_marks_cursor.unwrap().1;
+            let prev = self.replay.marks_cursor.unwrap().1;
             clip.marks[..end].partition_point(|m| m.record_time <= prev)
         };
         for m in &clip.marks[start..end] {
@@ -639,37 +699,37 @@ impl GameSession {
         }
         if jumped {
             let mut tiles = firn_sim::snow::SnowTiles::new(1500);
-            self.pending_marks = clip.marks_up_to(now_t, seg);
-            for mark in &self.pending_marks {
+            self.queued.marks = clip.marks_up_to(now_t, seg);
+            for mark in &self.queued.marks {
                 tiles.weather_by(f64::from(mark.weather) - tiles.weather());
                 stamp_mark_into_tiles(&mut tiles, mark);
             }
             tiles.weather_to(weather);
-            self.replay_tiles = Some(tiles);
-            self.replay_marks_cursor = Some((seg, now_t));
+            self.replay.tiles = Some(tiles);
+            self.replay.marks_cursor = Some((seg, now_t));
             return;
         }
-        let Some((_, prev_t)) = self.replay_marks_cursor else {
+        let Some((_, prev_t)) = self.replay.marks_cursor else {
             return;
         };
-        self.replay_marks_cursor = Some((seg, now_t));
+        self.replay.marks_cursor = Some((seg, now_t));
         if now_t <= prev_t {
             return;
         }
         let added = clip.marks_in(prev_t, now_t, seg);
 
-        if let Some(tiles) = &mut self.replay_tiles {
+        if let Some(tiles) = &mut self.replay.tiles {
             tiles.weather_by(weather - tiles.weather());
             for mark in &added {
                 stamp_mark_into_tiles(tiles, mark);
             }
         }
-        self.pending_marks.extend(added);
+        self.queued.marks.extend(added);
     }
 
     pub(super) fn queue_replay_spray(&mut self, frame: &ReplayFrame) {
         const SPRAY_BACKFILL_S: f64 = 1.8;
-        let Some(player) = &self.replay_player else {
+        let Some(player) = &self.replay.player else {
             return;
         };
         let clip = player.clip();
@@ -678,32 +738,32 @@ impl GameSession {
         };
         let seg = sampled.segment_id;
         let now_t = frame.replay_time;
-        let jumped = match self.replay_spray_cursor {
+        let jumped = match self.replay.spray_cursor {
             None => true,
             Some((prev_seg, prev_t)) => {
                 frame.cut || prev_seg != seg || now_t < prev_t - 1e-9 || now_t - prev_t > 0.5
             }
         };
         let t_start = if jumped {
-            self.pending_spray.clear();
-            self.clear_spray_needed = true;
+            self.queued.clear_spray();
             now_t - SPRAY_BACKFILL_S
         } else {
-            self.replay_spray_cursor
+            self.replay
+                .spray_cursor
                 .map_or(now_t - SPRAY_BACKFILL_S, |(_, t)| t)
         };
-        self.replay_spray_cursor = Some((seg, now_t));
+        self.replay.spray_cursor = Some((seg, now_t));
         if now_t <= t_start && !jumped {
             return;
         }
         let items = clip.spray_in(t_start, now_t, seg);
         for item in items {
             let sim_t = frame.snapshot.time - (now_t - item.record_time);
-            self.pending_spray.push((sim_t, item.thrown));
+            self.queued.spray.push((sim_t, item.thrown));
         }
-        if self.pending_spray.len() > 768 {
-            let drop = self.pending_spray.len() - 768;
-            self.pending_spray.drain(..drop);
+        if self.queued.spray.len() > 768 {
+            let drop = self.queued.spray.len() - 768;
+            self.queued.spray.drain(..drop);
         }
     }
 }

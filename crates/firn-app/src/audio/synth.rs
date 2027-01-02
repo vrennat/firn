@@ -6,73 +6,10 @@
 use super::impacts::{Bank, Kind};
 use super::snow::{Ski, Wind};
 use super::voices::{AirborneGate, CONTROL_BLOCK, Mountain, TailEchoQueue};
+use super::water::Water;
 use crate::audio::config::AudioConfig;
-use crate::audio::dsp::{AttackRelease, MasterBus, Smoother, flush_denormal};
+use crate::audio::dsp::{AttackRelease, MasterBus, Smoother};
 use crate::audio::params::{EventQueue, SoundEvent, SoundState};
-
-/// Damped alpine bronze arrival chime played on crossing a finish portal.
-struct ArrivalChime {
-    modes: [(f32, f32, f32, [f32; 2]); 4],
-    strike: f32,
-    second_wait: usize,
-    second_delay: usize,
-}
-
-impl ArrivalChime {
-    fn new(sr: f32) -> Self {
-        let mode = |hz: f32, decay: f32, gain: f32| {
-            let pole = (-1.0 / (sr * decay)).exp();
-            let (sin, cos) = (std::f32::consts::TAU * hz / sr).sin_cos();
-            (2.0 * pole * cos, pole * pole, sin * gain, [0.0; 2])
-        };
-        // Warm fifth-interval alpine bronze bell overtones (D5 + A5).
-        Self {
-            modes: [
-                mode(587.33, 0.72, 0.34),
-                mode(880.00, 0.54, 0.28),
-                mode(1174.66, 0.34, 0.16),
-                mode(1760.00, 0.18, 0.08),
-            ],
-            strike: 0.0,
-            second_wait: 0,
-            second_delay: (sr * 0.11) as usize,
-        }
-    }
-
-    fn trigger(&mut self) {
-        self.strike = 1.0;
-        self.second_wait = self.second_delay.max(1);
-    }
-
-    fn next(&mut self) -> (f32, f32) {
-        let mut hit = std::mem::take(&mut self.strike);
-        let mut high = 0.0_f32;
-        if self.second_wait > 0 {
-            self.second_wait -= 1;
-            if self.second_wait == 0 {
-                high = 0.85;
-            }
-        }
-        let mut l = 0.0_f32;
-        let mut r = 0.0_f32;
-        for (i, (fb, loss, gain, state)) in self.modes.iter_mut().enumerate() {
-            let exc = if i == 0 || i == 2 { hit } else { high };
-            let [a, b] = *state;
-            let y = flush_denormal(*fb * a - *loss * b + *gain * exc);
-            *state = [y, a];
-            let (gl, gr) = if i % 2 == 0 {
-                (0.56, 0.44)
-            } else {
-                (0.44, 0.56)
-            };
-            l += y * gl;
-            r += y * gr;
-        }
-        hit = 0.0;
-        let _ = hit;
-        (l * 0.24, r * 0.24)
-    }
-}
 
 /// Source PCM sample rate, Hz.
 pub const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
@@ -96,8 +33,8 @@ pub struct Synth {
     wind: Wind,
     ambience: Mountain,
     impacts: Bank,
+    water: Water,
     ui: Bank,
-    chime: ArrivalChime,
     // Gates & mix smoothers
     airborne_gate: AirborneGate,
     impact_level: AttackRelease,
@@ -136,8 +73,8 @@ impl Synth {
             wind: Wind::new(sr, &config),
             ambience: Mountain::new(sr, &config),
             impacts: Bank::new(sr),
+            water: Water::new(sr),
             ui: Bank::new(sr),
-            chime: ArrivalChime::new(sr),
             airborne_gate: AirborneGate::new(
                 sr,
                 config.airborne_cut_ms,
@@ -157,6 +94,20 @@ impl Synth {
             events: EventQueue::new(),
             control_countdown: 0,
         }
+    }
+
+    /// Device startup already fades in from zero. Begin that fade with the
+    /// player's actual mix, even if a menu sound arrived during the open.
+    pub(super) fn start_device(&mut self, state: SoundState) {
+        self.set_state(state);
+        let v = self.state.volumes;
+        self.pause_gate.reset(if v.paused { 0. } else { 1. });
+        self.master_vol.reset(v.master * self.config.master_gain);
+        self.ui_vol.reset(v.ui * self.config.ui_gain);
+        self.snow_vol.reset(v.snow * self.config.snow_gain);
+        self.wind_vol.reset(v.wind * self.config.wind_gain);
+        self.ambience_vol
+            .reset(v.ambience * self.config.ambience_gain);
     }
 
     pub fn set_state(&mut self, state: SoundState) {
@@ -205,11 +156,20 @@ impl Synth {
         );
     }
 
+    fn fracture(&mut self, ski: usize, load: f32, level: f32) {
+        // A skating push can put the whole skier on one foot. That
+        // needn't sound like punching through the crust at full speed.
+        let c = &self.config;
+        let pace = (self.state.skis[ski].speed / c.glide.full_speed).min(1.);
+        let strength = c.impacts.minimum + (1. - c.impacts.minimum) * pace;
+        let weight = (load / c.impacts.load_n).clamp(0., 1.);
+        self.contact(ski, Kind::Crust, level * weight * strength);
+    }
+
     fn drain_events(&mut self) {
         while let Some(ev) = self.events.pop() {
             match ev {
                 SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
-                SoundEvent::Finish if !self.state.volumes.paused => self.chime.trigger(),
                 _ if self.state.volumes.paused => continue,
                 SoundEvent::TrackCatch { ski, strength } => {
                     let i = usize::from(ski.min(1));
@@ -220,16 +180,19 @@ impl Synth {
                     self.last_bump_dist_m[i] = self.ski_dist_m[i];
                 }
                 SoundEvent::CrustBreak { ski, load } => {
-                    let c = &self.config.impacts;
-                    self.contact(
-                        usize::from(ski.min(1)),
-                        Kind::Crust,
-                        c.crust * (load / c.load_n).clamp(0., 1.),
-                    );
+                    self.fracture(usize::from(ski.min(1)), load, self.config.impacts.crust);
                 }
                 SoundEvent::Rail { matter, speed, off } => {
                     self.impacts.rail(matter, speed, off, &self.config.rail)
                 }
+                SoundEvent::Splash {
+                    along,
+                    down,
+                    depth,
+                    flat,
+                    pan,
+                } => self.water.splash([along, down], depth, flat, pan),
+                SoundEvent::Ashore => self.water.leave(),
                 SoundEvent::EdgeChange { right, load } => {
                     // The left ski takes the outside of a right turn.
                     self.skis[usize::from(!right)].change_edge(load, &self.config);
@@ -285,12 +248,7 @@ impl Synth {
             let on_snow =
                 ski.attached && !self.state.airborne && ski.load > 0. && ski.rail.is_none();
             if on_snow && self.skis[i].fracture(&ski, self.ski_dist_m[i], &self.config) {
-                let c = &self.config.impacts;
-                self.contact(
-                    i,
-                    Kind::Crust,
-                    c.crust_flake * (ski.load / c.load_n).min(1.),
-                );
+                self.fracture(i, ski.load, self.config.impacts.crust_flake);
             }
             let prev = self.prev_ski_load[i];
             let delta = ski.load - prev;
@@ -339,6 +297,33 @@ impl Synth {
     /// If `out.len()` is odd, the trailing sample is written as `0.0`.
     /// Performs no heap allocations, locks, or panics.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.sources(
+            out,
+            #[cfg(target_os = "macos")]
+            None,
+        );
+        self.finish(out);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn perspective(&self) -> &SoundState {
+        &self.state
+    }
+
+    // Keep the master after the headphone renderer, with the same limiter
+    // and dynamics on device output and ordinary stereo.
+    pub(super) fn finish(&mut self, out: &mut [f32]) {
+        for [l, r] in out.as_chunks_mut::<2>().0 {
+            let (a, b) = self.water.muffle(*l, *r, self.state.volumes.paused);
+            (*l, *r) = self.master.process(a, b, &self.config.master);
+        }
+    }
+
+    pub(super) fn sources(
+        &mut self,
+        out: &mut [f32],
+        #[cfg(target_os = "macos")] mut space: Option<&mut super::spatial::Sources>,
+    ) {
         self.drain_events();
 
         let frames = out.len() / 2;
@@ -374,16 +359,12 @@ impl Synth {
             let m_vol = self.master_vol.step(target_master);
             let u_vol = self.ui_vol.step(target_ui);
             let (ul, ur) = self.ui.next();
-            let (cl, cr) = self.chime.next();
-            let ui_l = (ul + cl * pause_g) * u_vol;
-            let ui_r = (ur + cr * pause_g) * u_vol;
+            let ui_l = ul * u_vol;
+            let ui_r = ur * u_vol;
             // Let the world fade out once, then only clock the menu and limiter.
             if pause_g == 0. {
-                let (l, r) = self
-                    .master
-                    .process(ui_l * m_vol, ui_r * m_vol, &self.config.master);
-                out[frame * 2] = l;
-                out[frame * 2 + 1] = r;
+                out[frame * 2] = ui_l * m_vol;
+                out[frame * 2 + 1] = ui_r * m_vol;
                 continue;
             }
             if self.control_countdown == 0 {
@@ -406,9 +387,14 @@ impl Synth {
             let (ll, lr) = self.skis[0].next(&self.config);
             let (rl, rr) = self.skis[1].next(&self.config);
             let (il, ir) = self.impacts.next();
+            let (pl, pr) = self.water.next();
+            let (il, ir) = (il + pl, ir + pr);
             let slide = self.ambience.slide();
             // Other skiers and loose snow can pass a stopped or airborne skier.
-            let (sl, sr) = self.ambience.nearby_snow();
+            let [[bank_l, glide_l, edge_l], [bank_r, glide_r, edge_r]] =
+                self.ambience.nearby_snow();
+            let sl = bank_l + glide_l + edge_l;
+            let sr = bank_r + glide_r + edge_r;
             // Let the last strike ring out over a jump. Make space for
             // the transient without pumping the menu or the distant air.
             let close = self.close.step(self.state.listener.worn);
@@ -434,9 +420,29 @@ impl Synth {
             let sum_l = (snow_l + wind_l + amb_l + ui_l) * m_vol;
             let sum_r = (snow_r + wind_r + amb_r + ui_r) * m_vol;
 
-            let (out_l, out_r) = self.master.process(sum_l, sum_r, &self.config.master);
-            out[frame * 2] = out_l;
-            out[frame * 2 + 1] = out_r;
+            out[frame * 2] = sum_l;
+            out[frame * 2 + 1] = sum_r;
+
+            #[cfg(target_os = "macos")]
+            if let Some(space) = space.as_deref_mut() {
+                // Feed the spatial mixer the same voices, once, before
+                // adding the dry menu and the independently panned sluff.
+                space.put(
+                    frame,
+                    [
+                        ((ll + rl + slide) * contact + il) * snow_scale,
+                        ((lr + rr + slide) * contact + ir) * snow_scale,
+                        (glide_l + edge_l) * snow_scale,
+                        (glide_r + edge_r) * snow_scale,
+                        wind_l,
+                        wind_r,
+                        amb_l,
+                        amb_r,
+                    ],
+                    [ui_l + bank_l * snow_scale, ui_r + bank_r * snow_scale],
+                    m_vol,
+                );
+            }
         }
     }
 }

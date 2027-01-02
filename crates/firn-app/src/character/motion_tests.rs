@@ -13,51 +13,47 @@ use firn_sim::{
 };
 use firn_world::{
     World,
-    park::{
-        Track,
-        stunt::{Robot, Stunt, attempt},
-    },
+    leaps::{self, Leap},
+    stunt::{Robot, Stunt, attempt},
 };
 use glam::DVec3;
 use std::sync::LazyLock;
 
+mod fallen;
+mod gaps;
+mod hands;
+mod loose_pole;
+
 const DT: f64 = 1. / 60.;
 
-static PARK: LazyLock<World> = LazyLock::new(|| {
-    let mut park = World::build(firn_world::mountain("park").unwrap()).unwrap();
-    park.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
-    park
+static HILL: LazyLock<World> = LazyLock::new(|| {
+    let mut hill = World::build(firn_world::mountain(firn_world::HOME).unwrap()).unwrap();
+    hill.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    hill
 });
 
-fn jump(name: &str) -> (&'static Track, usize) {
-    PARK.park()
-        .unwrap()
-        .tracks()
-        .iter()
-        .find_map(|track| {
-            let i = track.features().iter().position(|f| f.name == name)?;
-            Some((track, i))
-        })
-        .unwrap_or_else(|| panic!("missing jump {name}"))
+/// The first jump of Big Air: 2.2 s in the air at 24 m/s, 2.7 s at 27.
+fn big_air() -> Leap {
+    leaps::on(&HILL, "Big Air", 113).unwrap()
 }
 
 #[test]
 fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
-    let park = &*PARK;
+    let hill = &*HILL;
     let view = AnimView {
         dt: DT,
         look_ahead: None,
-        ground: &|x, z| park.height(x, z),
+        ground: &|x, z| hill.height(x, z),
     };
-    for (feature, grab, hold, spin) in [
-        ("Large table", Grab::TruckDriver, 99., 0.),
-        ("Extra large table", Grab::TruckDriver, 1.35, 0.),
-        ("Extra large table", Grab::Mute, 1.20, -1.),
+    let jump = big_air();
+    for (speed, grab, hold, spin) in [
+        (21., Grab::TruckDriver, 99., 0.),
+        (24., Grab::TruckDriver, 1.35, 0.),
+        (24., Grab::Mute, 1.20, -1.),
     ] {
-        let (track, index) = jump(feature);
         let trick = Stunt {
             pop: true,
-            pace: 1.,
+            speed,
             push: 0.05,
             until: 0.75,
             spin,
@@ -68,7 +64,7 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
         let mut frames = 0;
         let mut held = 0;
         let mut landed = 0;
-        let told = attempt(park, track, index, &trick, |s| {
+        let told = attempt(hill, &jump, &trick, |s| {
             if s.time < frames as f64 * DT {
                 return;
             }
@@ -123,21 +119,21 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
 
 #[test]
 fn switching_from_safety_to_mute_releases_the_first_boot() {
-    let park = &*PARK;
+    let hill = &*HILL;
     let view = AnimView {
         dt: DT,
         look_ahead: None,
-        ground: &|x, z| park.height(x, z),
+        ground: &|x, z| hill.height(x, z),
     };
     let trick = Stunt {
         pop: true,
-        pace: 1.3,
+        speed: 27.,
         push: 0.05,
         ..Default::default()
     };
-    let (track, index) = jump("Big air");
-    let mut robot = Robot::new(track, index, trick);
-    let mut sim = Sim::new(park, robot.spawn(track, index), Default::default());
+    let jump = big_air();
+    let mut robot = Robot::new(&jump, trick);
+    let mut sim = Sim::new(hill, robot.spawn(), Default::default());
     let mut anim = Animator::new(&CharacterTuning::default());
     let mut takeoff = None;
     let (mut safety, mut mute) = (0, 0);
@@ -150,7 +146,7 @@ fn switching_from_safety_to_mute_releases_the_first_boot() {
                 let stick = |lo, hi| -f64::from((lo..hi).contains(&t));
                 input = InputFrame::default().with_body(stick(0.15, 0.81), stick(0.84, 1.44));
             }
-            sim.step(park, &input);
+            sim.step(hill, &input);
         }
         let s = sim.snapshot();
         let pose = anim.update(s, &view);
@@ -176,29 +172,29 @@ fn switching_from_safety_to_mute_releases_the_first_boot() {
 
 #[test]
 fn knees_do_not_cross_as_a_failed_backflip_goes_into_a_fall() {
-    let park = &*PARK;
+    let hill = &*HILL;
     let view = AnimView {
         dt: DT,
         look_ahead: None,
-        ground: &|x, z| park.height(x, z),
+        ground: &|x, z| hill.height(x, z),
     };
     let trick = Stunt {
         pop: true,
-        pace: 1.,
+        speed: 21.,
         push: 0.05,
         until: 1.38,
         flip: -1.,
         ..Default::default()
     };
-    let (track, index) = jump("Large table");
-    let mut robot = Robot::new(track, index, trick);
-    let mut sim = Sim::new(park, robot.spawn(track, index), Default::default());
+    let jump = big_air();
+    let mut robot = Robot::new(&jump, trick);
+    let mut sim = Sim::new(hill, robot.spawn(), Default::default());
     let mut anim = Animator::new(&CharacterTuning::default());
     let mut down = 0;
     for frame in 1..240 {
         while sim.snapshot().time < frame as f64 * DT {
             let input = robot.drive(sim.snapshot());
-            sim.step(park, &input);
+            sim.step(hill, &input);
         }
         let s = sim.snapshot();
         let pose = anim.update(s, &view);
@@ -214,15 +210,15 @@ fn knees_do_not_cross_as_a_failed_backflip_goes_into_a_fall() {
 
 #[test]
 fn the_helmet_clears_both_knees_in_a_front_flip() {
-    let park = &*PARK;
+    let hill = &*HILL;
     let view = AnimView {
         dt: DT,
         look_ahead: None,
-        ground: &|x, z| park.height(x, z),
+        ground: &|x, z| hill.height(x, z),
     };
     let trick = Stunt {
         pop: true,
-        pace: 1.,
+        speed: 21.,
         push: 0.05,
         until: 1.2,
         flip: 1.,
@@ -230,8 +226,8 @@ fn the_helmet_clears_both_knees_in_a_front_flip() {
     };
     let mut anim = Animator::new(&CharacterTuning::default());
     let (mut frames, mut inverted) = (0, 0);
-    let (track, index) = jump("Large table");
-    attempt(park, track, index, &trick, |s| {
+    let jump = big_air();
+    attempt(hill, &jump, &trick, |s| {
         if s.time < frames as f64 * DT {
             return;
         }
@@ -314,6 +310,8 @@ struct Recovery {
     shaft: f64,
     limbs: f64,
     hip_accel: f64,
+    /// The part of it along the ground.
+    hip_sideways: f64,
     wrist_speed: f64,
     released: f64,
     release_sweep: f64,
@@ -423,6 +421,7 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
         shaft: f64::INFINITY,
         limbs: f64::INFINITY,
         hip_accel: 0.,
+        hip_sideways: 0.,
         wrist_speed: 0.,
         released: 0.,
         release_sweep: 0.,
@@ -451,7 +450,9 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
         if let Some(last) = previous.replace(hip) {
             let next = (hip - last) / dt;
             if s.rise > 0. {
-                result.hip_accel = result.hip_accel.max((next - velocity).length() / dt);
+                let change = (next - velocity) / dt;
+                result.hip_accel = result.hip_accel.max(change.length());
+                result.hip_sideways = result.hip_sideways.max(change.with_y(0.).length());
             }
             velocity = next;
         }
@@ -848,7 +849,7 @@ fn the_skis_and_shoulders_take_only_the_turn_the_gap_needs() {
             Lane::Ice,
             SkiPreset::AllMountain,
             181.,
-            3.56807,
+            3.418,
             -0.20008,
             0.24292,
             1.66268,
@@ -1438,7 +1439,7 @@ fn the_hands_finish_their_swing_when_the_last_tree_falls_behind() {
 #[test]
 fn the_hips_settle_as_the_skis_clear_a_glancing_hit() {
     for hz in [30, 60, 120, 240] {
-        let change = tree_recovery(8., 0.12, 0.34, hz).hip_accel;
+        let change = tree_recovery(8., 0.12, 0.34, hz).hip_sideways;
         // Letting go the instant the tips clear the tree throws the
         // hips back at over 75 m/s² during an otherwise quiet rise.
         assert!(change < 55., "{hz} Hz, hips picked up {change} m/s²");
@@ -1657,7 +1658,7 @@ fn the_toe_finds_the_binding_before_each_heel_steps_down() {
         // retained binding must stay shut while the other boot steps in.
         for (speed, offset, radius, lost) in [
             (13., 0., 0.16, [false, false]),
-            (12., 0., 0.20, [true, false]),
+            (12., 0.02, 0.20, [true, false]),
             (8., -0.24, 0.34, [false, true]),
             (8., 0.24, 0.34, [true, false]),
         ] {

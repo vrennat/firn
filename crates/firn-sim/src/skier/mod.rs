@@ -11,6 +11,7 @@ mod control;
 mod flight;
 mod grabs;
 mod hips;
+mod hold;
 mod pop;
 mod ride;
 mod skate;
@@ -23,19 +24,19 @@ use serde::{Deserialize, Serialize};
 
 pub use control::{Controller, Drive, Sense};
 pub use flight::{Flight, FlightTuning};
-pub use grabs::{Grab, GrabTuning};
+pub use grabs::{Grab, GrabHand, GrabTuning};
 pub use hips::HipTuning;
 pub use pop::{Pop, PopTuning};
 pub use ride::{Ride, RideTuning};
 pub use skate::{Skate, SkateTuning};
 pub use steady::{Guide, Hand, SteadyTuning, steady};
 pub use tricks::{Air, Landed, Trick, TrickSnap, TrickTuning, Tricks, Wall};
-pub use tuning::{SkierSize, SkierTuning};
+pub use tuning::SkierTuning;
 
 use crate::grind::Grind;
 use crate::input::InputFrame;
 use crate::math::{
-    G, Pose, atan2, clamp, exp, fabs, fmax, fmin, look_rotation, smoothstep, wrap_angle,
+    G, Pose, atan2, clamp, exp, fabs, fmax, fmin, lerp, look_rotation, smoothstep, wrap_angle,
 };
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
 use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
@@ -115,7 +116,6 @@ pub struct Skier {
 
 impl Skier {
     pub fn new(shape: &SkiShape, tune: SkierTuning, solver: &SolverTuning) -> Self {
-        let scale = tune.size.torso_scale();
         let body = |mass, inertia, centre| Body {
             pose: Pose::IDENTITY,
             velocity: DVec3::ZERO,
@@ -133,18 +133,15 @@ impl Skier {
         );
         let ski = || Ski::new(shape.clone(), Pose::IDENTITY, solver);
         Self {
+            // Together the bodies weigh 87 kg, skis and all.
             // About the spine: trunk and head 0.4, and 4 kg an arm held out with
             // the poles, 0.4 m away.
             upper: body(
-                40.0 * scale,
-                DVec3::new(2.3, tricks::CHEST, 2.2) * scale,
+                40.0,
+                DVec3::new(2.3, tricks::CHEST, 2.2),
                 DVec3::new(0.0, 0.03, 0.03),
             ),
-            pelvis: body(
-                18.0 * scale,
-                DVec3::new(0.24, 0.22, 0.24) * scale,
-                DVec3::ZERO,
-            ),
+            pelvis: body(18.0, DVec3::new(0.24, 0.22, 0.24), DVec3::ZERO),
             feet: [foot; 2],
             skis: [ski(), ski()],
             tune,
@@ -276,7 +273,7 @@ impl Skier {
         self.grind.reset();
         self.ride = Ride::default();
         self.tricks = Tricks::default();
-        self.upper.inertia.y = tricks::CHEST * self.tune.size.torso_scale();
+        self.upper.inertia.y = tricks::CHEST;
         self.drive = Drive::default();
         self.tuck = 0.0;
         self.legs = [Leg::default(); 2];
@@ -295,7 +292,6 @@ impl Skier {
         self.tricks = tricks;
         let input = &tricks.quiet(input);
         if let Some(arms) = tricks.arms() {
-            let arms = arms * self.tune.size.torso_scale();
             // Arms go in and out without a push from outside.
             let chest = &mut self.upper;
             let long = chest.pose.up();
@@ -312,7 +308,8 @@ impl Skier {
         let drive = control.drive(self, input, &grind, scene.terrain, dt);
         self.control = control;
         let mut drive = grind.drive(self, drive);
-        let rebound = self.rebound(&grind, &mut drive.torque);
+        let rebound =
+            self.rebound(&grind, &mut drive.torque) + self.check_split(&grind, &mut drive.torque);
         self.drive = drive;
         self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
 
@@ -466,6 +463,89 @@ impl Skier {
             on_pelvis.1 + hand.pelvis + turn[1].1,
             dt,
         );
+        if input.slow() >= 0.95 {
+            self.hold_stop(middle, dt);
+        }
+    }
+
+    // When one ski slows suddenly in a fast skid, the knees tip onto
+    // opposing edges and the snow can drive the feet apart faster than
+    // the stance servo can follow. Brace against the opening motion
+    // while the hips still have travel left.
+    fn check_split(&self, grind: &Grind, torque: &mut [DVec3; 2]) -> DVec3 {
+        let f = &self.control.sense;
+        let speed = f.feet_speed;
+        if speed < 20.
+            || f.contact[0] + f.contact[1] <= 0.
+            || self.skate.share > 0.
+            || self.tricks.pivoting()
+            || self.ride.on()
+            || grind.mode != crate::grind::Mode::Free
+        {
+            return DVec3::ZERO;
+        }
+        let [a, b] = &self.feet;
+        let gap = b.com() - a.com();
+        let mut brace = self.pitch_brace(gap, torque);
+        if self.control.brakes.sideways {
+            let out = gap.dot(f.right) - self.tune.stance_width[0];
+            let sideways = smoothstep(0.05, 0.26, out)
+                * smoothstep(20., 30., speed)
+                * (1. - smoothstep(0.0, 0.40, self.control.wedge()));
+            brace = fmax(brace, sideways);
+        }
+        if brace == 0. {
+            return DVec3::ZERO;
+        }
+        // Equal and opposite through the two centres. No steering moment,
+        // and no force at all once the gap starts to close.
+        let axis = gap.normalize();
+        let opening = (b.velocity - a.velocity).dot(axis);
+        axis * (brace * clamp(self.tune.leg_stop[1] * opening, 0., self.tune.leg_force))
+    }
+
+    // A diving shovel in powder or a caught tail on steep snow can
+    // drag one ski behind the other.
+    // Share the pitch load through both ankles while both skis are
+    // planted. Leave the tips free to turn in during a braking wedge.
+    fn pitch_brace(&self, gap: DVec3, torque: &mut [DVec3; 2]) -> f64 {
+        let f = &self.control.sense;
+        let switch = f.speed < -20. && f.normal.y < 0.9;
+        let strength = if switch {
+            // Let the shorter tails follow the terrain independently on
+            // gentler runs. Ease the brace in from 26 to 35 degrees.
+            smoothstep(20., 30., -f.speed) * smoothstep(0.1, 0.18, 1. - f.normal.y)
+        } else if f.speed > 20. && f.soft > 0.55 {
+            smoothstep(20., 30., f.speed) * smoothstep(0.55, 0.95, f.soft)
+        } else {
+            return 0.;
+        };
+        let planted = smoothstep(0.25, 0.85, fmin(f.contact[0], f.contact[1]));
+        let release = 1. - smoothstep(0., 0.70, self.control.wedge());
+        let coupled = strength * planted * release;
+        let [a, b] = &self.feet;
+        let pitch = (a.pose.forward() - b.pose.forward()).dot(f.normal);
+        let [free, stiff] = self.tune.nose;
+        let room = 0.5 * free;
+        if pitch.abs() > room {
+            let error = pitch - clamp(pitch, -room, room);
+            let rate = (a.spin - b.spin).dot(f.right);
+            let damping = self.tune.boot_damp[0] * smoothstep(0., 0.1, error.abs());
+            let limit = self.tune.boot_flex;
+            let effort = clamp(stiff * error + damping * rate, -limit, limit);
+            let pair = f.right * (coupled * effort * if switch { 0.5 } else { 1. });
+            torque[0] -= pair;
+            torque[1] += pair;
+        }
+
+        // Allow a normal lead. If a ski still catches, resist only
+        // further separation. Leave the trailing leg free on a switch
+        // step or wedge. A buried shovel still needs the pull in powder.
+        let width = self.tune.stance_width[0];
+        // Use less force through a caught tail. A full pull can twist
+        // the downhill boot out of its binding before the ski releases.
+        let pull = if switch { 0.4 * coupled } else { strength };
+        pull * smoothstep(width, 1.5 * width, gap.dot(f.heading).abs())
     }
 
     /// A lip can kick one ski up even when both legs are shortening
@@ -586,7 +666,11 @@ impl Skier {
         // damping, and a boot left to rock on it fore and aft, some 8 times a
         // second, never stops while a turn lasts. The ankle calms it, and gives
         // in to the slower pitching of the snow.
-        let [firm, slow] = t.boot_damp;
+        // On a very steep face the skis stand high on their edges. The same rocking
+        // swings them round there, so it is calmed harder.
+        let perched = self.control.sense.perched;
+        let firm = lerp(t.boot_damp[0], t.perched_damp[0], perched);
+        let slow = lerp(t.boot_damp[1], t.perched_damp[1], perched);
         let rate = self.feet[i].spin.dot(side);
         let last = self.legs[i].pitching;
         let pitching = last + (rate - last) * (1.0 - exp(-dt / slow));
@@ -647,19 +731,18 @@ mod tests {
     use crate::test_hill::Plane;
 
     #[test]
-    fn older_tuning_keeps_the_original_drag() {
+    fn numbers_a_tuning_leaves_out_are_those_of_today() {
         use serde::de::value::{Error, MapDeserializer};
 
         let fields = core::iter::empty::<(&str, f64)>();
-        let old = SkierTuning::deserialize(MapDeserializer::<_, Error>::new(fields)).unwrap();
-        assert_eq!(old.drag_area, SkierTuning::default().drag_area);
-        assert_eq!(old.tuck_drag_rise, [0.0; 3]);
+        let tune = SkierTuning::deserialize(MapDeserializer::<_, Error>::new(fields)).unwrap();
+        assert_eq!(tune, SkierTuning::default());
     }
 
     #[test]
     fn racing_drag_depends_on_relative_airspeed_and_tuck() {
         let snow = Plane::preset(0.0, SnowPreset::FirmGroomed);
-        let drag = |speed, tailwind, tucked: bool, legacy| {
+        let drag = |speed, tailwind, tucked: bool, plain| {
             let spawn = Spawn {
                 heading: DVec3::Z,
                 speed,
@@ -670,7 +753,7 @@ mod tests {
                 ..Setup::default()
             };
             let mut tune = SkierTuning::default();
-            if legacy {
+            if plain {
                 tune.tuck_drag_rise = [0.0; 3];
             }
             let mut sim = Sim::with_tuning(&snow, spawn, setup, tune);
@@ -716,6 +799,98 @@ mod tests {
         assert_eq!(response(35., true, false), quiet);
         assert_eq!(response(25., false, true), quiet);
         assert_eq!(response(-35., false, true), quiet);
+    }
+
+    #[test]
+    fn a_diving_tip_shares_pitch_and_a_late_foot_only_checks_opening() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        s.control.sense = Sense {
+            normal: DVec3::Y,
+            heading: DVec3::Z,
+            right: -DVec3::X,
+            contact: [1.; 2],
+            speed: 33.,
+            feet_speed: 33.,
+            soft: 1.,
+            ..Sense::default()
+        };
+        s.feet[0].pose.q = DQuat::from_rotation_x(0.25);
+        s.feet[1].pose.p = DVec3::new(-0.3, 0., 0.57);
+        s.feet[1].velocity = DVec3::Z * 4.;
+        let response = |s: &Skier| {
+            let mut torque = [DVec3::ZERO; 2];
+            (s.check_split(&s.grind, &mut torque), torque)
+        };
+        let (pull, [a, b]) = response(&s);
+        assert!(a.x < 0. && a == -b);
+        let gap = s.feet[1].com() - s.feet[0].com();
+        assert!(pull.dot(s.feet[1].velocity) > 0.);
+        assert!(pull.cross(gap).length() < 1e-10);
+        s.feet[1].velocity = -s.feet[1].velocity;
+        assert_eq!(response(&s).0, DVec3::ZERO);
+        s.feet[1].velocity = -s.feet[1].velocity;
+        for (soft, contact) in [(0., 1.), (1., 0.)] {
+            s.control.sense.soft = soft;
+            s.control.sense.contact = [contact; 2];
+            assert_eq!(response(&s), (DVec3::ZERO, [DVec3::ZERO; 2]));
+        }
+    }
+
+    #[test]
+    fn the_switch_brace_needs_speed_a_steep_slope_and_an_opening_stance() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        let slope = DQuat::from_rotation_x(0.8);
+        let up = slope * DVec3::Y;
+        let heading = slope * DVec3::NEG_Z;
+        s.control.sense = Sense {
+            normal: up,
+            heading,
+            right: DVec3::X,
+            contact: [1.; 2],
+            speed: -32.,
+            feet_speed: 32.,
+            ..Sense::default()
+        };
+        let turn = slope * DQuat::from_rotation_y(std::f64::consts::PI);
+        s.feet[0].pose.q = turn * DQuat::from_rotation_x(0.24);
+        s.feet[1].pose.q = turn;
+        // Match the separation of the loaded centres, including the
+        // different offset of the pitched boot from its ankle.
+        let gap = s.feet[1].com() - s.feet[0].com();
+        s.feet[1].pose.p += DVec3::X * 0.32 + heading * 0.56 - gap;
+        let response = |s: &Skier| {
+            let mut torque = [DVec3::ZERO; 2];
+            (s.check_split(&s.grind, &mut torque), torque)
+        };
+        s.feet[1].velocity = heading * 2.;
+        let (pull, [a, b]) = response(&s);
+        assert!(pull.dot(heading) > 0.);
+        assert!((pull.length() - 0.4 * s.tune.leg_force).abs() < 1e-6);
+        assert!(a.x > 0. && a == -b);
+        for contact in [[0., 1.], [1., 0.]] {
+            s.control.sense.contact = contact;
+            assert_eq!(response(&s), (DVec3::ZERO, [DVec3::ZERO; 2]));
+        }
+        s.control.sense.contact = [1.; 2];
+        s.control.brakes.wedge = 1.;
+        assert_eq!(response(&s), (DVec3::ZERO, [DVec3::ZERO; 2]));
+        s.control.brakes.wedge = 0.;
+        s.feet[1].velocity *= -1.;
+        assert_eq!(response(&s).0, DVec3::ZERO);
+        s.feet[1].velocity *= -1.;
+        for (speed, normal, contact) in [
+            (-32., DVec3::Y, 1.),
+            (-18., up, 1.),
+            (32., up, 1.),
+            (-32., up, 0.),
+        ] {
+            s.control.sense.speed = speed;
+            s.control.sense.normal = normal;
+            s.control.sense.contact = [contact; 2];
+            assert_eq!(response(&s), (DVec3::ZERO, [DVec3::ZERO; 2]));
+        }
     }
 
     #[test]

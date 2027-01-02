@@ -1,8 +1,8 @@
 //! The mountain from above, for placing things: `cargo run --release -p
 //! firn-world --example chart > chart.ppm`. One pixel is 2 m. Lines have a tick
 //! every 100 m and a larger one every 500 m, contours are 100 m apart. Trees are
-//! green, rocks grey, scenery red. `PLACE` picks another mountain, `CROP=x,z,size` (m) shows a part, and
-//! `TABLE=1` prints where each line runs instead.
+//! green, rocks grey, scenery red. `CROP=x,z,size` (m) shows a part, and `TABLE=1`
+//! prints where each line runs instead.
 
 mod place;
 
@@ -15,7 +15,7 @@ use firn_world::World;
 use std::io::Write;
 
 fn main() {
-    let mountain = place::place();
+    let mountain = place::home();
     let mut world = World::build(mountain).expect("mountain");
     world.apply_conditions(&presets()[0], &SnowTuning::default());
     let lines = world.drop_points().len();

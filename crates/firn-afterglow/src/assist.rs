@@ -9,11 +9,23 @@ use firn_sim::{
 #[derive(Default)]
 pub struct Assist {
     approach: [f64; 2],
+    /// A steering correction begun while the skis were just bouncing.
+    correction: f64,
+    since_pop: Option<f64>,
+    crouching: bool,
+    /// How long the latest crouch has lasted, s.
+    crouch: f64,
+    /// Which pushes began in the crouch before a pop, to wind up a trick.
+    wound: [bool; 2],
     flick: [Flick; 2],
 }
 
 // The last bit of ski flex can keep the bases loaded for a few frames
-// beyond a visible lip. Carry a short *released* throw over that gap.
+// beyond a visible lip. A push begun in this window can still be a
+// throw, whether the thumb lets go before takeoff or stays on the stick.
+const LIP_WINDOW: f64 = 0.14;
+const MIN_FLIGHT: f64 = 0.55;
+
 #[derive(Default)]
 struct Flick {
     pressed: f64,
@@ -38,13 +50,13 @@ impl Flick {
             }
         } else if !air {
             self.remaining = 0.;
-            if (0.035..0.14).contains(&self.pressed) {
+            if (0.035..LIP_WINDOW).contains(&self.pressed) {
                 self.waiting = 0.085;
             }
             self.pressed = 0.;
             self.waiting -= TICK;
         } else {
-            if self.waiting > 0. || (0.035..0.14).contains(&self.pressed) {
+            if self.waiting > 0. || (0.035..LIP_WINDOW).contains(&self.pressed) {
                 self.remaining = 0.115;
             }
             self.pressed = 0.;
@@ -59,7 +71,7 @@ impl Flick {
 }
 
 impl Assist {
-    pub fn guide(&mut self, sim: Option<&Sim>, request: InputFrame) -> InputFrame {
+    pub fn guide(&mut self, sim: Option<&Sim>, mut request: InputFrame) -> InputFrame {
         // Use the same contact as the trick solver. The public takeoff
         // event waits for 120 ms of air to rule out a bouncing ski.
         let air = sim.is_some_and(|sim| {
@@ -69,12 +81,103 @@ impl Assist {
                 && !skier.grind.touching()
                 && skier.skis.iter().all(|ski| ski.report.load <= 20.)
         });
+        // A deliberate pop can leave the bases loaded for a few frames.
+        // Keep a new push through that interval, but never promote an
+        // existing carve. Pass the actual stick through, with no extra torque.
+        let mut fresh_flip = false;
+        if let Some(s) = sim {
+            let t = &s.skier.tune;
+            // When the skis are just bouncing, a gate correction is still
+            // steering. Only carry a firm new push or a pop through that gap.
+            let steer = request.steer();
+            let spin = s.skier.tricks.lip_push(steer);
+            let lifting = s.skier.control.flight.air > 0.
+                && s.snapshot().mode != firn_sim::snapshot::SkierMode::Airborne;
+            let carrying = self.correction * steer.signum() >= 0.2;
+            let before = if carrying {
+                self.correction
+            } else {
+                self.approach[0]
+            };
+            let new_push = steer.abs() > 0.8 && before * steer.signum() < 0.6;
+            self.correction = if request.buttons.has(Buttons::SIDE_SPIN)
+                && !s.skier.tricks.popped()
+                && !new_push
+                && (carrying || lifting && !spin)
+            {
+                // Preserve this decision through brief renewed contact.
+                // A filtered stick returning to its full value is not a
+                // second push by the player.
+                request.buttons.0 &= !Buttons::SIDE_SPIN.0;
+                steer
+            } else {
+                0.
+            };
+            if air && request.buttons.has(Buttons::SIDE_SPIN) && spin {
+                self.approach[0] = 0.;
+            }
+            if s.skier.control.began_pop() {
+                self.since_pop = Some(0.);
+                self.wound = [0, 1].map(|i| {
+                    let held = self.flick[i].pressed;
+                    held > 0. && held <= self.crouch
+                });
+            }
+            let low = request.body() < -t.pop.stick[0];
+            if low {
+                self.crouch = if self.crouching { self.crouch } else { 0. } + TICK;
+            }
+            self.crouching = low;
+            if let Some(age) = self.since_pop {
+                if air
+                    && request.steer().abs() > t.tricks.push[0]
+                    && self.flick[0].pressed <= age + t.tricks.steer_grace
+                {
+                    self.approach[0] = 0.;
+                }
+                if air {
+                    // A turn from before the crouch is still a carve.
+                    for (approach, wound) in self.approach.iter_mut().zip(self.wound) {
+                        if wound {
+                            *approach = 0.;
+                        }
+                    }
+                }
+                self.since_pop = (!air && age < t.pop.push).then_some(age + TICK);
+            } else if air
+                && s.skier.grind.mode == Mode::Free
+                && (request.buttons.has(Buttons::SIDE_SPIN)
+                    || s.skier.control.flight.left >= MIN_FLIGHT)
+                && request.steer().abs() > t.tricks.push[0]
+                && (TICK..LIP_WINDOW).contains(&self.flick[0].pressed)
+            {
+                // Read the grounded press before the first airborne sample
+                // clears it. Let the solver see only the actual held input.
+                self.approach[0] = 0.;
+            }
+            let pitch = request.stance();
+            let [_, back, front] = t.tricks.room;
+            fresh_flip = air
+                && s.skier.grind.mode == Mode::Free
+                && pitch.abs() > t.tricks.push[0]
+                && (TICK..LIP_WINDOW).contains(&self.flick[1].pressed)
+                && s.skier.control.flight.left > if pitch > 0. { front } else { back };
+        } else {
+            self.since_pop = None;
+        }
         // Do not convert a direction change over chatter into a
         // buffered trick. A direct request always reaches the solver.
-        if air && sim.is_some_and(|s| s.skier.control.flight.left < 0.55) {
+        if air && sim.is_some_and(|s| s.skier.control.flight.left < MIN_FLIGHT) {
             self.flick = Default::default();
         }
-        self.controls(air, request)
+        let hand = self.controls(air, request);
+        if fresh_flip {
+            // Unlike a spin, a flip shares the stance axis without a
+            // separate button. End the stance on the first unloaded
+            // tick so a still-held push can start a flip on the next.
+            self.approach[1] = 0.;
+        }
+        hand
     }
 
     fn controls(&mut self, air: bool, mut hand: InputFrame) -> InputFrame {

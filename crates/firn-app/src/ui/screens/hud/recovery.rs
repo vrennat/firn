@@ -10,7 +10,7 @@ pub(super) fn restart(
     device: InputDevice,
     scale: f32,
 ) {
-    let progress = game.restart_hold_progress.clamp(0., 1.);
+    let progress = game.segment.restart_hold_progress.clamp(0., 1.);
     let mut p = p.clone();
     p.set_opacity(ease(progress / 0.18));
     let origin = p.clip_rect().right_bottom();
@@ -66,7 +66,7 @@ pub(super) fn fall(
 ) -> UiCommand {
     let mut command = UiCommand::None;
     let hands = game.pad_style();
-    let age = game.crash_timer as f32;
+    let age = game.segment.crash_timer as f32;
     let opacity = ease((age - 0.35) / 0.22);
     let area = Rect::from_min_size(
         ctx.content_rect().right_bottom() - vec2(346., 110.) * scale,
@@ -89,7 +89,8 @@ pub(super) fn fall(
                 .into_iter()
                 .enumerate()
                 {
-                    if (i == 1 && game.crash_timer <= 0.6) || (i == 2 && game.expedition.is_some())
+                    if (i == 1 && game.segment.crash_timer <= 0.6)
+                        || (i == 2 && game.expedition.is_some())
                     {
                         continue;
                     }

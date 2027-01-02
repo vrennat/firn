@@ -60,15 +60,48 @@ pub fn scree(shape: usize) -> [(DVec3, DVec3); 8] {
 impl Thing {
     /// Slender parts and soft branches, in addition to any solid posts.
     pub(crate) fn contacts(&self, mut add: impl FnMut(Contact)) {
-        let mut part = |kind, a, b, radius| {
-            add(Contact {
-                axis: [self.point(a), self.point(b)],
-                radius: radius * self.size,
-                kind,
-            })
+        let mut part = |kind, a: DVec3, b: DVec3, radius| {
+            let mut piece = |a, b| {
+                add(Contact {
+                    axis: [self.point(a), self.point(b)],
+                    radius: radius * self.size,
+                    kind,
+                })
+            };
+            // What is below the foot goes down with the slope. What is above stays.
+            if a.y.min(b.y) < 0. && a.y.max(b.y) > 0. {
+                let foot = (a.lerp(b, a.y / (a.y - b.y))).with_y(0.);
+                piece(a, foot);
+                piece(foot, b);
+            } else {
+                piece(a, b);
+            }
         };
         let up = DVec3::Y;
+        let shape_rng = |count| {
+            let shape = self.variant as usize % count;
+            Pcg32::new(self.model as u64 * 31 + shape as u64, 457)
+        };
         match self.model {
+            Model::OldPine => {
+                let tree = trunk::pine(&mut shape_rng(trunk::PINES));
+                for &[(a, r), (b, s)] in tree.spine[1..].array_windows() {
+                    part(Barrier, a, b, (r + s) * 0.5);
+                }
+                for (joint, tip, _) in tree.arms {
+                    let base = tree.spine[joint].0;
+                    let bend = trunk::bend(base, tip);
+                    part(Barrier, base, bend, 0.0115);
+                    part(Barrier, bend, tip, 0.0075);
+                }
+            }
+            Model::Birch => {
+                for stem in trunk::birch(&mut shape_rng(trunk::BIRCHES)) {
+                    part(Barrier, trunk::FORK, stem.knee, 0.0125);
+                    part(Barrier, stem.knee, stem.split, 0.009);
+                    part(Barrier, stem.split, stem.top, 0.005);
+                }
+            }
             Model::Sapling => part(Foliage, up * 0.08, up * 0.81, 0.16),
             Model::Bush => part(Foliage, up * 0.22, up * 0.61, 0.48),
             Model::Straw => part(Foliage, up * 0.18, DVec3::new(0.12, 0.58, 0.), 0.4),
@@ -99,13 +132,6 @@ impl Thing {
                 for (at, half, yaw) in lumps(self.variant as usize % 3) {
                     let end = DVec3::new(cos(yaw), 0., -sin(yaw)) * (half.x - half.y);
                     part(Crust, at - end, at + end, half.y);
-                }
-            }
-            Model::SlatFence => {
-                let half = DVec3::X * 1.47;
-                for i in 0..3 {
-                    let p = DVec3::new(0., 0.42 + 0.42 * i as f64, 0.06);
-                    part(Barrier, p - half, p + half, 0.105);
                 }
             }
             Model::Hut | Model::RimeHut => {
@@ -150,22 +176,6 @@ impl Thing {
                 let half = DVec3::X * 0.45;
                 part(Barrier, cross - half, cross + half, 0.065);
             }
-            Model::SnowBridge => {
-                let half = DVec3::X * 1.92;
-                for i in 0..6 {
-                    let y = 0.35 + 0.5 * i as f64;
-                    let p = DVec3::new(0., y, -0.22 + 0.22 * y);
-                    part(Barrier, p - half, p + half, 0.1);
-                }
-                for x in [-1.5, 1.5] {
-                    part(
-                        Barrier,
-                        DVec3::new(x, -0.9, 2.1),
-                        DVec3::new(x, 1.9, 0.3),
-                        0.075,
-                    );
-                }
-            }
             Model::Sign => {
                 for (y, a, length) in SIGN_BOARDS {
                     let dir = DVec3::new(cos(a), 0., sin(a));
@@ -197,15 +207,6 @@ impl Thing {
                     part(Barrier, up * 23. + d * 0.4, d * 12. - up * 1.5, 0.022);
                 }
             }
-            Model::Bell => {
-                let half = DVec3::X * 1.8;
-                part(Barrier, up * 4.61 - half, up * 4.61 + half, 0.23);
-                part(Barrier, up * 3.13, up * 3.91, 0.55);
-                let lip = DVec3::X * 0.66;
-                part(Barrier, up * 2.92 - lip, up * 2.92 + lip, 0.24);
-                part(Barrier, up * 2.45, up * 2.78, 0.15);
-                part(Marker, up * 2.45, DVec3::new(0.1, 0.9, 0.), 0.022);
-            }
             Model::Cross => {
                 let half = DVec3::X * 0.93;
                 part(Barrier, up * 3.76 - half, up * 3.76 + half, 0.17);
@@ -219,55 +220,52 @@ impl Thing {
                     part(Barrier, p - side, p + side, 0.42);
                 }
             }
-            Model::Pylon | Model::GondolaTower => {
-                let (height, width, length, radius) = if self.model == Model::Pylon {
-                    (10., 2.1, 0.85, 0.18)
-                } else {
-                    (17.9, 3.4, 1.95, 0.34)
-                };
-                let mid = up * height;
-                let half = DVec3::X * width;
-                part(Barrier, mid - half, mid + half, radius);
+            Model::GondolaTower => {
+                // The lower rungs stand proud of the tapered mast.
+                let ladder = |x, y: f64| DVec3::new(x, y, 0.81 - 0.23 * y / 16.3);
+                for x in [-0.20, 0.20] {
+                    part(Barrier, ladder(x, 2.4), ladder(x, 15.8), 0.028);
+                }
+                for i in 0..=12 {
+                    let y = 2.6 + 0.5 * f64::from(i);
+                    part(Barrier, ladder(-0.20, y), ladder(0.20, y), 0.022);
+                }
+                let mid = up * 17.9;
+                let half = DVec3::X * 3.4;
+                part(Barrier, mid - half, mid + half, 0.34);
                 for p in [mid - half, mid + half] {
-                    let side = DVec3::Z * length;
-                    part(Barrier, p - side, p + side, radius);
+                    let side = DVec3::Z * 1.95;
+                    part(Barrier, p - side, p + side, 0.34);
                 }
             }
+            Model::WestDock => dock::contacts(|a, b, r| part(Barrier, a, b, r)),
+            Model::EastDock => head::EAST_DOCK.contacts(|a, b, r| part(Barrier, a, b, r)),
+            Model::Icehouse => head::ICEHOUSE.contacts(|a, b, r| part(Barrier, a, b, r)),
+            Model::Crowbar => head::CROWBAR.contacts(|a, b, r| part(Barrier, a, b, r)),
+            Model::CrowbarHut => hut::contacts(|a, b, r| part(Barrier, a, b, r)),
+            Model::Sugarhouse => head::SUGARHOUSE.contacts(|a, b, r| part(Barrier, a, b, r)),
             Model::Station => {
+                for (mid, size) in station_rails() {
+                    let radius = size.x * 0.5;
+                    let half = (size - DVec3::splat(size.x)) * 0.5;
+                    part(Barrier, mid - half, mid + half, radius);
+                }
                 // The bullwheel and pitched roof leave room to ski underneath.
-                for i in -6_i32..=6 {
-                    let x = 0.55 * i as f64;
-                    let roof = DVec3::new(x, 6.75 - x.abs() * 1.1 / 2.8, 0.);
-                    let half = DVec3::Z * 3.55;
+                for i in -4..=4 {
+                    let x = STATION_POST * f64::from(i) / 4.;
+                    let roof = DVec3::new(x, 6.88 - x.abs() * 1.15 / STATION_POST, 0.);
+                    let half = DVec3::Z * 3.2;
                     part(Barrier, roof - half, roof + half, 0.32);
-                    if i.abs() <= 3 {
-                        let p = DVec3::new(x, 4.63, 0.);
-                        let side = DVec3::Z * (1.8 * 1.8 - x * x).sqrt();
-                        part(Barrier, p - side, p + side, 0.28);
-                    }
+                    let p = DVec3::new(x, 4.63, 0.);
+                    let side = DVec3::Z * (1.8 * 1.8 - x * x).sqrt();
+                    part(Barrier, p - side, p + side, 0.28);
+                }
+                for side in [-1., 1.] {
+                    let at = |x| DVec3::new(side * x, 4.63, -STATION_LEAD);
+                    part(Barrier, at(1.7), at(3.4), 0.34);
                 }
             }
-            Model::Chair | Model::FallenChair => {
-                let mut rail = |a, b, r| {
-                    let lay = |p: DVec3| {
-                        if self.model == Model::FallenChair {
-                            DVec3::new(p.y + 2.4, 0.42 + 0.62 * p.x + 0.2 * p.z, p.z - 0.5 * p.x)
-                        } else {
-                            p
-                        }
-                    };
-                    part(Barrier, lay(a), lay(b), r);
-                };
-                let side = DVec3::X * 0.62;
-                for y in [-2.85, -2.53, -2.25] {
-                    let p = DVec3::new(0., y, if y < -2.8 { 0.08 } else { -0.2 });
-                    rail(p - side, p + side, 0.22);
-                }
-                rail(DVec3::ZERO, -up * 0.9, 0.04);
-                let elbow = DVec3::new(0.75, -1.5, -0.1);
-                rail(-up * 0.9, elbow, 0.04);
-                rail(elbow, DVec3::new(0.75, -2.9, 0.), 0.04);
-            }
+            Model::Groomer => groomer::contacts(part),
             Model::Cabin => {
                 part(Barrier, DVec3::ZERO, -up * 2., 0.08);
                 part(Barrier, -up * 3.38, -up * 2.99, 1.1);
@@ -296,6 +294,7 @@ impl Props {
         for thing in &self.things {
             thing.contacts(&mut add);
         }
+        world.guard_switchyard(&mut add);
         fixtures(world, |fixture| match fixture {
             Fixture::Bar(a, b, radius, paint) => {
                 // The flexible starting wand gives way.
@@ -337,7 +336,7 @@ impl Props {
                 }
             }
         }
-        for flag in world.markers() {
+        for flag in world.mountain().markers() {
             let p = DVec3::new(flag.x, world.height(flag.x, flag.z), flag.z);
             let out = DVec3::new(flag.out.0, 0., flag.out.1);
             add(Contact {
@@ -406,7 +405,7 @@ impl Props {
             let along = rope.along();
             let d = p - rope.posts[0];
             let across = d.z * along.x - d.x * along.y;
-            if (across.abs() - rope.gauge()).abs() > r + 1.5 {
+            if (across.abs() - Rope::GAUGE).abs() > r + 1.5 {
                 continue;
             }
             for t in rope.carriers(time) {
@@ -429,45 +428,56 @@ impl Props {
 }
 
 impl Rope {
+    const CABIN_SPEED: f64 = 5.5;
+
+    fn cabin_offsets(&self, long: f64) -> impl Iterator<Item = f64> {
+        let (spacing, lead) = self.cabins;
+        (0..(long / spacing) as usize).map(move |i| i as f64 * spacing + lead)
+    }
+
+    /// Boarding to unloading in run seconds, for each uphill cabin on
+    /// the line at time zero. Each repeats after one trip's duration.
+    pub fn ascents(&self) -> impl Iterator<Item = std::ops::Range<f64>> + '_ {
+        let long = self.length();
+        self.cabin_offsets(long).map(move |at| {
+            let start = -at / Self::CABIN_SPEED;
+            start..start + long / Self::CABIN_SPEED
+        })
+    }
+
     /// The polyline of one cable, including sag.
     pub fn cable(&self, sign: f64) -> impl Iterator<Item = DVec3> + '_ {
         let along = self.along();
-        let side = DVec3::new(-along.y, 0., along.x) * (sign * self.gauge());
+        let side = DVec3::new(-along.y, 0., along.x) * (sign * Self::GAUGE);
         let long = self.length();
         let steps = (long / 11.).ceil() as usize;
-        (0..=steps).map(move |k| self.point(k as f64 / steps as f64 * long) + side)
+        let samples = (0..=steps).map(|k| self.point(k as f64 / steps as f64 * long));
+        let line = gondola_line(&self.posts, samples);
+        // Continue the fixed cable into the drive at either end. The
+        // carriers still stop at the station posts, so travel is unchanged.
+        let lead = DVec3::new(along.x, 0., along.y) * STATION_LEAD;
+        std::iter::once(self.posts[0] - lead)
+            .chain(line)
+            .chain([self.posts[self.posts.len() - 1] + lead])
+            .map(move |p| p + side)
     }
 
-    /// Chairs and moving gondolas share the run clock with the skier.
+    /// Moving cabins share the run clock with the skier.
     pub fn carriers(&self, time: f64) -> impl Iterator<Item = Thing> + '_ {
-        let (model, spacing, pace) = match self.kind {
-            LiftKind::Disused => (Model::Chair, 22., 0.),
-            LiftKind::Gondola => (Model::Cabin, 74., 5.5),
-        };
         let long = self.length();
         let along = self.along();
-        (0..2 * (long / spacing) as usize).filter_map(move |k| {
-            let number = k / 2;
-            let up = k % 2 == 0;
-            let at = (number as f64 * spacing + 9. + pace * time).rem_euclid(long);
-            let at = if up { at } else { long - at };
-            // Missing seats on the disused lift and none low at its ends.
-            if model == Model::Chair
-                && ((k * 7 + number * 3) % 11 < 4 || at < RAMP || at > long - RAMP)
-            {
-                return None;
-            }
-            let front = if up { along } else { -along };
-            let side = DVec2::new(-front.y, front.x);
-            let p = self.point(at) + DVec3::new(side.x, 0., side.y) * self.gauge();
-            let swing = 0.05 * sin(time * 0.7 + k as f64);
-            Some(Thing::new(
-                model,
-                p,
-                (front + side * swing).normalize(),
-                1.,
-                0,
-            ))
-        })
+        self.cabin_offsets(long)
+            .flat_map(|at| [at, at])
+            .enumerate()
+            .map(move |(k, offset)| {
+                let up = k % 2 == 0;
+                let at = (offset + Self::CABIN_SPEED * time).rem_euclid(long);
+                let at = if up { at } else { long - at };
+                let front = if up { along } else { -along };
+                let side = DVec2::new(-front.y, front.x);
+                let p = self.point(at) + DVec3::new(side.x, 0., side.y) * Self::GAUGE;
+                let swing = 0.05 * sin(time * 0.7 + k as f64);
+                Thing::new(Model::Cabin, p, (front + side * swing).normalize(), 1., 0)
+            })
     }
 }

@@ -25,6 +25,12 @@ pub struct Note {
     pub tick: Option<u64>,
     pub context: std::sync::Arc<std::sync::OnceLock<(String, String)>>,
     facts: String,
+    /// The same in numbers, for a report: screen, camera, place, drop, tick
+    /// and the clocks of a replay and of Afterglow in ms.
+    mark: [i32; 7],
+    /// Whether the player was sharing when the note was opened, and whether
+    /// nobody else could be in the picture.
+    shares: [bool; 2],
     text: String,
     first: bool,
     opening_f: bool,
@@ -34,6 +40,20 @@ pub struct Note {
 impl Note {
     pub fn path(&self) -> String {
         format!("marks/mark-{}-{}.png", self.unix, self.ms)
+    }
+    /// What a report takes from a note, once it is saved here.
+    pub(super) fn shared(&self) -> crate::reports::Noted {
+        let run = self.tick.and(self.context.get());
+        let stamp = |run: &str| run.strip_prefix("run-")?.strip_suffix(".csv")?.parse().ok();
+        crate::reports::Noted {
+            // Without account paths, addresses and invites, as in the log.
+            text: private_text(self.text.trim()),
+            mark: self.mark,
+            shared: self.shares[0],
+            alone: self.shares[1],
+            run: run.and_then(|(run, _)| stamp(run)),
+            picture: self.picture.as_ref().map(|_| self.path()),
+        }
     }
     pub fn line(&self, session: &str, commit: &str, run: &str, before: &str) -> String {
         let file = if self.picture.is_some() {
@@ -70,7 +90,22 @@ impl Logbook {
             ))
         .then_some(s.tick);
         let scale = game.render_cfg.scale;
-        let (place, scene) = if let Some((_, time)) = ridge {
+        let camera = match game.screen {
+            Screen::Replay if game.replay.frame.as_ref().is_some_and(|f| f.free_orbit) => {
+                "FreeOrbit"
+            }
+            Screen::Replay if game.friend_picture().is_some() => "Friend",
+            Screen::Replay => game
+                .replay
+                .camera
+                .as_ref()
+                .map_or("Director", |c| c.mode.label()),
+            Screen::MountainMap => "MountainMap",
+            _ if ridge.is_some() => "Afterglow",
+            _ => game.camera.mode.label(),
+        };
+        let camera = camera.replace(' ', "_");
+        let (place, mut scene) = if let Some((_, time)) = ridge {
             // The visible ridge is independent of the suspended drop. Keep
             // the timing and skier without the track's path or metadata.
             (
@@ -79,41 +114,50 @@ impl Logbook {
                     s.tick
                 ),
                 format!(
-                    "camera=Afterglow steer={:.3} grind={}",
+                    "camera={camera} steer={:.3} grind={}",
                     s.control.stick, s.grind.on
                 ),
             )
         } else {
-            let camera = match game.screen {
-                Screen::Replay
-                    if game
-                        .last_replay_frame
-                        .as_ref()
-                        .is_some_and(|f| f.free_orbit) =>
-                {
-                    "FreeOrbit"
-                }
-                Screen::Replay => game
-                    .replay_camera
-                    .as_ref()
-                    .map_or("Director", |c| c.mode.label()),
-                Screen::MountainMap => "MountainMap",
-                _ => game.camera.mode.label(),
-            };
-            let camera = camera.replace(' ', "_");
             (
-                format!("{} drop={}", game.ride.place(), game.settings.drop_index),
+                format!(
+                    "{} drop={}",
+                    game.ride.place(),
+                    game.settings.run.drop_index
+                ),
                 format!(
                     "camera={camera} weather={:?} sun={:?}",
                     game.active_weather().name,
-                    game.settings.time_of_day
+                    game.settings.run.time_of_day
                 ),
             )
         };
+        if game.screen == Screen::Replay
+            && let Some(frame) = &game.replay.frame
+            && let Some(player) = &game.replay.player
+        {
+            use std::fmt::Write;
+            let view = game.view();
+            let [x, y, z] = view.eye.to_array();
+            let [dx, dy, dz] = view.direction.to_array();
+            let target = if game.friend_picture().is_some() {
+                "friend"
+            } else {
+                "local"
+            };
+            // A retry can repeat the simulated tick. Keep both the visible
+            // clock and the record time, including when the clip is trimmed.
+            let elapsed = (frame.replay_time - player.clip().start_time()).max(0.);
+            let _ = write!(
+                scene,
+                " replay_s={elapsed:.3} record_s={:.6} rate={:.3} director_shot={:?} target={target} eye={x:.3},{y:.3},{z:.3} aim={dx:.6},{dy:.6},{dz:.6} roll={:.6} fov={:.6}",
+                frame.replay_time, frame.playback_speed, frame.shot_kind, view.roll, view.fov
+            );
+        }
         let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
         let facts = format!(
             "ski_controls={:?} screen={} place={place} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} {scene} fps={:.1} picture_size={}x{}",
-            game.settings.ski_controls,
+            game.settings.controls.ski_controls,
             screen_name(game.screen),
             s.com.x,
             s.com.y,
@@ -125,6 +169,31 @@ impl Logbook {
             (w as f32 * scale) as u32,
             (h as f32 * scale) as u32
         );
+        let mark = {
+            let clock = |s: f64| (s * 1e3).round() as i32;
+            let replay = (game.screen == Screen::Replay)
+                .then_some(game.replay.frame.as_ref().zip(game.replay.player.as_ref()))
+                .flatten()
+                .map_or(-1, |(f, p)| {
+                    clock((f.replay_time - p.clip().start_time()).max(0.))
+                });
+            [
+                super::format::screen_number(game.screen),
+                match camera.as_str() {
+                    "FreeOrbit" => 1,
+                    "Friend" => 2,
+                    "Director" => 3,
+                    "MountainMap" => 4,
+                    "Afterglow" => 5,
+                    _ => 10 + game.camera.mode as i32,
+                },
+                ridge.map_or_else(|| crate::reports::place(game.ride.place()), |_| -3),
+                game.settings.run.drop_index as i32,
+                i32::try_from(s.tick).unwrap_or(i32::MAX),
+                replay,
+                ridge.map_or(-1, |(_, time)| clock(time)),
+            ]
+        };
         let context = std::sync::Arc::default();
         self.sink
             .send(Msg::Mark(ms, std::sync::Arc::clone(&context)));
@@ -134,6 +203,11 @@ impl Logbook {
             tick,
             context,
             facts,
+            mark,
+            shares: [
+                self.sends,
+                game.company.is_none() && !game.lobby.shared && !game.replays_friend(),
+            ],
             text: String::new(),
             first: true,
             opening_f: false,
@@ -166,6 +240,7 @@ impl Logbook {
             if status != Err(TryRecvError::Empty) {
                 let (mut note, _) = self.saved.pop_front().unwrap();
                 let text = if status == Ok(true) {
+                    self.noted.push(note.shared());
                     "Noted"
                 } else {
                     note.first = true;
@@ -264,7 +339,7 @@ impl Logbook {
                 _ => true,
             })
         });
-        let scale = UiTheme::scale_for(ctx.content_rect(), game.settings.ui_size);
+        let scale = UiTheme::scale_for(ctx.content_rect(), game.settings.ui.ui_size);
         let screen = ctx.content_rect();
         let box_w = (500.0 * scale)
             .min(screen.width() - 48.0 * scale)
@@ -292,6 +367,9 @@ impl Logbook {
         });
         area.show(ctx, |ui| {
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            // In the layer of the words, so that it covers a question asked before. The
+            // card gets its height from the text.
+            let ground = [(); 2].map(|()| ui.painter().add(egui::Shape::Noop));
             let inner =
                 Rect::from_min_size(card.min + vec2(pad_x, 54. * scale), vec2(inner_w, max_edit));
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -327,6 +405,15 @@ impl Logbook {
                 FontId::proportional(13. * scale),
                 theme.text_muted(),
             );
+            if self.sends {
+                ui.painter().text(
+                    card.right_bottom() + vec2(-pad_x, -34. * scale),
+                    Align2::RIGHT_CENTER,
+                    "Saving also sends it",
+                    FontId::proportional(13. * scale),
+                    theme.text_muted(),
+                );
+            }
             let buttons = Rect::from_min_size(
                 card.left_bottom() + vec2(pad_x, -52. * scale),
                 vec2(inner_w, 36. * scale),
@@ -358,13 +445,15 @@ impl Logbook {
                 save |= button(ui, PromptGlyph::Confirm, "Save", true);
                 cancel |= button(ui, PromptGlyph::Back, "Cancel", false);
             });
+            let fills = [
+                (screen, 0., theme.scrim()),
+                (card, 10., theme.panel_solid()),
+            ];
+            for (at, (rect, round, fill)) in ground.into_iter().zip(fills) {
+                ui.painter()
+                    .set(at, egui::Shape::rect_filled(rect, round, fill));
+            }
         });
-        let scrim = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("feedback_note_bg"),
-        ));
-        scrim.rect_filled(screen, 0., theme.scrim());
-        scrim.rect_filled(card, 10., theme.panel_solid());
 
         if note.text.contains(['\r', '\n']) {
             note.text = note.text.replace("\r\n", " ").replace(['\r', '\n'], " ");

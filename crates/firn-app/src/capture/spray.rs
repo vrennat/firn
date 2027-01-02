@@ -28,10 +28,8 @@ const DT: f64 = 1. / 60.;
 /// Where a scene takes place.
 #[derive(Clone, Copy)]
 enum Place {
-    /// The mountain under a weather preset, from a point down the fall line.
-    Mountain(usize, f64, f64),
-    /// The middle of the groomed run, this far down the mountain.
-    Piste(usize, f64),
+    /// The mountain under a weather preset, from this far down a run.
+    Mountain(usize, (usize, usize)),
     /// A lane of the Test Hill, from this far down.
     Hill(Lane, f64),
 }
@@ -87,20 +85,20 @@ const CARVES: Plan = Plan::Links {
     across: 0.7,
 };
 /// Deep, open snow with room below, and a slope that turns to corn in spring.
-const BOWL: (f64, f64) = (2839.3, 565.1);
-const SUNNY: (f64, f64) = (2000., 1200.);
+const BOWL: (usize, usize) = (20, 150);
+const SUNNY: (usize, usize) = (19, 300);
 const BLUEBIRD: usize = 0;
 const CORN: usize = 1;
 const STORM: usize = 2;
 
 const SCENES: &[Scene] = {
     use Moment::{Fall, Landing, Start};
-    use Place::{Hill, Mountain, Piste};
+    use Place::{Hill, Mountain};
     use Plan::{Glide, Stop};
     &[
         scene(
             "straight-powder",
-            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            Mountain(BLUEBIRD, BOWL),
             11.,
             Glide,
             Start,
@@ -108,7 +106,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "turns-powder",
-            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            Mountain(BLUEBIRD, BOWL),
             11.,
             TURNS,
             Start,
@@ -116,7 +114,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "gentle-powder",
-            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            Mountain(BLUEBIRD, BOWL),
             16.7,
             GENTLE,
             Start,
@@ -124,7 +122,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "stop-powder",
-            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            Mountain(BLUEBIRD, BOWL),
             13.,
             Stop,
             Start,
@@ -132,7 +130,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "stop-groomed",
-            Piste(BLUEBIRD, 1080.),
+            Mountain(BLUEBIRD, (0, 200)),
             16.,
             Stop,
             Start,
@@ -140,7 +138,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "carve-groomed",
-            Piste(BLUEBIRD, 2800.),
+            Mountain(BLUEBIRD, (0, 700)),
             15.,
             CARVES,
             Start,
@@ -172,7 +170,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "turns-corn",
-            Mountain(CORN, SUNNY.0, SUNNY.1),
+            Mountain(CORN, SUNNY),
             13.,
             TURNS,
             Start,
@@ -188,7 +186,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "crash-powder",
-            Mountain(BLUEBIRD, BOWL.0, BOWL.1),
+            Mountain(BLUEBIRD, BOWL),
             15.,
             Plan::Random,
             Fall,
@@ -204,7 +202,7 @@ const SCENES: &[Scene] = {
         ),
         scene(
             "turns-storm",
-            Mountain(STORM, SUNNY.0, SUNNY.1),
+            Mountain(STORM, SUNNY),
             11.,
             TURNS,
             Start,
@@ -246,14 +244,10 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
         ..Spawn::default()
     };
     match scene.place {
-        Place::Mountain(weather, ..) | Place::Piste(weather, _) => {
-            let place = &firn_world::mountains()[0];
-            let (x, z) = match scene.place {
-                Place::Mountain(_, x, z) => (x, z),
-                Place::Piste(_, z) | Place::Hill(_, z) => (place.piste_x(z).unwrap_or_default(), z),
-            };
+        Place::Mountain(weather, (run, at)) => {
+            let (x, z) = super::on_run(run, at);
             let preset = &presets()[weather];
-            let world = load_or_build(place, preset, &snow)?;
+            let world = load_or_build(firn_world::home(), preset, &snow)?;
             let n = world.surface(x, z).normal();
             (spawn.x, spawn.z) = (x, z);
             spawn.heading = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
@@ -308,7 +302,7 @@ pub(super) fn run(
     if wanted == "aging" {
         let scene = scene(
             "aging",
-            Place::Mountain(STORM, 2000., 1200.),
+            Place::Mountain(STORM, SUNNY),
             11.,
             TURNS,
             Moment::Start,
@@ -370,8 +364,10 @@ pub(super) fn run(
             "sluff",
             Place::Mountain(
                 BLUEBIRD,
-                super::trails::env("X", 332.),
-                super::trails::env("Z", 632.),
+                (
+                    super::trails::env("RUN", 16.) as usize,
+                    super::trails::env("AT", 200.) as usize,
+                ),
             ),
             8.,
             Plan::Stop,
@@ -499,8 +495,8 @@ pub(super) fn run(
                 } else {
                     STORM
                 },
-                2100.,
-                648.,
+                // The summit, where the wind goes over the ridge.
+                (2, 5),
             ),
             0.,
             Plan::Glide,

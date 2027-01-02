@@ -11,8 +11,9 @@ use firn_sim::{
     walls::{Keys, Rider},
 };
 use firn_world::{
-    park::stunt::{Robot, Stunt},
+    leaps::{self, Leap},
     rails::trial,
+    stunt::{Robot, Stunt},
 };
 use glam::DVec2;
 
@@ -20,13 +21,10 @@ fn step(game: &mut GameSession, input: InputFrame) {
     game.step_frame(1. / 60., input, DVec2::ZERO, Default::default());
 }
 
-fn stunt_track(game: &GameSession) -> Result<&firn_world::park::Track, String> {
-    game.ride
-        .hill
-        .world()
-        .and_then(|world| world.park())
-        .and_then(|park| park.tracks().get(5))
-        .ok_or_else(|| "Missing the offline stunt track".into())
+/// The first jump of Big Air.
+fn jump(game: &GameSession) -> Result<Leap, String> {
+    let world = game.ride.hill.world().ok_or("not on the mountain")?;
+    leaps::on(world, "Big Air", 113).ok_or_else(|| "no jump on Big Air".into())
 }
 
 pub(crate) fn run(
@@ -41,7 +39,7 @@ pub(crate) fn run(
         "tricks" => (false, true),
         _ => return Err("FIRN_HINT_FRAMES expects switch or tricks".into()),
     };
-    game.settings.drop_index = 1;
+    game.settings.run.drop_index = 1;
     game.drop_in_sync()?;
     for frame in 1..=690 {
         let mut input = InputFrame::default();
@@ -96,23 +94,21 @@ pub(crate) fn run(
         draw(Some(name), game, Gamepad)?;
     }
     game.apply_command(UiCommand::Back);
-    // The stunt robot uses a retired training track. This capture has its
-    // own settings and never opens or saves a player profile.
-    game.settings.progress = Default::default();
-    game.settings.choose_place("park");
+    let place = firn_world::HOME;
+    game.settings.choose_place(place);
     game.drop_in_sync()?;
-    let track = stunt_track(game)?;
+    let jump = jump(game)?;
     let stunt = Stunt {
         spin: 1.,
-        pace: 1.,
+        speed: 24.,
         pop: true,
         grab: Some((Grab::Mute, 1.1)),
         told: Some(0.18),
         ..Default::default()
     };
-    let mut robot = Robot::new(track, 3, stunt);
-    let spawn = robot.spawn(track, 3);
-    game.restart_with_tuning(("park".into(), spawn));
+    let mut robot = Robot::new(&jump, stunt);
+    let spawn = robot.spawn();
+    game.restart_with_tuning((place.into(), spawn));
     let (mut air, mut release, mut landing, mut crouch) = (0, 0, 0, 0);
     for frame in 1..=540 {
         let input = robot.drive(&game.last_snapshot);
@@ -125,7 +121,7 @@ pub(crate) fn run(
         }
         air += i32::from(game.last_snapshot.trick.on);
         release += i32::from(game.says_let_go());
-        landing += i32::from(game.trick_note.is_some());
+        landing += i32::from(game.segment.trick_note.is_some());
         if tricks {
             let file = format!("grab-{frame:04}");
             draw((frame % 2 == 0).then_some(file.as_str()), game, Gamepad)?;
@@ -149,7 +145,6 @@ pub(crate) fn run(
 
     // Let the stick go early to land a clean 180 on the same jump. The
     // player may need the exit control here even after the start has faded.
-    let track = stunt_track(game)?;
     let half = Stunt {
         spin: 0.5,
         until: 0.4,
@@ -157,16 +152,16 @@ pub(crate) fn run(
         told: None,
         ..stunt
     };
-    let mut robot = Robot::new(track, 3, half);
-    let spawn = robot.spawn(track, 3);
-    game.restart_with_tuning(("park".into(), spawn));
+    let mut robot = Robot::new(&jump, half);
+    let spawn = robot.spawn();
+    game.restart_with_tuning((place.into(), spawn));
     let mut down = 0;
     for frame in 1..=540 {
         let input = robot.drive(&game.last_snapshot);
         step(game, input);
-        down += i32::from(down > 0 || game.trick_note.is_some());
+        down += i32::from(down > 0 || game.segment.trick_note.is_some());
         if down == 26 {
-            assert_eq!(game.trick_note.unwrap().0.spins, 1);
+            assert_eq!(game.segment.trick_note.unwrap().0.spins, 1);
             assert!(game.ride.sim().unwrap().skier.tricks.in_switch());
             if !tricks {
                 draw(Some("05s-switch-landing"), game, Gamepad)?;
@@ -190,7 +185,7 @@ pub(crate) fn run(
     game.apply_command(UiCommand::ExitReplay);
 
     let spawn = trial::approach(game.ride.hill.world().unwrap(), 0, &trial::Entry::default());
-    game.restart_with_tuning(("park".into(), spawn));
+    game.restart_with_tuning((place.into(), spawn));
     let mut rail = 0;
     for _ in 0..240 {
         step(game, InputFrame::default());
@@ -201,7 +196,8 @@ pub(crate) fn run(
         }
     }
     assert_eq!(rail, 15);
-    game.settings.choose_place("halfmoon");
+    // Down the superpipe.
+    game.settings.run.drop_index = 8;
     game.drop_in_sync()?;
     let mut rider = Rider::new(Keys::default());
     let mut wall = 0;

@@ -24,6 +24,11 @@ struct Branches {
     bent: array<Bent, 32>,
 }
 @group(2) @binding(7) var<uniform> branches: Branches;
+struct Passenger {
+    coat: vec4f,
+    hat: vec4f,
+}
+@group(2) @binding(8) var<uniform> passengers: array<Passenger, 8>;
 // Up to the first size, m, a plant bends over as a whole. From the second on only
 // its branches move.
 const SMALL = vec2f(2.5, 4.5);
@@ -47,6 +52,7 @@ const MAT_ROOF = 7u;
 const MAT_SNOW = 8u;
 const MAT_FOLIAGE = 9u;
 const MAT_WINDOW = 10u;
+const MAT_CABIN_GLASS = 11u;
 // The last silhouette in foliageAlbedo, after the four sprays.
 const BOUGH_SNOW = 4.;
 
@@ -104,6 +110,7 @@ struct Far {
     @location(4) @interpolate(flat) layers: vec2i,
     // How the tree is turned, and how much of its snow has fallen.
     @location(5) @interpolate(flat) turn: vec3f,
+    @location(6) wind: f32,
 }
 
 // Whether a shadow map is drawn. Those have no perspective.
@@ -169,11 +176,35 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     if atlas.y < 0. {
         if atlas.y == -1. {
             let p = origin.xyz + pos;
-            // Keep a pixel on screen. In a shadow map the width depends
-            // only on the light's grid, never on how far the camera is.
-            // The four-sided rope seen diagonally loses a factor of sqrt(2).
-            let radius = select(length(p) * .00045, .75 / pixelsPerMetre(p), forSun());
-            return Placed(p + n * max(0., radius - .03), n, pos.y, 0.);
+            // The shadow keeps its own texel width. On screen use depth,
+            // not radial distance, so ropes don't swell at the sides.
+            var radius = max(.03, .75 / pixelsPerMetre(p));
+            if !forSun() {
+                let pixel = 2. * straight(p).w * length(frame.inverse[1].xyz) * frame.viewport.w;
+                let range = length(p) / atlas.w;
+                let width = mix(.70, .43, smoothstep(.04, .65, range));
+                radius = max(.03, width * pixel) * (1. - smoothstep(.88, 1., range));
+            }
+            return Placed(p + n * (radius - .03), n, pos.y, 0.);
+        }
+        if atlas.y == -3. {
+            // Each half of a roller bank pivots about the cable at the tower.
+            // The arm stays fixed. Only the buried foot extends into the snow.
+            var p = pos;
+            var normal = n;
+            if corner.props.y > 0. {
+                let s = select(atlas.x, atlas.w, pos.z > 0.);
+                let c = sqrt(max(0., 1. - s*s));
+                let pitch = mat2x2f(c, -s, s, c);
+                let pivot = vec2f(18., 0.);
+                p = vec3f(pos.x, pivot + pitch * (pos.yz - pivot));
+                normal = vec3f(n.x, pitch * n.yz);
+            }
+            let foot = select(0., atlas.z, pos.y < 0.);
+            let at = rot * p.xz;
+            let dir = rot * normal.xz;
+            return Placed(origin.xyz + vec3f(at.x, p.y, at.y) * origin.w + vec3f(0., foot, 0.),
+                          vec3f(dir.x, normal.y, dir.y), p.y * origin.w, 0.);
         }
         // Moving gondola. The grip and top of the hanger follow the haul rope.
         // The rest stays upright and turns with the car (Scenery::hang).
@@ -299,22 +330,42 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     }
     var p = origin.xyz + stands * origin.w;
     // What stands on a slope goes on below its foot as far as the snow falls away.
-    if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
+    // Corners a hair below the foot go a part of the way: see STEPS in models/stone.rs.
+    if atlas.z < 0. { p.y += atlas.z * saturate(-pos.y * 1e5); }
     // What lies there follows it. Only it has a slope and does not sway.
     if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
     return Placed(p, normalOut, localPos.y * origin.w, bareAmount);
 }
 
-// Hinged snow uses its fourth attribute for the drop back to the wood
-// in placed(). Reuse that channel for its silhouette after placement.
+// Hinged spruce snow uses its fourth attribute for the drop back to the
+// wood in placed(). Stone pine caps carry the same mask directly.
 fn boughSnow(corner: Corner) -> bool {
-    return u32(corner.props.z) == MAT_SNOW && corner.props.y > 1.;
+    return u32(corner.props.z) == MAT_SNOW && (corner.props.y > 1. || corner.props.w == BOUGH_SNOW);
 }
 
 @vertex fn propCut(corner: Corner, copy: Copy) -> Cut {
-    let spray = select(-1., corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
+    // A dwarf pine lies along the slope. Its snow pillows and wood are
+    // solid meshes, unlike the cutout needles around them.
+    let dwarf = copy.atlas.x == -2. && copy.atlas.y == 0.;
+    let cap = copy.atlas.y == 1. && u32(corner.props.z) == MAT_SNOW;
+    let solid = select(-1., -2., dwarf || cap);
+    let spray = select(solid, corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
     let kind = select(spray, BOUGH_SNOW, boughSnow(corner));
-    return Cut(onScreen(placed(corner, copy).p), corner.uv, copy.axis.zw, kind);
+    let at = placed(corner, copy);
+    var p = at.p;
+    if forSun() && kind < 0. {
+        // A pole thinner than a point of the map would leave the shadow of its flag alone.
+        p += at.n * (.5 / pixelsPerMetre(p));
+    }
+    return Cut(onScreen(p), corner.uv, copy.axis.zw, kind);
+}
+
+// Snow driven into the outer needles clings to the windward face.
+// Use the mean wind so a gust cannot repaint the tree. A shaken
+// branch loses its coating along with the loose snow on top.
+fn windCoat(wind: f32, bare: f32) -> f32 {
+    let load = 1. - bare;
+    return smoothstep(2.5, 9., wind) * min(7. * load, .74 + .26 * load);
 }
 
 fn object(corner: Corner, copy: Copy) -> Object {
@@ -325,8 +376,16 @@ fn object(corner: Corner, copy: Copy) -> Object {
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
     let snow = select(max(color.w, 0.) * (1. - bare), 0., metal);
-    let shine = select(.065, color.w - 2., metal);
-    return Object(
+    var shine = select(.065, color.w - 2., metal);
+    if u32(corner.props.z) == MAT_FOLIAGE {
+        // Needles never use metallic sheen. Their two-sided normals face
+        // the eye, so take exposure from the unswayed crown instead.
+        let axis = copy.axis.xy;
+        let radial = mat2x2f(axis, vec2f(-axis.y, axis.x)) * corner.pos.xz;
+        let wind = dot(-frame.look.yz, radial) / max(.035, length(radial));
+        shine = select(0., windCoat(wind, saturate(at.bare)), corner.props.y > 1.);
+    }
+    var o = Object(
         onScreen(at.p),
         at.p,
         at.n,
@@ -337,6 +396,20 @@ fn object(corner: Corner, copy: Copy) -> Object {
         vec3f(corner.props.x, select(corner.props.w, BOUGH_SNOW, boughSnow(corner)), corner.props.z),
         step(-1.5, copy.atlas.x),
     );
+    // Only the moving groomer has power. Lens tags are set in models/groomer.rs.
+    if copy.atlas.y == 0. && copy.atlas.z > 0. && u32(corner.props.z) == MAT_PLAIN {
+        if corner.props.w == -1. { o.surface.w = 5.; }
+        if corner.props.w == -2. { o.surface.w = 12. * copy.atlas.z; }
+    }
+    if u32(corner.props.z) == MAT_CABIN_GLASS && copy.atlas.y <= -4. {
+        // Cabin windows have no bark texture, snow load or roughness override.
+        // Pass the point on the pane, the car's rotation and the party number.
+        o.uv = copy.axis.xy;
+        o.pbrUv = corner.pos.xz;
+        o.props.y = corner.pos.y;
+        o.surface.y = -copy.atlas.y - 3.;
+    }
+    return o;
 }
 
 @vertex fn prop(corner: Corner, copy: Copy) -> Object {return object(corner, copy);}
@@ -384,6 +457,9 @@ fn object(corner: Corner, copy: Copy) -> Object {
         axis.zw,
         vec2i(first, first + select(0, 9, beyond)),
         vec3f(axis.xy, saturate(copy.atlas.z)),
+        // Approximate the round crown across the flat picture. The front
+        // faces the eye, the sides turn toward either end of the card.
+        dot(-frame.look.yz, .7 * dir.xz + 2.35 * pos.x * right.xz),
     );
 }
 
@@ -401,15 +477,22 @@ fn farTree(t: Far, part: f32) -> vec4f {
     return sum;
 }
 
-// Which of the four samples of a pixel are drawn. Two versions that change over share them
-// out between them, and noise hides the steps from one sample to the next.
-fn coverage(fade: vec2f, pixel: vec4f) -> u32 {
-    if fade.x <= .001 && fade.y >= .999 {
-        return 15u;
-    }
-    let prefix = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
-    let steps = vec2u(floor(fade * 4. + ign(floor(pixel.xy))));
-    return prefix[min(steps.y, 4u)] ^ prefix[min(steps.x, 4u)];
+// The first so many of the four samples of a pixel. The first two hold the only one of a
+// shadow map, which is in from half a pixel on.
+const SAMPLES = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
+
+// Give both sides of a tree transition the same threshold at each pixel.
+// Spreading the four sample changes over the crown avoids a whole tier
+// changing at once. The last transition shares this pattern with range.wgsl.
+fn coverage(fade: vec2f, threshold: f32) -> u32 {
+    let steps = min(vec2u(floor(saturate(fade) * 4. + threshold)), vec2u(4));
+    let samples = SAMPLES;
+    return samples[steps.y] ^ samples[steps.x];
+}
+
+fn treeCoverage(fade: vec2f, pixel: vec2f) -> u32 {
+    if fade.x == 0. && fade.y == 1. { return 15u; }
+    return coverage(fade, ign(floor(pixel)));
 }
 
 // How blurred a spray of needles is at a pixel that is so large on it. By the area, so that
@@ -418,24 +501,59 @@ fn needleBlur(dx: vec2f, dy: vec2f) -> f32 {
     return blurOf(256. * sqrt(abs(determinant(mat2x2f(dx, dy)))), 5.);
 }
 
-// Whether there is a gap between the needles.
-fn gap(kind: f32, uv: vec2f, blur: f32) -> bool {
-    return textureSampleLevel(foliageAlbedo, treeSampler, uv, i32(kind), blur).w < .38;
+// Where the four samples of a pixel are, in pixels from its middle.
+const SPOTS = array<vec2f, 4>(vec2f(-.125, -.375), vec2f(.375, -.125), vec2f(-.375, .125), vec2f(.125, .375));
+
+// Which samples of a pixel are on needles and not in a gap between them. `dx` and `dy` are
+// how far it is to the next pixel.
+fn needles(kind: f32, uv: vec2f, dx: vec2f, dy: vec2f) -> u32 {
+    let spots = SPOTS;
+    let blur = needleBlur(dx, dy);
+    var found = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        let at = uv + dx * spots[i].x + dy * spots[i].y;
+        found |= u32(textureSampleLevel(foliageAlbedo, treeSampler, at, i32(kind), blur).w >= .38) << i;
+    }
+    return found;
+}
+
+// The same for the picture of a far tree, from how fast its edge runs past the pixel.
+fn edged(cover: f32, wide: f32) -> u32 {
+    let samples = SAMPLES;
+    return samples[u32(round(4. * saturate((cover - .38) / max(1.7 * wide, .02) + .5)))];
 }
 
 @fragment fn mask(t: Cut) -> @builtin(sample_mask) u32 {
-    let blur = needleBlur(dpdx(t.uv), dpdy(t.uv));
-    if t.kind >= 0. && gap(t.kind, t.uv, blur) {
-        discard;
+    let dx = dpdx(t.uv);
+    let dy = dpdy(t.uv);
+    if t.kind == -2. && t.pos.w > .6 && !forSun() {
+        // The camera can pass through a solid cap after the needles have
+        // cleared. Lose the last few samples before it fills the lens.
+        return treeCoverage(t.fade * smoothstep(.95, 1.65, 1. / t.pos.w), t.pos.xy);
     }
-    return coverage(t.fade, t.pos);
+    if t.kind < 0. {
+        return coverage(t.fade, .5);
+    }
+    // A tip can cross the skier long before its trunk does. Thin just
+    // the needles and their snow in that sight line. Keep the whole
+    // branch for the sun and the approaching trunk for steering.
+    var fade = t.fade;
+    let rider = frame.sight;
+    if t.pos.w * max(1., rider.z) > 1. && !forSun() {
+        let depth = 1. / t.pos.w;
+        let offset = (t.pos.xy - rider.xy * frame.viewport.xy) * (frame.viewport.w * rider.w);
+        let body = offset * vec2f(1., .65);
+        let crossed = smoothstep(0., .48, rider.z - depth) * (1. - smoothstep(.16, .96, dot(body, body)));
+        let chase = (1. - frame.shot.x) * (1. - smoothstep(8., 12., rider.z));
+        // A single tip can fill the entire lens just before it clips.
+        fade *= min(smoothstep(.52, 1., depth), 1. - crossed * chase);
+    }
+    return treeCoverage(fade, t.pos.xy) & needles(t.kind, t.uv, dx, dy);
 }
 
 @fragment fn maskFar(t: Far) -> @builtin(sample_mask) u32 {
-    if farTree(t, 0.).w < .38 {
-        discard;
-    }
-    return coverage(t.fade, t.pos);
+    let cover = farTree(t, 0.).w;
+    return treeCoverage(t.fade, t.pos.xy) & edged(cover, fwidth(cover));
 }
 
 // GGX microfacet specular (NDF * Vis * Fresnel).
@@ -518,7 +636,7 @@ struct Surface {
     window: bool,
 }
 
-fn lit(s: Surface) -> vec3f {
+fn lit(s: Surface, bank: f32) -> vec3f {
     let n = s.n;
     let v = normalize(-s.p);
     let dist = length(s.p);
@@ -571,10 +689,99 @@ fn lit(s: Surface) -> vec3f {
             + refractGlow;
     }
 
+    // Carry the slope's diffuse light across the join. A snow bank
+    // lit as a vertical wall leaves a bright stripe in low sun.
+    if bank > 0. {
+        let sky = frame.ambient.rgb * svf * skyOn(n)
+            + vec3f(.072,.071,.063) * (1. - light) * (.58 + .42 * n.y) * sunshine();
+        let glow = frame.direct.rgb * light * sunOn(dot(n, sun));
+        let facing = 1. + light * clamp(.24 * dot(n.xz, sun.xz), -.12, .10);
+        col = mix(col, vec3f(.89,.972,1.) * (sky + glow + lamps) * facing, bank);
+    }
     // The same haze as on the ground behind it.
     var hazed = air(s.p, col);
     if dist > 180. { hazed = mix(hazed, farAir(s.p, col), smoothstep(180., 510., dist)); }
     return hazed;
+}
+
+// The mullions and glass are still the outer cabin mesh. Trace just the
+// clothed upper bodies visible above the sill, in metres inside that car.
+fn cabinHit(origin: vec3f, ray: vec3f, radius: vec3f) -> f32 {
+    let p = origin / radius;
+    let v = ray / radius;
+    let a = dot(v, v);
+    let b = dot(p, v);
+    let d = b * b - a * (dot(p, p) - 1.);
+    return select(8., (-b - sqrt(max(d, 0.))) / a, b < 0. && d >= 0.);
+}
+
+fn throughCabin(t: Object, v: vec3f, dist: f32) -> vec3f {
+    let xz = transpose(mat2x2f(t.uv, vec2f(-t.uv.y, t.uv.x))) * -v.xz;
+    let ray = vec3f(xz.x, -v.y, xz.y);
+    let pane = vec3f(t.pbrUv.x, t.props.y, t.pbrUv.y);
+    let first = 4u * u32(round(t.surface.y - 1.));
+    var closest = 8.;
+    var dye = t.color;
+    for (var i = 0u; i < 4u; i++) {
+        let kit = passengers[first + i];
+        let side = select(-1., 1., (i & 1u) != 0u);
+        let row = select(-1., 1., i > 1u);
+        let neck = vec3f(.45 * side, -3.15 + kit.coat.w, .66 * row);
+        let width = .215 + kit.hat.w;
+        let coat = pane - neck + vec3f(0., .32, -.035 * row);
+        let body = cabinHit(coat, ray, vec3f(width + .028, .38, .167));
+        if body < closest {
+            closest = body;
+            let height = coat.y + body * ray.y;
+            dye = kit.coat.rgb * (.34 + .70 * height);
+        }
+        // Elbows angle into the lap. The nearest sleeve on each side
+        // catches light from the adjacent pane.
+        for (var arm = -1.; arm <= 1.; arm += 2.) {
+            let lean = vec3f(arm * .10, 0., -row * .32);
+            var sleeve = pane - neck + vec3f(-arm * (width - .017), .27, .035 * row);
+            sleeve += lean * sleeve.y;
+            let dir = ray + lean * ray.y;
+            let hit = cabinHit(sleeve, dir, vec3f(.091, .232, .108));
+            if hit < closest {
+                closest = hit;
+                let point = sleeve + dir * hit;
+                dye = kit.coat.rgb * (.47 + .83 * point.y) + .018 * (point.x * arm * 9. + 1.);
+            }
+        }
+        let helmet = pane - neck - vec3f(-.022 * side, .137, -.078 * row);
+        let head = cabinHit(helmet, ray, vec3f(.124, .155, .143));
+        if head < closest {
+            closest = head;
+            let point = helmet + head * ray;
+            let front = -point.z * row + point.x * side * (.18 + row * .37);
+            let brim = point.y + .012 + .12 * front;
+            dye = kit.hat.rgb * (.33 + 1.7 * point.y) + .055 * max(0., point.y * 6.);
+            if brim < -.042 { dye = vec3f(.013, .023, .039); }
+            if abs(brim) < .038 && front > .069 {
+                dye = mix(vec3f(.04, .071, .089), vec3f(.32, .40, .48), smoothstep(.0, .038, brim));
+            }
+        }
+    }
+    let tinted = vec3f(.012, .023, .038) + dye * vec3f(.76, .91, 1.);
+    let fade = (1. - smoothstep(55., 105., dist)) * smoothstep(.08, .45, dot(t.n, v));
+    return mix(t.color, tinted, select(0., fade, closest < 8.));
+}
+
+// The 80 cm terrain grid reaches well beyond the nearest blocks. Follow
+// its height and grade, even where the rock spans several metres of rise.
+@group(0) @binding(1) var hillside: texture_2d_array<f32>;
+fn footOfRock(xz: vec2f) -> vec3f {
+    let level = select(5, 4, frame.levels[4].z > 0.);
+    let ring = frame.levels[level];
+    let cell = (xz - .025) / ring.z;
+    let i = vec2i(floor(cell));
+    let f = fract(cell);
+    let a = mix(textureLoad(hillside, i & vec2i(127), level, 0).xyz,
+                textureLoad(hillside, (i + vec2i(1, 0)) & vec2i(127), level, 0).xyz, f.x);
+    let b = mix(textureLoad(hillside, (i + vec2i(0, 1)) & vec2i(127), level, 0).xyz,
+                textureLoad(hillside, (i + 1) & vec2i(127), level, 0).xyz, f.x);
+    return mix(a, b, f.y) + vec3f(ring.w, 0., 0.);
 }
 
 fn paint(t: Object) -> vec4f {
@@ -590,6 +797,16 @@ fn paint(t: Object) -> vec4f {
     let uvDy = dpdy(t.pbrUv);
     let wDx = dpdx(w);
     let wDy = dpdy(w);
+
+    // On a slope what is below the foot of a rock is drawn down to the snow, and a level
+    // face becomes a wall. Light and texture follow the face as it is drawn.
+    if matId == MAT_STONE || matId == MAT_ICE || (matId == MAT_SNOW && t.props.y <= 3.5) {
+        let face = cross(wDx, wDy);
+        let drawn = face / max(length(face), 1e-12);
+        if abs(dot(drawn, n)) < .6 {
+            n = drawn * select(-1., 1., dot(drawn, v) > 0.);
+        }
+    }
 
     // Seamless world-space triplanar coordinates for solid PBR props without authored UVs.
     let useX = abs(n.x) > abs(n.z) && abs(n.y) <= .78;
@@ -610,6 +827,7 @@ fn paint(t: Object) -> vec4f {
     var rough = clamp(.82 - t.surface.x * .62, .12, .94);
     var metallic = select(0., saturate((t.surface.x - .22) * 1.4), t.surface.x > .22);
     var baseAo = saturate(t.props.x);
+    var bank = 0.;
     var collar = 0.;
     var iceGlow = vec3f(0.);
     var foliageTrans = 0.;
@@ -636,12 +854,16 @@ fn paint(t: Object) -> vec4f {
         // The sun hardly comes to what is deep in the crown.
         let deep = smoothstep(0., .4, baseAo);
         pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18) * deep;
-        cardSnow = fd.z * smoothstep(-.15, .55, n.y) * (1. - t.surface.y);
+        let top = fd.z * smoothstep(-.15, .55, n.y) * (1. - t.surface.y);
+        let coat = t.surface.x * (.72 + .28 * fd.z) * deep;
+        cardSnow = max(top, coat);
         foliageTrans = fd.w * (1. - cardSnow * .7) * deep * deep;
         if layer < 3 {
             // The sheen of a continuous flat card overwhelms fine sprays at grazing angles.
             baseAo *= .72 + .28 * fd.w;
         }
+        // The outside of a coated spray sees more sky than its interior.
+        baseAo = mix(baseAo, .92, coat);
         rough = mix(.78, .55, cardSnow);
         metallic = 0.;
     } else if matId == MAT_SNOW && t.props.y > 3.5 {
@@ -662,11 +884,59 @@ fn paint(t: Object) -> vec4f {
         iceGlow = vec3f(.46, .37, .23) * rim * baseAo
             * smoothstep(-.2, .4, n.y) * rakingLight();
         rough = .69;
+    } else if matId == MAT_CABIN_GLASS && t.surface.y > .5 && dist < 105. {
+        pigment = throughCabin(t, v, dist);
     } else if matId == MAT_WINDOW {
         isWindow = true;
         let litStrength = t.surface.w;
         windowCol = interiorRoom(t.pbrUv, v, n, litStrength, w);
         rough = .05;
+        metallic = 0.;
+    } else if matId == MAT_STONE && t.surface.w == 0. {
+        // Even a detached block has the grain of the wall. Follow the
+        // bedding height across the upright faces of all its pieces.
+        let axis = select(vec3f(1., 0., 0.), vec3f(0., 0., 1.), useX);
+        let at = vec2f(dot(w, axis) + select(0., 311., useX), dot(w, BED));
+        let ax = vec2f(dot(wDx, axis), dot(wDx, BED));
+        let ay = vec2f(dot(wDy, axis), dot(wDy, BED));
+        let slab = sheet(CRAG, 46., at, ax, ay);
+        let grain = sheet(CRAG, 6.7, at, ax, ay);
+        var rise = .58 * slab.xy + .31 * grain.xy;
+        let granite = t.props.y < 0.;
+        let close = 1. - smoothstep(15., 32., dist);
+        let face = n;
+        var hollow = -.30 * slab.z - .25 * grain.z;
+        if granite && close > 0. {
+            // Separate the small mineral grains from the long joints.
+            // Keep relief legible in shade where direct light is missing.
+            let grit = sheet(CRAG, 1.73, at, ax, ay);
+            let fleck = sheet(GRAIN, .86, at, ax, ay);
+            rise += (.48 * grit.xy + .36 * fleck.xy) * close;
+            hollow -= .063 * grit.z;
+            pigment *= clamp(1. + (.61 * grit.w + .41 * fleck.z) * close, .28, 1.7);
+        }
+        let slope = axis * rise.x + BED * rise.y;
+        n = normalize(n - slope + n * dot(n, slope));
+        pigment *= clamp(.94 + .71 * slab.w + .54 * grain.w, .21, 1.52);
+        if granite {
+            pigment *= clamp(1. + .69 * (n.y - face.y), .56, 1.36);
+            let lip = t.pbrUv.x * t.uv.y;
+            let load = .048 + .52 * hollow + .12 * n.y;
+            collar = smoothstep(-.031, .041, load - lip);
+            n = normalize(mix(n, vec3f(0., 1., 0.), .77 * collar));
+            let r = max(abs(w.x - frame.clipCentre.x), abs(w.z - frame.clipCentre.y));
+            if r < 42. && frame.levels[5].z > 0. {
+                let hill = footOfRock(w.xz);
+                let gap = t.p.y - hill.x;
+                let uphill = saturate(dot(face.xz, hill.yz));
+                let pack = clamp(.16 + .24 * uphill + 1.38 * hollow, .01, .61);
+                bank = (1. - smoothstep(pack - .085, pack + .06, gap))
+                    * (1. - smoothstep(26., 42., r));
+                let ground = normalize(vec3f(-hill.y, 1., -hill.z));
+                n = normalize(mix(n, ground, .95 * bank));
+            }
+        }
+        rough = .84;
         metallic = 0.;
     } else if matId >= MAT_BARK && matId <= MAT_SNOW && t.surface.w == 0. {
         let layer = i32(matId - 1u);
@@ -680,23 +950,31 @@ fn paint(t: Object) -> vec4f {
         if t.props.y > .01 {
             rough = t.props.y;
         }
-        let nStrength = select(.42, .62, matId == MAT_STONE || matId == MAT_BARK || matId == MAT_MASONRY) * (.35 + .65 * near);
+        let nStrength = select(.42, .62, matId == MAT_BARK || matId == MAT_MASONRY) * (.35 + .65 * near);
         let tn = (dTex.xy * 2. - 1.) * nStrength;
         n = normalize(n + tanX * tn.x + tanY * tn.y);
         if matId == MAT_METAL {
             metallic = max(metallic, .78);
         } else if matId == MAT_ICE {
             metallic = 0.;
-            rough = clamp(dTex.z, .08, .38);
+            // Deep channels reflect the sky. Thin, frosted edges scatter it.
+            let milk = smoothstep(.22, .68, t.color.r);
+            rough = clamp(dTex.z + .36 * milk, .12, .68);
             // Parallax internal glacial crack depth + Beer-Lambert cyan absorption.
             let pOff = vec2f(dot(v, tanX), dot(v, tanY)) * .12;
             let deepCrack = textureSampleGrad(pbrDetail, pbrSampler, pbrCoord + pOff, layer, pbrGradX, pbrGradY).z;
-            iceGlow = vec3f(.045, .33, .56) * (.42 + .58 * saturate(n.y + .45)) * (1. + .35 * deepCrack);
+            // Old snow lies in the ice in beds, white with air or clear and blue. They show
+            // from afar, where the texture is too fine to see.
+            let bed = field(vec2f(w.y * .55 + 1.6 * field(w.xz * .06).x, dot(w.xz, vec2f(.05, .04)))).x;
+            let clear = (1. - milk) * smoothstep(.25, .6, bed + .12 * (deepCrack - .5));
+            pigment = mix(mix(pigment, vec3f(.82, .90, .94), .56 * milk), pigment * vec3f(.62, .80, .92), clear);
+            // Light comes through the edges and the top, and little through a wall in shade.
+            iceGlow = vec3f(.035, .14, .20) * (1. - milk) * baseAo * (.25 + .45 * clear) * (.3 + .7 * saturate(n.y + .45)) * (1. + .35 * deepCrack);
         }
     }
 
     // Ground-contact snow collar and soft base occlusion where standing props meet the slope.
-    if t.surface.w == 0. && !isWindow && matId != MAT_FOLIAGE && t.uv.y > .25 && t.surface.z < .85 {
+    if t.surface.w == 0. && !isWindow && matId != MAT_CABIN_GLASS && matId != MAT_FOLIAGE && t.uv.y > .25 && t.surface.z < .85 && !(matId == MAT_STONE && t.props.y < 0.) {
         let driftNoise = field(w.xz * 1.7).x - .5;
         let footH = t.uv.x + driftNoise * .14;
         // Cabins and chairs hang metres below the point that carries them.
@@ -709,19 +987,25 @@ fn paint(t: Object) -> vec4f {
 
     let stuck = saturate(max(max(collar, cardSnow), t.surface.z * (.42 + n.y + .4 * noise(w.xz * 22.))));
     // Floodlights are off by day.
-    let emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
+    var emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
+    // Lanterns glow as they light the snow, by night and in a storm. On a
+    // clear day a far one would be a few bright pixels that flicker.
+    if t.surface.w == 6.75 || t.surface.w == 2.25 {
+        emission *= max(frame.head.w, frame.sun.w);
+    }
     // Spare resolved alpha carries background coverage through MSAA.
-    return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow)), t.covers);
+    return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow), bank), t.covers);
 }
 
 // Only what `mask` has left in the depth comes here, so nothing has to be cut out again.
 @fragment fn painted(t: Object, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    // Beyond the close mesh the back of the mantle stands in for the
-    // needles underneath. Keep its silhouette through the same depth mask.
+    // Seen from underneath, the loaded lip is shaded snow. As the
+    // branch sheds, the same cutout shows the needles beneath it.
     var face = t;
     if !front && u32(t.props.z + .5) == MAT_SNOW && t.props.y > 3.5 {
-        face.color = vec3f(.012, .074, .056);
-        face.n = vec3f(0., -1., 0.);
+        let lip = smoothstep(.65, .95, face.surface.z) * (1. - smoothstep(13., 28., length(t.p)));
+        face.color = mix(vec3f(.012, .074, .056), vec3f(.44, .59, .72), lip);
+        face.n = mix(vec3f(0., -1., 0.), -t.n, lip);
         face.surface.z = 0.;
         face.props.x *= .68;
     }
@@ -734,14 +1018,16 @@ struct Paint {
 }
 // Nothing has cut this out before.
 @fragment fn paintedOnce(t: Once) -> Paint {
-    let blur = needleBlur(dpdx(t.pbrUv), dpdy(t.pbrUv));
+    let dx = dpdx(t.pbrUv);
+    let dy = dpdy(t.pbrUv);
     let color = paint(Object(t.pos, t.p, t.n, t.color, t.surface, t.uv, t.pbrUv, t.props, t.covers));
     let mat = u32(t.props.z + .5);
     let cut = mat == MAT_FOLIAGE || (mat == MAT_SNOW && t.props.y > 3.5);
-    if cut && gap(round(t.props.y), t.pbrUv, blur) {
-        discard;
+    var samples = coverage(t.fade, .5);
+    if cut {
+        samples = treeCoverage(t.fade, t.pos.xy) & needles(round(t.props.y), t.pbrUv, dx, dy);
     }
-    return Paint(color, coverage(t.fade, t.pos));
+    return Paint(color, samples);
 }
 
 @fragment fn paintedFar(t: Far) -> @location(0) vec4f {
@@ -752,8 +1038,8 @@ struct Paint {
     let xz = mat2x2f(t.turn.xy, vec2f(-t.turn.y, t.turn.x)) * local.xz;
     let n = normalize(vec3f(xz.x, local.y, xz.y));
     let color = seen.rgb * share * seen.rgb * share;
-    let snow = more.w * (1. - t.turn.z);
+    let snow = max(more.w * (1. - t.turn.z), windCoat(t.wind, t.turn.z) * (.62 + .38 * more.w));
     let open = clamp(length(local), .45, 1.02);
     let through = .38 * (1. - snow * .85);
-    return vec4f(lit(Surface(t.p, n, color, .78, 0., open, snow, 0., through, vec3f(0.), vec3f(0.), false)), 1.);
+    return vec4f(lit(Surface(t.p, n, color, .78, 0., open, snow, 0., through, vec3f(0.), vec3f(0.), false), 0.), 1.);
 }

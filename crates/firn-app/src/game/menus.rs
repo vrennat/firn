@@ -57,21 +57,21 @@ impl PausedRun {
     pub(super) fn capture(game: &GameSession) -> Box<Self> {
         Box::new(Self {
             camera: game.camera.clone(),
-            camera_preset: game.settings.camera,
-            drop: game.settings.drop_index,
-            weather: game.settings.weather_index,
-            custom: game.settings.custom_weather,
-            light: game.settings.time_of_day,
+            camera_preset: game.settings.view.camera,
+            drop: game.settings.run.drop_index,
+            weather: game.settings.run.weather_index,
+            custom: game.settings.run.custom_weather,
+            light: game.settings.run.time_of_day,
             ski: game.settings.ski,
             poles: game.settings.look.part(Part::Poles),
         })
     }
 
     pub(super) fn keep_run(&self, settings: &mut UserSettings) {
-        settings.drop_index = self.drop;
-        settings.weather_index = self.weather;
-        settings.custom_weather = self.custom;
-        settings.time_of_day = self.light;
+        settings.run.drop_index = self.drop;
+        settings.run.weather_index = self.weather;
+        settings.run.custom_weather = self.custom;
+        settings.run.time_of_day = self.light;
         settings.ski = self.ski;
         *settings.look.part_mut(Part::Poles) = self.poles;
     }
@@ -79,12 +79,12 @@ impl PausedRun {
     pub(super) fn resume(self, game: &mut GameSession) {
         self.keep_run(&mut game.settings);
         game.camera = self.camera;
-        if game.settings.camera != self.camera_preset {
+        if game.settings.view.camera != self.camera_preset {
             game.camera
-                .set_mode(CamMode::from_preset(game.settings.camera));
+                .set_mode(CamMode::from_preset(game.settings.view.camera));
         }
         game.last_view = game.live_view;
-        game.custom_focus = 0;
+        game.menus.custom_focus = 0;
         game.sync_settings_to_subsystems();
     }
 }
@@ -101,6 +101,28 @@ impl Default for OverviewOrigin {
             run: None,
         }
     }
+}
+
+/// Where the menus are: the open tab and the chosen row of each. They stay put while the
+/// player skis and comes back.
+#[derive(Default)]
+pub struct Menus {
+    pub title_focus: usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) updates: crate::updates::Check,
+    pub overview_tab: OverviewTab,
+    pub(crate) gear_row: GearRow,
+    /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
+    pub(crate) custom_focus: usize,
+    /// Set when keys or the pad move the focus, so the list scrolls to it.
+    pub(crate) scroll_to_focus: bool,
+    pub pause_focus: usize,
+    pub(super) replay_parent: Option<usize>,
+    pub options_tab: OptionsTab,
+    pub options_focus: usize,
+    /// Focused button index in the open confirmation dialog.
+    pub confirm_choice: usize,
+    pub(crate) guide: Guide,
 }
 
 /// Colour family of a menu entry.
@@ -139,9 +161,12 @@ impl MenuItem {
 /// An action worth a second look before it happens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
+    #[cfg(not(target_arch = "wasm32"))]
+    Download,
     Quit,
     /// End the current activity and return to the main menu.
     Leave,
+    LeaveGroup,
     ClearTracks,
     ResetOptions(OptionsTab),
 }
@@ -151,7 +176,10 @@ impl Confirm {
         match self {
             Self::Quit => UiCommand::Quit,
             Self::Leave => UiCommand::QuitToTitle,
+            Self::LeaveGroup => UiCommand::LeaveGroup,
             Self::ClearTracks => UiCommand::ClearTracks,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Download => UiCommand::OpenDownloadPage,
             Self::ResetOptions(tab) => UiCommand::ResetOptions(tab),
         }
     }
@@ -163,7 +191,11 @@ impl Confirm {
             Self::Leave if game.on_ridge() => ("Leave Afterglow?", "Leave Afterglow"),
             Self::Leave if game.expedition.is_some() => ("End this expedition?", "End expedition"),
             Self::Leave => ("Return to the main menu?", "Main menu"),
+            Self::LeaveGroup if game.lobby.guest => ("Leave the group?", "Leave group"),
+            Self::LeaveGroup => ("End the group?", "End group"),
             Self::ClearTracks => ("Clear tracks?", "Clear"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Download => ("Open your browser?", "Open page"),
             Self::ResetOptions(_) => ("Reset this section?", "Reset"),
         }
     }
@@ -183,8 +215,25 @@ impl Confirm {
             Self::Leave if game.on_ridge() => {
                 "You’ll return to the main menu and lose this run and its replay."
             }
+            Self::Leave if game.lobby.group_active() => {
+                "You’ll lose this run and its replay. The group stays open."
+            }
+            Self::LeaveGroup => {
+                let reason = if game.lobby.guest {
+                    "To return, join with the current invite."
+                } else {
+                    "The invite closes for both of you."
+                };
+                return if game.screen == Screen::Pause {
+                    format!("You’ll lose this run and its replay. {reason}")
+                } else {
+                    reason.into()
+                };
+            }
             Self::Quit | Self::Leave => "You’ll lose this run and its replay.",
             Self::ClearTracks => "Smooths every track on the mountain. This cannot be undone.",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Download => crate::updates::PAGE,
             Self::ResetOptions(tab) => {
                 return format!(
                     "Only {} settings will return to their defaults.",
@@ -211,6 +260,15 @@ pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
 }
 
 impl GameSession {
+    fn skier_item(&self) -> MenuItem {
+        let item = MenuItem::new("Skier", UiCommand::OpenWardrobe, Tone::Normal);
+        if self.note_open {
+            item
+        } else {
+            item.detail(&self.settings.run.skier_name)
+        }
+    }
+
     /// Index of the Custom weather entry, directly after `weather::presets()`.
     pub fn custom_weather_index(&self) -> usize {
         self.weather_presets.len()
@@ -222,10 +280,13 @@ impl GameSession {
             .expedition
             .as_ref()
             .map_or(self.settings.ski, |e| e.ski);
+        if let Some((light, weather)) = self.shared_sky() {
+            return format!("{weather}  •  {light}  •  {}", ski.name());
+        }
         format!(
             "{}  •  {}  •  {}",
             self.active_weather().name,
-            self.settings.time_of_day.label(),
+            self.settings.run.time_of_day.label(),
             ski.name(),
         )
     }
@@ -247,42 +308,63 @@ impl GameSession {
             Normal,
         )];
         if solo && lobby::HAS_MOUNTAIN {
+            let notice = if self.settings.run.place == firn_world::HOME {
+                "Public beta · Cloudflare relays skier & tracks"
+            } else {
+                "Takes you to Alderhorn · Public beta, Cloudflare relay"
+            };
             items.push(
-                MenuItem::new("Ride with others", UiCommand::RideOnline, Warm)
-                    .detail("Public  ·  Cloudflare relays skier & tracks"),
+                MenuItem::new("Ride with others", UiCommand::RideOnline, Warm).detail(notice),
             );
+        }
+        if !cfg!(target_arch = "wasm32") {
+            let session = MenuItem::new(
+                if solo { "Private group" } else { "Session" },
+                UiCommand::OpenTogether,
+                Normal,
+            );
+            items.push(if solo {
+                session.detail("Invite or join one friend")
+            } else if self.lobby.shared {
+                session.detail("Disconnect to change weather")
+            } else {
+                session
+            });
         }
         items.push(MenuItem::new(
             "Mountain map",
             UiCommand::EnterMountainMap,
             Normal,
         ));
+        if !self.lobby.group_guest() && !self.lobby.mountain_requested() {
+            for other in std::iter::once(firn_world::home()).chain(firn_world::other_mountains()) {
+                if other.id != self.settings.run.place {
+                    items.push(MenuItem::new(
+                        match other.id.as_str() {
+                            firn_world::HOME => "Go to Alderhorn",
+                            "horseshoe" => "Go to Horseshoe",
+                            _ => &other.name,
+                        },
+                        UiCommand::Visit(&other.id),
+                        Normal,
+                    ));
+                }
+            }
+        }
         if self.big_air().is_some() {
             items.push(MenuItem::new("Big Air", UiCommand::BigAir, Normal));
-        } else if self.settings.place != firn_world::HOME && !self.lobby.group_guest() {
-            items.push(MenuItem::new(
-                "Return to Alderhorn",
-                UiCommand::GoHome,
-                Normal,
-            ));
         }
         if solo {
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-            items.push(MenuItem::new("Afterglow", UiCommand::OpenAfterglow, Warm));
+            if !cfg!(target_arch = "wasm32") {
+                items.push(MenuItem::new("Afterglow", UiCommand::OpenAfterglow, Warm));
+            }
             items.push(MenuItem::new(
                 "Expedition",
                 UiCommand::NewExpedition,
                 Normal,
             ));
         }
-        if !cfg!(target_arch = "wasm32") {
-            items.push(MenuItem::new(
-                if solo { "Private group" } else { "Session" },
-                UiCommand::OpenTogether,
-                Normal,
-            ));
-        }
-        items.push(MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal));
+        items.push(self.skier_item());
         items.push(MenuItem::new("Help", UiCommand::OpenControls, Normal));
         items.push(MenuItem::new("Settings", UiCommand::OpenSettings, Normal));
         if CAN_QUIT {
@@ -291,18 +373,40 @@ impl GameSession {
         items
     }
 
+    pub(super) fn open_afterglow(&mut self) {
+        if (self.screen == Screen::Title || self.results.is_some())
+            && self.company.is_none()
+            && self.expedition.is_none()
+            && !self.note_open
+            && self.confirm.is_none()
+        {
+            self.afterglow_open = true;
+            self.play_ui(UiSound::Select);
+        }
+    }
+
     pub(crate) fn on_ridge(&self) -> bool {
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        return self.paused_ridge.is_some();
-        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
-        false
+        self.paused_ridge.is_some()
     }
 
     pub fn pause_items(&self) -> Vec<MenuItem> {
+        if let Some(results) = &self.results {
+            return self.finish_items(results);
+        }
+        if self.choosing_replay() {
+            return self.replay_items();
+        }
         use Tone::*;
         let normal = |label, command| MenuItem::new(label, command, Normal);
         let map = normal("Mountain map", UiCommand::EnterMountainMap);
-        let replay = normal("Watch replay", UiCommand::EnterReplay);
+        let replay = normal(
+            "Watch replay",
+            if !self.on_ridge() && self.history.has_rides() {
+                UiCommand::ChooseReplay
+            } else {
+                UiCommand::EnterReplay
+            },
+        );
         let photo = normal("Photo mode", UiCommand::Photo(photo::Command::Open));
         let help = normal("Help", UiCommand::OpenControls);
         let mut items = Vec::with_capacity(11);
@@ -331,15 +435,12 @@ impl GameSession {
             if !self.ride.is_playing_back() {
                 items.push(normal("Run setup", UiCommand::GoOverview));
             }
-            items.extend([
-                map,
-                replay,
-                photo,
-                normal("Skier", UiCommand::OpenWardrobe),
-                help,
-            ]);
+            items.extend([map, replay, photo, self.skier_item(), help]);
         }
         items.push(normal("Settings", UiCommand::OpenSettings));
+        if self.lobby.group_active() && self.expedition.is_none() && !self.on_ridge() {
+            items.push(Confirm::LeaveGroup.item(self));
+        }
         items.push(Confirm::Leave.item(self));
         if CAN_QUIT {
             items.push(Confirm::Quit.item(self));
@@ -347,10 +448,24 @@ impl GameSession {
         items
     }
 
+    pub(crate) fn shared_sky(&self) -> Option<(&'static str, &'static str)> {
+        if !self.lobby.shared {
+            return None;
+        }
+        self.lobby
+            .sky_ms
+            .map(crate::ride::sky::labels)
+            .or_else(|| self.ride.sky_now())
+    }
+
+    pub(super) fn shared_weather_hint(&mut self) {
+        self.show_banner("Light and weather change for everyone.", 3.);
+    }
+
     fn step_conditions(&mut self, actions: MenuActions) {
         if self.lobby.shared {
             if actions.up || actions.down || actions.confirm {
-                self.show_banner("Shared Alderhorn uses Bluebird powder", 3.);
+                self.shared_weather_hint();
             }
             return;
         }
@@ -358,7 +473,7 @@ impl GameSession {
         if self.lobby.group_active() {
             if actions.up || actions.down {
                 let step = if actions.down { 1 } else { custom - 1 };
-                let preset = (self.settings.weather_index + step) % custom;
+                let preset = (self.settings.run.weather_index + step) % custom;
                 self.apply_command(UiCommand::SelectWeather(preset));
             }
             return;
@@ -366,7 +481,7 @@ impl GameSession {
         // Preset rows (0..custom) + Custom button + seed + 6 sliders.
         let rows = custom + 8;
         if actions.up || actions.down {
-            let current = self.settings.weather_index + self.custom_focus;
+            let current = self.settings.run.weather_index + self.menus.custom_focus;
             let row = if actions.down {
                 (current + 1) % rows
             } else if current == 0 {
@@ -374,11 +489,11 @@ impl GameSession {
             } else {
                 current - 1
             };
-            self.settings.weather_index = row.min(custom);
-            self.custom_focus = row.saturating_sub(custom);
-        } else if self.custom_focus > 0 && (actions.left || actions.right) {
-            let weather = &mut self.settings.custom_weather;
-            if self.custom_focus == 1 {
+            self.settings.run.weather_index = row.min(custom);
+            self.menus.custom_focus = row.saturating_sub(custom);
+        } else if self.menus.custom_focus > 0 && (actions.left || actions.right) {
+            let weather = &mut self.settings.run.custom_weather;
+            if self.menus.custom_focus == 1 {
                 weather.seed = if actions.right {
                     weather.seed.wrapping_add(1)
                 } else {
@@ -387,7 +502,7 @@ impl GameSession {
             } else {
                 let (_, value, range, step) = weather_sliders(weather)
                     .into_iter()
-                    .nth(self.custom_focus - 2)
+                    .nth(self.menus.custom_focus - 2)
                     .unwrap();
                 let delta = if actions.right { step } else { -step };
                 *value = (*value + delta).clamp(*range.start(), *range.end());
@@ -401,7 +516,7 @@ impl GameSession {
     }
 
     fn step_attract(&mut self, dt_clamped: f64) {
-        let drop = self.settings.drop_index;
+        let drop = self.settings.run.drop_index;
         let pilot = &mut self.attract;
         let snap = self
             .ride
@@ -414,8 +529,8 @@ impl GameSession {
             self.last_snapshot = snap;
         }
         self.camera.set_mode(
-            if self.settings_preview && self.options_tab == OptionsTab::Camera {
-                CamMode::from_preset(self.settings.camera)
+            if self.settings_preview && self.menus.options_tab == OptionsTab::Camera {
+                CamMode::from_preset(self.settings.view.camera)
             } else {
                 CamMode::Chase
             },
@@ -439,8 +554,13 @@ impl GameSession {
             self.apply_command(UiCommand::Ask(Confirm::Quit));
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if actions.action_y && self.update_notice().is_some() {
+            self.ask(Confirm::Download);
+            return;
+        }
         let items = self.title_items();
-        let mut focus = self.title_focus.min(items.len() - 1);
+        let mut focus = self.menus.title_focus.min(items.len() - 1);
         let start = items
             .iter()
             .position(|item| item.command == UiCommand::OpenControls)
@@ -451,57 +571,8 @@ impl GameSession {
             self.play_ui(UiSound::Move);
         }
         let command = self.step_list(&items, &mut focus, actions);
-        self.title_focus = focus;
+        self.menus.title_focus = focus;
         self.apply_command(command);
-    }
-
-    /// The skier behind the list stands still. He is hardly visible there, and a
-    /// browser needs the time for the model.
-    pub(super) fn step_places(&mut self, actions: MenuActions) {
-        if actions.tab_prev {
-            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.prev()));
-            return;
-        }
-        if actions.tab_next {
-            self.apply_command(UiCommand::SelectPlacesTab(self.places_tab.next()));
-            return;
-        }
-        let visible: Vec<usize> = places::places()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| self.places_tab.matches(p).then_some(i))
-            .collect();
-        let count = visible.len();
-        if count == 0 {
-            if actions.back {
-                self.apply_command(UiCommand::Back);
-            }
-            return;
-        }
-        let pos = visible
-            .iter()
-            .position(|&i| i == self.places_focus)
-            .unwrap_or(0);
-        if actions.up || actions.down {
-            let step = if actions.down { 1 } else { count - 1 };
-            self.scroll_to_focus = true;
-            self.apply_command(UiCommand::SelectPlace(visible[(pos + step) % count]));
-        } else if actions.left || actions.right {
-            let jump = 5usize.min(count.saturating_sub(1));
-            let next = if actions.right {
-                (pos + jump).min(count - 1)
-            } else {
-                pos.saturating_sub(jump)
-            };
-            if next != pos {
-                self.scroll_to_focus = true;
-                self.apply_command(UiCommand::SelectPlace(visible[next]));
-            }
-        } else if actions.confirm {
-            self.apply_command(UiCommand::ChoosePlace);
-        } else if actions.back {
-            self.apply_command(UiCommand::Back);
-        }
     }
 
     pub(super) fn step_overview(&mut self, dt_clamped: f64, look: DVec2, actions: MenuActions) {
@@ -509,7 +580,7 @@ impl GameSession {
         if let Some(world) = self.ride.hill.world() {
             self.last_view =
                 self.camera
-                    .overview_view(world, self.settings.drop_index, look, dt_clamped);
+                    .overview_view(world, self.settings.run.drop_index, look, dt_clamped);
         } else {
             self.last_view = self.camera.update(
                 &self.last_snapshot,
@@ -520,9 +591,10 @@ impl GameSession {
             );
         }
 
-        self.scroll_to_focus |= actions.tab_prev || actions.tab_next || actions.up || actions.down;
+        self.menus.scroll_to_focus |=
+            actions.tab_prev || actions.tab_next || actions.up || actions.down;
         if actions.tab_prev != actions.tab_next {
-            self.overview_tab = self.overview_tab.other();
+            self.menus.overview_tab = self.menus.overview_tab.other();
             self.play_ui(UiSound::Move);
         }
         if actions.back {
@@ -534,11 +606,23 @@ impl GameSession {
         } else if actions.confirm {
             self.apply_command(UiCommand::DropIn);
         } else {
-            match self.overview_tab {
+            match self.menus.overview_tab {
                 OverviewTab::Conditions => self.step_conditions(actions),
                 OverviewTab::GearAndLight => self.step_gear(actions),
             }
         }
+    }
+
+    pub(super) fn next_ski(&self, right: bool) -> SkiPreset {
+        let skis = SkiPreset::ALL;
+        let mut i = skis.iter().position(|&s| s == self.settings.ski).unwrap();
+        for _ in skis {
+            i = (i + if right { 1 } else { skis.len() - 1 }) % skis.len();
+            if self.settings.progress.ski(skis[i]) {
+                return skis[i];
+            }
+        }
+        self.settings.ski
     }
 
     fn step_gear(&mut self, actions: MenuActions) {
@@ -547,13 +631,13 @@ impl GameSession {
             return;
         }
         if actions.up != actions.down {
-            let row = match (self.gear_row, actions.down) {
+            let row = match (self.menus.gear_row, actions.down) {
                 (GearRow::Skis, true) | (GearRow::Light, false) => GearRow::Poles,
-                (GearRow::Poles, true) => GearRow::Light,
+                (GearRow::Poles, true) if !self.lobby.shared => GearRow::Light,
                 (GearRow::Poles, false) => GearRow::Skis,
                 _ => return,
             };
-            self.gear_row = row;
+            self.menus.gear_row = row;
             self.play_ui(UiSound::Move);
             return;
         }
@@ -561,17 +645,9 @@ impl GameSession {
             return;
         }
         let next = |i: usize, n: usize| (i + if actions.right { 1 } else { n - 1 }) % n;
-        match self.gear_row {
+        match self.menus.gear_row {
             GearRow::Skis => {
-                let skis = SkiPreset::ALL;
-                let mut i = skis.iter().position(|&s| s == self.settings.ski).unwrap();
-                for _ in 0..skis.len() {
-                    i = next(i, skis.len());
-                    if self.settings.progress.ski(skis[i]) {
-                        self.apply_command(UiCommand::SelectSki(skis[i]));
-                        break;
-                    }
-                }
+                self.apply_command(UiCommand::SelectSki(self.next_ski(actions.right)));
             }
             GearRow::Poles => {
                 let styles = Part::Poles.styles();
@@ -588,7 +664,7 @@ impl GameSession {
                 let times = TimeOfDay::ALL;
                 let i = times
                     .iter()
-                    .position(|&t| t == self.settings.time_of_day)
+                    .position(|&t| t == self.settings.run.time_of_day)
                     .unwrap();
                 self.apply_command(UiCommand::SelectTimeOfDay(times[next(i, times.len())]));
             }
@@ -599,6 +675,7 @@ impl GameSession {
     pub(crate) fn pause_pin_action(&self) -> Option<(&'static str, UiCommand)> {
         if self.on_ridge()
             || self.screen != Screen::Pause
+            || self.choosing_replay()
             || self.expedition.is_some()
             || self.confirm.is_some()
         {
@@ -615,10 +692,14 @@ impl GameSession {
     pub(super) fn step_pause(&mut self, actions: MenuActions) {
         // Exact pause: DO NOT step `self.ride` or mutate its remainder!
         if actions.pause || actions.back {
-            self.apply_command(UiCommand::Resume);
+            self.apply_command(if self.choosing_replay() {
+                UiCommand::Back
+            } else {
+                UiCommand::Resume
+            });
             return;
         }
-        if actions.mountain_map && !self.on_ridge() {
+        if actions.mountain_map && !self.on_ridge() && !self.choosing_replay() {
             self.enter_map();
             return;
         }
@@ -629,9 +710,9 @@ impl GameSession {
             return;
         }
         let items = self.pause_items();
-        let mut focus = self.pause_focus;
+        let mut focus = self.menus.pause_focus;
         let command = self.step_list(&items, &mut focus, actions);
-        self.pause_focus = focus;
+        self.menus.pause_focus = focus;
         self.apply_command(command);
     }
 
@@ -656,15 +737,34 @@ impl GameSession {
         }
     }
 
+    pub(super) fn ask(&mut self, confirm: Confirm) {
+        self.play_ui(UiSound::Select);
+        self.confirm = Some(confirm);
+        self.menus.confirm_choice = 0;
+    }
+
+    /// The second button of a question goes ahead with it.
+    pub(super) fn answer(&mut self, index: usize) {
+        if let Some(confirm) = self.confirm.take() {
+            if index == 1 {
+                self.apply_command(confirm.command());
+            } else if confirm == Confirm::LeaveGroup && self.screen == Screen::Pause {
+                self.apply_command(UiCommand::Resume);
+            } else {
+                self.play_ui(UiSound::Back);
+            }
+        }
+    }
+
     pub(super) fn step_confirm(&mut self, actions: MenuActions) {
         if actions.back {
             self.apply_command(UiCommand::ChooseConfirm(0));
         } else if actions.confirm {
-            self.apply_command(UiCommand::ChooseConfirm(self.confirm_choice));
+            self.apply_command(UiCommand::ChooseConfirm(self.menus.confirm_choice));
         } else if !actions.nav_repeat
             && (actions.left || actions.up || actions.right || actions.down)
         {
-            self.confirm_choice = 1 - self.confirm_choice;
+            self.menus.confirm_choice = 1 - self.menus.confirm_choice;
             self.play_ui(UiSound::Move);
         }
     }
@@ -688,12 +788,12 @@ impl GameSession {
     /// Disabled rows keep their place and explain why. Directional input
     /// visits only the controls the player can actually change.
     fn seek_setting(&mut self, down: bool) {
-        let options = self.options_tab.options();
+        let options = self.menus.options_tab.options();
         let step = if down { 1 } else { options.len() - 1 };
         for _ in 0..options.len() {
-            self.options_focus = (self.options_focus + step) % options.len();
+            self.menus.options_focus = (self.menus.options_focus + step) % options.len();
             let control =
-                options[self.options_focus].control(&self.settings, self.display_refresh());
+                options[self.menus.options_focus].control(&self.settings, self.display_refresh());
             if !matches!(control, crate::options::Control::Unavailable(_)) {
                 break;
             }
@@ -705,10 +805,49 @@ impl GameSession {
         self.play_ui(UiSound::Move);
     }
 
+    #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+    pub(crate) fn debug_shortcut(&mut self) {
+        if self.note_open || self.confirm.is_some() || self.photo.is_some() || self.afterglow_open {
+            return;
+        }
+        if self.screen == Screen::Skiing && !self.pause() {
+            return;
+        }
+        match self.screen {
+            Screen::Settings { .. } if self.menus.options_tab == OptionsTab::Debug => {
+                self.apply_command(UiCommand::Back);
+                return;
+            }
+            Screen::Settings { .. } => {}
+            Screen::Title | Screen::Overview | Screen::Pause => {
+                self.apply_command(UiCommand::OpenSettings)
+            }
+            _ => return,
+        }
+        self.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Debug));
+    }
+
     pub(super) fn step_settings(&mut self, actions: MenuActions) {
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        if self.menus.options_tab == OptionsTab::Debug {
+            if self.debug_tools {
+                if actions.back {
+                    self.apply_command(UiCommand::Back);
+                }
+                return;
+            }
+            if !actions.back && (actions.action_y || actions.confirm) {
+                self.apply_command(if actions.action_y {
+                    UiCommand::CopyFeel
+                } else {
+                    UiCommand::DebugTools
+                });
+                return;
+            }
+        }
         // Moving the window to a slower display can leave just one legal
         // VSync rate. Focus its parent without applying a stray adjustment.
-        let focused = self.options_tab.options()[self.options_focus];
+        let focused = self.menus.options_tab.options()[self.menus.options_focus];
         let refresh = self.display_refresh();
         if matches!(
             focused.control(&self.settings, refresh),
@@ -723,19 +862,29 @@ impl GameSession {
             return;
         }
         if actions.action_x && !self.settings_preview {
-            self.apply_command(UiCommand::Ask(Confirm::ResetOptions(self.options_tab)));
+            self.apply_command(UiCommand::Ask(Confirm::ResetOptions(
+                self.menus.options_tab,
+            )));
             return;
         }
-        if actions.action_y && self.options_tab.has_preview() {
+        if actions.action_y && self.menus.options_tab.has_preview() {
             self.apply_command(UiCommand::ToggleSettingsPreview);
             return;
         }
-        if actions.action_y && self.options_tab == OptionsTab::Controls {
+        #[cfg(not(target_arch = "wasm32"))]
+        if actions.action_y && self.menus.options_tab == OptionsTab::Interface {
+            self.apply_command(UiCommand::OpenReports);
+            return;
+        }
+        if actions.action_y && self.menus.options_tab == OptionsTab::Controls {
             self.apply_command(UiCommand::OpenControls);
             return;
         }
         if actions.tab_prev || actions.tab_next {
-            let tab = self.options_tab.step(if actions.tab_next { 1 } else { -1 });
+            let tab = self
+                .menus
+                .options_tab
+                .step(if actions.tab_next { 1 } else { -1 });
             self.apply_command(UiCommand::SelectOptionsTab(tab));
             return;
         }

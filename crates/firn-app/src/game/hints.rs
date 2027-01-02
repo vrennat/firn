@@ -18,7 +18,6 @@ pub(crate) enum Cue {
     Grab,
     Forward,
     Lift(usize),
-    Runout,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,7 +37,19 @@ pub(crate) struct Hints {
     air_time: f32,
     air_done: bool,
     crouch_time: f32,
+    wall_pop: WallPop,
     pin_left: f32,
+}
+
+/// Follow one taught crouch through the flick and the push. A passive
+/// hop or a flick that never leaves the wall still needs the next cue.
+#[derive(Clone, Copy, Debug, Default)]
+enum WallPop {
+    #[default]
+    Ready,
+    Cued(f64),
+    Pushing(f64),
+    Done,
 }
 
 /// Ease both ends, including when a change of mind reverses a fade.
@@ -124,12 +135,13 @@ impl GameSession {
         let snap = &self.last_snapshot;
         let skier = self.ride.sim().map(|s| &s.skier);
         let switch = snap.mode == SkierMode::Skiing && skier.is_some_and(|s| s.tricks.in_switch());
-        let rail = self.slide.is_some_and(|s| s.exit.is_none())
+        let rail = self.segment.slide.is_some_and(|s| s.exit.is_none())
             || skier.is_some_and(|s| s.grind.mode == RailMode::Aim);
-        let wall = skier.is_some_and(|s| s.ride.on());
+        let wall_skier = skier.filter(|s| s.ride.on());
+        let wall = wall_skier.is_some();
+        let climbing = snap.velocity.y > 0.5;
         let air =
             snap.trick.on || snap.trick.grab.is_some() || wall && snap.mode == SkierMode::Airborne;
-        let runout = self.expedition.is_none() && self.lap_over();
         let release = self.says_let_go();
         let speed = snap.velocity.length();
         let lift = self.nearby_lift();
@@ -143,22 +155,24 @@ impl GameSession {
         // Once the player has moved on, never re-teach the starting controls
         // during this descent, even if the first feature was right by the drop.
         hints.intro_done |= interrupted
-            || self.stats.time >= 4.5
+            || self.segment.stats.time >= 4.5
             || speed >= 12.5
             || switch
             || rail
             || air
-            || self.trick_note.is_some()
+            || self.segment.trick_note.is_some()
             || wall
-            || self.restart_hold_progress > 0.;
+            || self.segment.restart_hold_progress > 0.;
         if interrupted {
             hints.restart();
             return;
         }
-        hints
-            .underfoot
-            .step(snap, self.slide.is_some_and(|s| s.exit.is_none()), dt);
-        hints.pin_left = if self.ride.pin().is_some() && self.restart_hold_progress == 0. {
+        hints.underfoot.step(
+            snap,
+            self.segment.slide.is_some_and(|s| s.exit.is_none()),
+            dt,
+        );
+        hints.pin_left = if self.ride.pin().is_some() && self.segment.restart_hold_progress == 0. {
             (hints.pin_left - dt).max(0.)
         } else {
             0.
@@ -190,13 +204,14 @@ impl GameSession {
         hints.readout(
             dt,
             air.then_some(snap.trick),
-            self.slide.is_some() || self.trick_note.is_some(),
+            self.segment.slide.is_some() || self.segment.trick_note.is_some(),
         );
         hints.switch = (hints.switch + if switch { dt / 0.24 } else { -dt / 0.18 }).clamp(0., 1.);
         // A 180 out of switch ends facing forward. A deliberate pivot
         // while that score is visible must not revive the landing cue.
         hints.landed_switch = switch
             && self
+                .segment
                 .trick_note
                 .is_some_and(|(trick, landed, _)| trick.spins % 2 != 0 && landed != Landed::Bail)
             && (hints.landed_switch
@@ -223,22 +238,23 @@ impl GameSession {
         hints.crouch_time = if snap.control.draw > 0.45
             && snap.mode == SkierMode::Skiing
             && !air
-            && (!wall || snap.velocity.y > 0.5)
+            && (!wall || climbing)
         {
             hints.crouch_time + dt
         } else {
             0.
         };
 
-        let next = if self.restart_hold_progress > 0. {
+        let next = if self.segment.restart_hold_progress > 0. {
             None
         } else if let Some(lift) = lift {
-            self.settings.button_hints.then_some(Cue::Lift(lift.drop))
-        } else if runout {
-            Some(Cue::Runout)
+            self.settings
+                .ui
+                .button_hints
+                .then_some(Cue::Lift(lift.drop))
         } else if hints.pin_left > 0. && !air && !rail && !wall && hints.crouch_time < 0.10 {
             Some(Cue::Pin)
-        } else if !self.settings.button_hints {
+        } else if !self.settings.ui.button_hints {
             None
         } else if rail {
             Some(Cue::Rail)
@@ -260,13 +276,14 @@ impl GameSession {
                 (snap.trick.tuck <= 0.2).then_some(Cue::Air)
             }
         } else if wall {
-            (hints.crouch_time >= 0.20).then_some(Cue::Pop)
+            (hints.crouch_time >= 0.20 && !matches!(hints.wall_pop, WallPop::Done))
+                .then_some(Cue::Pop)
         } else if switch {
             hints.landed_switch.then_some(Cue::Forward)
         } else if hints.crouch_time >= 0.10 {
             hints.intro_done = true;
             Some(Cue::Pop)
-        } else if self.trick_note.is_some() || self.slide.is_some() {
+        } else if self.segment.trick_note.is_some() || self.segment.slide.is_some() {
             None
         } else if hints.slow_time > 0.35 {
             hints.intro_done = true;
@@ -276,7 +293,7 @@ impl GameSession {
         } else {
             None
         };
-        if self.settings.reduced_motion
+        if self.settings.ui.reduced_motion
             && (matches!(next, Some(Cue::Lift(_))) || matches!(hints.cue, Some(Cue::Lift(_))))
         {
             hints.cue = next;
@@ -284,5 +301,26 @@ impl GameSession {
         } else {
             hints.transition(next, dt);
         }
+        // A shown cue can lead to a flick across neutral and a takeoff
+        // after the text fades. An airborne flip is too late to count.
+        hints.wall_pop = if let Some(s) = wall_skier {
+            let pop = &s.tune.pop;
+            let [up, wait, _] = pop.flick;
+            let dt = f64::from(dt);
+            match hints.wall_pop {
+                WallPop::Done => WallPop::Done,
+                WallPop::Pushing(_) if climbing && snap.mode == SkierMode::Airborne => {
+                    WallPop::Done
+                }
+                _ if !climbing || air || snap.mode != SkierMode::Skiing => WallPop::Ready,
+                WallPop::Cued(_) if -snap.control.draw > up => WallPop::Pushing(pop.push),
+                _ if next == Some(Cue::Pop) && hints.cue == next => WallPop::Cued(wait),
+                WallPop::Cued(left) if left > dt => WallPop::Cued(left - dt),
+                WallPop::Pushing(left) if left > dt => WallPop::Pushing(left - dt),
+                _ => WallPop::Ready,
+            }
+        } else {
+            WallPop::Ready
+        };
     }
 }

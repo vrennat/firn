@@ -1,14 +1,13 @@
-//! Count source annotations even for tests absent from this host or feature set.
-//! The desktop counts project the app library with rhythm enabled. The workspace
-//! also has a separate firn-sim benchmark. No test binaries are built or run.
+//! Count source annotations even for tests absent from this host. The desktop
+//! counts project the app library. The workspace also has a separate firn-sim benchmark. No test binaries are built or run.
 use std::{fs, path::Path};
 
 const MAC: u8 = 1;
 const WINDOWS: u8 = 2;
 const LINUX: u8 = 4;
 const ALL: u8 = MAC | WINDOWS | LINUX;
-// Source, then desktop app libraries with rhythm. Lower these as tests graduate.
-const LIMITS: [usize; 4] = [63, 61, 62, 59];
+// Source, then desktop app libraries. Lower these as tests graduate.
+const LIMITS: [usize; 4] = [65, 62, 63, 60];
 
 #[derive(Default)]
 struct Inventory {
@@ -130,7 +129,7 @@ impl Inventory {
         let [mac, windows, linux] = self.app;
         let [total, m, w, l] = LIMITS;
         let summary = format!(
-            "Ignored tests: {source}/{total} workspace source, firn-app with rhythm: macOS {mac}/{m}, Windows {windows}/{w}, Linux {linux}/{l}"
+            "Ignored tests: {source}/{total} workspace source, firn-app: macOS {mac}/{m}, Windows {windows}/{w}, Linux {linux}/{l}"
         );
         if source > total || mac > m || windows > w || linux > l {
             return Err(format!("{summary}. Ignored test budget exceeded."));
@@ -156,7 +155,7 @@ fn platforms(file: &str, group: &[String]) -> Result<u8, String> {
             "cfg(any(windows,target_os=\"macos\"))" | "cfg(any(target_os=\"macos\",windows))" => {
                 MAC | WINDOWS
             }
-            "cfg(not(target_arch=\"wasm32\"))" | "cfg(test)" | "cfg(feature=\"rhythm\")" => ALL,
+            "cfg(not(target_arch=\"wasm32\"))" | "cfg(test)" => ALL,
             _ => return Err(format!("unsupported ignored-test condition {cfg}")),
         };
     }

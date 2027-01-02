@@ -5,7 +5,11 @@ use super::{DVec3, Photo, View};
 use crate::camera::photo::Focus;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-pub(crate) const APERTURES: [f32; 9] = [1.4, 2., 2.8, 4., 5.6, 8., 11., 16., 0.];
+// Third stops from f/1.4 to f/16, followed by all-in-focus.
+pub(crate) const APERTURES: [f32; 23] = [
+    1.4, 1.6, 1.8, 2., 2.2, 2.5, 2.8, 3.2, 3.5, 4., 4.5, 5., 5.6, 6.3, 7.1, 8., 9., 10., 11., 13.,
+    14., 16., 0.,
+];
 const NEAR: f64 = 0.06;
 pub(crate) const FAR: f64 = 10_000.;
 
@@ -44,7 +48,7 @@ impl Default for Controls {
         Self {
             tools: false,
             peaking: true,
-            stop: 3,
+            stop: 9,
             plane: Plane::Auto,
             pick: None,
             reading: None,
@@ -109,9 +113,18 @@ impl Photo {
         let mut view = self.camera.view;
         view.shot.focus = Focus {
             distance: self.distance() as f32,
+            finish: self.lens.finish(),
             aperture: APERTURES[self.focus.stop],
             peaking: self.focus.tools && self.focus.peaking && !self.hidden,
         };
+        // A lens tilt changes depth across the picture. Keep the picked
+        // world point sharp even when it is away from the centre.
+        let tilt = view.shot.focus.finish[3];
+        if tilt != 0.
+            && let Some((_, y)) = self.target().and_then(|p| view.project_uv(p, 1.))
+        {
+            view.shot.focus.distance *= (1. + tilt * (y - 0.5)).max(0.05);
+        }
         view
     }
 }

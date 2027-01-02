@@ -19,6 +19,7 @@ pub(super) fn first() -> Look {
         body: Default::default(),
         face: 0,
         sculpt: Default::default(),
+        detail: Default::default(),
         skin: 3,
         parts: Default::default(),
     }

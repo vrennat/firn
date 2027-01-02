@@ -4,17 +4,17 @@
 //!
 //! One text file per run. Lines starting with `#` hold RON: first a [`Header`],
 //! then a [`Start`] wherever the skier was put on the snow. The rest is a table
-//! with one row per drawn frame. A line that starts with `+` in front of a row changed
-//! the snow in that frame: before which of its ticks, and then the [`Strip`] of another
-//! player, `clear` for fresh snow, or `pin` for an edit between frames.
+//! with one row per drawn frame. Lines starting with `+` say before which tick
+//! something changed, such as tracks, a pin, a collision or the shared sky clock.
 
-mod expedition;
+pub(crate) mod compact;
 
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use firn_sim::heap::Heap;
 use firn_sim::input::InputFrame;
 use firn_sim::sim::{Setup, Spawn, TICK};
 use firn_sim::skier::SkierTuning;
@@ -27,13 +27,17 @@ use serde::{Deserialize, Serialize};
 use crate::character::skeleton::Bone;
 use crate::cuts::Strip;
 use crate::game::{GameSession, Screen, WeatherKey};
-use crate::ride::{Change as SnowChange, Ride, place_of};
+use crate::ride::{Change as GuestChange, Ride};
+use crate::version;
 
-/// Older runs are deleted past this many.
+/// The oldest runs are deleted past this many.
 const KEEP: usize = 40;
 /// Limit automatic logs to 512 MiB including the run in progress.
 const TOTAL: u64 = 512 << 20;
 const LARGEST: usize = 128 << 20;
+
+/// What the lines of a log mean. A log of any other format is refused.
+const FORMAT: u32 = 5;
 
 /// The parts that are written down.
 pub const PARTS: [(&str, Bone); 22] = [
@@ -61,12 +65,20 @@ pub const PARTS: [(&str, Bone); 22] = [
     ("ski_mid_r", Bone::SkiR3),
 ];
 
+/// Read before the rest of a header, which another format may spell differently.
+#[derive(Deserialize)]
+struct Format {
+    version: u32,
+}
+
 /// Everything needed to set the run up again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Header {
+    /// Always [`FORMAT`].
     pub version: u32,
-    /// Where it was. Left out while there was one mountain and the Test Hill.
-    #[serde(default)]
+    /// The build that wrote it, see [`version::build`].
+    pub build: Option<String>,
+    /// Where it was.
     pub place: String,
     /// Seed and weather of the mountain, or none on the test hill.
     pub mountain: Option<(u64, WeatherKey)>,
@@ -74,11 +86,8 @@ pub struct Header {
     pub setup: Setup,
     pub skier: SkierTuning,
     pub snow: SnowTuning,
-    /// Whether a fallen skier got up without a press. They did in older logs.
-    #[serde(default = "by_themselves")]
+    /// Whether a fallen skier got up without a press.
     pub gets_up: bool,
-    /// Not in older logs.
-    #[serde(default)]
     pub picture: Option<Picture>,
 }
 
@@ -104,9 +113,9 @@ impl Picture {
             screen_hz: goal.refresh.recip(),
             vsync: goal.sync,
             limit: goal.limit,
-            resolution: s.resolution,
-            graphics: s.tier,
-            fullscreen: s.fullscreen,
+            resolution: s.picture.resolution,
+            graphics: s.picture.tier,
+            fullscreen: s.window.fullscreen,
             #[cfg(target_os = "macos")]
             low_power: Some(objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()),
             #[cfg(not(target_os = "macos"))]
@@ -115,59 +124,17 @@ impl Picture {
     }
 }
 
-fn by_themselves() -> bool {
-    true
-}
-
-pub(crate) fn recorded_place(place: &str) -> Option<Arc<Mountain>> {
-    // Unversioned Alderhorn logs, tapes and captured falls predate the
-    // expansion. Keep the original ID for its recorded Siding rail tuning.
-    if place == firn_world::HOME {
-        static FRONT: std::sync::LazyLock<Arc<Mountain>> = std::sync::LazyLock::new(|| {
-            Arc::new(
-                Mountain::parse(
-                    firn_world::HOME,
-                    include_str!("../../../data/recordings/alderhorn.ron"),
-                    include_bytes!("../../../data/recordings/alderhorn.heights"),
-                )
-                .expect("original Alderhorn recording terrain"),
-            )
-        });
-        return Some(FRONT.clone());
-    }
-    if place == crate::settings::EXPANDED_ALDERHORN {
-        return firn_world::mountain(firn_world::HOME).cloned();
-    }
-    if let Some(seed) = place
-        .strip_prefix("expedition-")
-        .and_then(|s| s.parse().ok())
-    {
-        return Some(expedition::mountain(seed));
-    }
-    firn_world::mountain(place).cloned()
-}
-
 impl Header {
-    /// A captured fall keeps the terrain identifier, without the CSV version.
-    pub(crate) fn recording_place(&self) -> &str {
-        let place = place_of(&self.place, self.mountain.is_some());
-        if self.version >= 5 {
-            crate::settings::saved_place(place)
-        } else {
-            place
-        }
-    }
-
     /// The mountain and weather to ski it on again, or none for the Test Hill.
     pub fn mountain(&self) -> Result<Option<(Arc<Mountain>, &WeatherKey)>, String> {
         let Some((_, weather)) = &self.mountain else {
             return Ok(None);
         };
-        let place = self.recording_place();
-        match recorded_place(place) {
-            Some(mountain) => Ok(Some((mountain, weather))),
+        match firn_world::mountain(&self.place) {
+            Some(mountain) => Ok(Some((mountain.clone(), weather))),
             None => Err(format!(
-                "this run was on {place}, which is not in this game"
+                "this run was on {}, which is not in this game",
+                self.place
             )),
         }
     }
@@ -180,20 +147,20 @@ pub struct Start {
     /// With tracks from before still in the snow.
     pub again: bool,
     /// Those were cleared first.
-    #[serde(default)]
     pub clean: bool,
     /// A lift can change the selected gate, and the skier may have saved
-    /// a pin on this line before recording began. V4 stored neither.
-    #[serde(default)]
+    /// a pin on this line before recording began.
     pub run_start: Option<Spawn>,
-    #[serde(default)]
     pub pin: Option<Spawn>,
 }
 
 impl Start {
     fn restore(self, ride: &mut Ride) {
-        // A legacy retry can be a one-off teleport. Its spawn says nothing
-        // about which gate or pin the skier selected.
+        if let Some(sim) = ride.sim_mut() {
+            sim.heap = None;
+        }
+        // A retry can be a one-off teleport. Its spawn says nothing about
+        // which gate or pin the skier selected.
         if let Some(gate) = self.run_start
             && let Some(sim) = ride.sim_mut()
         {
@@ -213,6 +180,7 @@ pub struct RunLog {
     size: usize,
     line: String,
     pin: Option<Spawn>,
+    heap: Option<Heap>,
 }
 
 impl RunLog {
@@ -225,12 +193,15 @@ impl RunLog {
             size: 0,
             line: String::new(),
             pin: None,
+            heap: None,
         }
     }
 
     /// Call after every drawn frame. `at` finds a body part in the world.
     pub fn frame(&mut self, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
-        if game.screen != Screen::Skiing || game.ride.is_playing_back() {
+        // Playback can finish on this frame. The remaining ticks still
+        // belong to the tape, including any restart on the same snow.
+        if game.screen != Screen::Skiing || game.ride.began_with_playback() {
             return;
         }
         let (start, spawn, again) = game.ride.start();
@@ -260,19 +231,39 @@ impl RunLog {
             };
             comment(&mut self.line, &start);
             self.pin = pin;
+            self.heap = None;
         }
         if !game.ride.inputs().is_empty() {
+            if let Some(&(at, phase)) = game.ride.sky.last() {
+                let ticks: u64 = game.ride.inputs().iter().map(|&(_, n)| u64::from(n)).sum();
+                if game.ride.snapshot().tick == at + ticks {
+                    let _ = writeln!(self.line, "+0 sky {phase}");
+                }
+            }
             if self.pin != pin
                 && let Ok(code) = ron::to_string(&pin)
             {
                 let _ = writeln!(self.line, "+0 pin {code}");
             }
             self.pin = game.ride.pin();
+            // It changes only between frames.
+            let heap = game.ride.sim().and_then(|sim| sim.heap);
+            if self.heap != heap
+                && let Ok(code) = ron::to_string(&heap)
+            {
+                let _ = writeln!(self.line, "+0 heap {code}");
+            }
+            self.heap = heap;
         }
         for (tick, change) in game.ride.pressed() {
             let _ = match change {
-                SnowChange::Track(strip) => writeln!(self.line, "+{tick} {}", strip.code()),
-                SnowChange::Clear => writeln!(self.line, "+{tick} clear"),
+                GuestChange::Track(strip) => writeln!(self.line, "+{tick} {}", strip.code()),
+                GuestChange::Clear => writeln!(self.line, "+{tick} clear"),
+                GuestChange::Bump(bump) => writeln!(
+                    self.line,
+                    "+{tick} bump {}",
+                    ron::to_string(bump).expect("finite skier contact")
+                ),
             };
         }
         row(&mut self.line, game, at);
@@ -300,6 +291,11 @@ impl RunLog {
         self.out.as_ref().map(|(stamp, _)| *stamp)
     }
 
+    /// The file that is open, whatever is in it.
+    pub(crate) fn current(&self) -> Option<u128> {
+        self.out.as_ref().map(|(stamp, _)| *stamp)
+    }
+
     /// Makes sure what was written so far survives.
     pub fn flush(&mut self) {
         if let Some((_, out)) = &mut self.out {
@@ -313,10 +309,11 @@ impl RunLog {
         self.size = 0;
         let Some(sim) = game.ride.sim() else { return };
         let header = Header {
-            version: 5,
+            version: FORMAT,
+            build: Some(version::build().into()),
             place: game.ride.place().into(),
             mountain: game.recorded_mountain(),
-            drop_index: game.settings.drop_index,
+            drop_index: game.settings.run.drop_index,
             setup: sim.setup,
             skier: sim.skier.tune.clone(),
             snow: sim.snow.clone(),
@@ -439,8 +436,8 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
             input.body,
             input.side
         );
-        if input.pressure != 0 || input.split != 0 || input.lead != 0 {
-            let _ = write!(out, "/{}/{}/{}", input.pressure, input.split, input.lead);
+        if input.pressure != 0 {
+            let _ = write!(out, "/{}", input.pressure);
         }
     }
     let last = inputs[inputs.len() - 1].0;
@@ -475,10 +472,10 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     );
     for n in [
         deg(f.lean),
-        deg(c.lean),
+        deg(c.lean()),
         deg(f.edge[0]),
         deg(f.edge[1]),
-        deg(c.edge),
+        deg(c.edge()),
         deg(f.skid),
         deg(f.yaw_rate),
         turned(k.upper.pose.forward()),
@@ -549,6 +546,7 @@ fn events(out: &mut String, s: &Snapshot) {
                     }
                 })
             }
+            SimEvent::WaterEntry { velocity, .. } => write!(out, "water:{:.1}", velocity.length()),
             SimEvent::Restart => write!(out, "restart"),
             SimEvent::BackUp => write!(out, "up"),
         };
@@ -569,8 +567,10 @@ fn finite(what: &impl Serialize) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 enum Change {
-    Snow(SnowChange),
+    Guest(GuestChange),
     Pin(Option<Spawn>),
+    Heap(Option<Heap>),
+    Sky(u32),
 }
 
 /// A run read back.
@@ -595,12 +595,22 @@ impl Run {
         let mut legs: Vec<(Start, Vec<InputFrame>)> = Vec::new();
         let mut changes: Vec<Vec<(usize, Change)>> = Vec::new();
         let mut coming: Vec<(usize, Change)> = Vec::new();
+        let mut contact_at = None;
         let mut length = 0;
-        let mut warn_on_restart = false;
         for (n, line) in text.lines().enumerate() {
             let bad = |what: &str| format!("line {}: {what}", n + 1);
             if let Some(ron) = line.strip_prefix("# ") {
+                if contact_at.is_some() {
+                    return Err(bad("skier contact before a new start"));
+                }
                 if header.is_none() {
+                    let format: Format = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
+                    if format.version != FORMAT {
+                        return Err(format!(
+                            "This run is in format {}, and this build reads only format {FORMAT}.",
+                            format.version
+                        ));
+                    }
                     let h: Header = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
                     if !h.snow.sound() {
                         return Err(bad("no snow is like that"));
@@ -608,13 +618,15 @@ impl Run {
                     if !finite(&h.skier) || !finite(&h.setup) {
                         return Err(bad("no skier is like that"));
                     }
+                    if let Some(note) = version::recorded_by(h.build.as_deref()) {
+                        eprintln!("{note}");
+                    }
                     header = Some(h);
                 } else {
                     let start: Start = ron::from_str(ron).map_err(|e| bad(&e.to_string()))?;
                     if !finite(&start) {
                         return Err(bad("no place is like that"));
                     }
-                    warn_on_restart = start.run_start.is_none();
                     legs.push((start, Vec::new()));
                     changes.push(Vec::new());
                 }
@@ -632,10 +644,31 @@ impl Run {
                         return Err(bad("invalid pin"));
                     }
                     Change::Pin(pin)
+                } else if let Some(raw) = code.strip_prefix("heap ") {
+                    let heap = ron::from_str(raw).map_err(|_| bad("heap"))?;
+                    if !finite(&heap) {
+                        return Err(bad("invalid heap"));
+                    }
+                    Change::Heap(heap)
+                } else if let Some(raw) = code.strip_prefix("bump ") {
+                    let bump: firn_sim::sim::Bump = ron::from_str(raw).map_err(|_| bad("bump"))?;
+                    // Changes are in tick order, with at most one contact per tick.
+                    if !bump.sound() || contact_at == Some(tick) {
+                        return Err(bad("invalid skier contact"));
+                    }
+                    contact_at = Some(tick);
+                    Change::Guest(GuestChange::Bump(bump))
+                } else if let Some(ms) = code.strip_prefix("sky ") {
+                    let phase = ms
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&p| p < crate::ride::sky::PERIOD)
+                        .ok_or_else(|| bad("sky phase"))?;
+                    Change::Sky(phase)
                 } else if code == "clear" {
-                    Change::Snow(SnowChange::Clear)
+                    Change::Guest(GuestChange::Clear)
                 } else {
-                    Change::Snow(SnowChange::Track(
+                    Change::Guest(GuestChange::Track(
                         Strip::from_code(code).ok_or_else(|| bad("track"))?,
                     ))
                 };
@@ -655,8 +688,12 @@ impl Run {
             let input = cells.nth(1).ok_or_else(|| bad("too short"))?;
             let coming = std::mem::take(&mut coming);
             if fresh {
+                if contact_at.is_some() {
+                    return Err(bad("skier contact without a tick"));
+                }
                 continue;
             }
+            contact_at = None;
             let (_, ticks) = legs.last_mut().ok_or_else(|| bad("no start yet"))?;
             let before = ticks.len();
             for part in input.split(';') {
@@ -664,23 +701,7 @@ impl Run {
                 if ticks.len() - before + n > MOST_OF_FRAME {
                     return Err(bad("too long for a frame"));
                 }
-                if frame.buttons.has(firn_sim::input::Buttons::SET_PIN) {
-                    warn_on_restart = false;
-                }
                 ticks.extend(std::iter::repeat_n(frame, n));
-            }
-            // Before v5, a restart could jump to a saved pin whose position
-            // and heading were never in the log. Do not guess from the camera.
-            if warn_on_restart
-                && cells
-                    .nth(5)
-                    .is_some_and(|events| events.split_whitespace().any(|e| e == "restart"))
-            {
-                eprintln!(
-                    "line {}: older log has no saved pin. Replay may diverge from this restart.",
-                    n + 1
-                );
-                warn_on_restart = false;
             }
             length += ticks.len() - before;
             if length > MOST_TICKS {
@@ -699,6 +720,9 @@ impl Run {
             if ticks.len() > before {
                 end(length);
             }
+        }
+        if contact_at.is_some() {
+            return Err("skier contact after the last frame".into());
         }
         Ok(Self {
             header: header.ok_or("no header")?,
@@ -803,8 +827,17 @@ fn change(ride: &mut Ride, changes: &[(usize, Change)], tick: usize) {
     let first = changes.partition_point(|(at, _)| *at < tick);
     for (_, change) in changes[first..].iter().take_while(|(at, _)| *at == tick) {
         match change {
-            Change::Snow(SnowChange::Track(strip)) => ride.press(strip),
-            Change::Snow(SnowChange::Clear) => ride.clear_tracks(),
+            Change::Guest(GuestChange::Track(strip)) => ride.press(strip),
+            Change::Guest(GuestChange::Clear) => ride.clear_tracks(),
+            Change::Guest(GuestChange::Bump(hit)) => {
+                ride.bump(*hit);
+            }
+            Change::Sky(ms) => ride.mark_sky(ride.snapshot().tick, *ms),
+            Change::Heap(heap) => {
+                if let Some(sim) = ride.sim_mut() {
+                    sim.heap = *heap;
+                }
+            }
             Change::Pin(pin) => {
                 if let Some(sim) = ride.sim_mut() {
                     sim.set_pin(*pin);
@@ -849,7 +882,7 @@ struct Seen {
 impl Seen {
     fn report(&self, name: &str, leg: usize) {
         println!(
-            "{name:4} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}",
+            "{name:5} start {}: {:5.1} s, falls {}, first after {}, top speed {:.0} m/s, skid {:.0}, chest off skis {:.0}",
             leg,
             self.time,
             self.falls,
@@ -905,21 +938,23 @@ impl Seen {
     }
 }
 
-/// Play an F1 input tape in isolation. In particular an old Alderhorn
-/// tape cannot replace the terrain under a live network session.
+/// Plays an F1 input tape by itself, away from any live session.
 fn manual_ride(text: &str) -> Result<Ride, String> {
-    let tape: crate::ride::RecordedRun = ron::from_str(text).map_err(|e| e.to_string())?;
+    let (tape, note) = crate::ride::RecordedRun::read(text)?;
     let (setup, spawn) = (tape.recording.setup, tape.recording.spawn);
     if !finite(&(setup, spawn, tape.pin, &tape.skier, &tape.mountain)) || !tape.snow.sound() {
         return Err("Invalid recorded setup".into());
     }
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
     let skier = tape.skier.clone();
     let snow = tape.snow.clone();
     let mut ride = if let Some((seed, weather)) = &tape.mountain {
-        let place = recorded_place(place_of(&tape.place, true))
+        let place = firn_world::mountain(&tape.place)
             .filter(|m| m.seed == *seed)
             .ok_or("Unknown recorded mountain")?;
-        Ride::real_mountain(weather.recorded_world(&place)?, spawn, setup, skier, snow)
+        Ride::real_mountain(weather.recorded_world(place)?, spawn, setup, skier, snow)
     } else {
         Ride::real_test_hill(firn_sim::test_hill::Lane::Groomed, setup, skier, snow)
     };
@@ -927,11 +962,11 @@ fn manual_ride(text: &str) -> Result<Ride, String> {
     Ok(ride)
 }
 
-/// Skis a logged run again, as it was and with the gains of this build.
+/// Skis a logged run again: with the gains written down in it, and with the
+/// stock ones if those differ.
 pub fn review(path: &Path) -> Result<(), String> {
-    // Leave headroom for recordings made with an earlier limit.
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > 2 * LARGEST as u64 {
+    if size > LARGEST as u64 {
         return Err("the log is too large".into());
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -942,16 +977,17 @@ pub fn review(path: &Path) -> Result<(), String> {
             ride.advance(TICK, InputFrame::default());
             seen.note(ride.snapshot());
         }
-        seen.report("then", 1);
+        seen.report("log", 1);
         return Ok(());
     }
     let run = Run::parse(&text)?;
-    let h = &run.header;
-    let now = SkierTuning {
-        size: h.skier.size,
-        ..Default::default()
-    };
-    for (name, skier) in [("then", &h.skier), ("now", &now)] {
+    let logged = &run.header.skier;
+    let stock = SkierTuning::default();
+    let mut ways = vec![("log", logged)];
+    if *logged != stock {
+        ways.push(("stock", &stock));
+    }
+    for (name, skier) in ways {
         let mut ride = run.ride(skier)?;
         let mut seen = vec![Seen::default(); run.legs.len()];
         let ends: Vec<usize> = run
@@ -992,69 +1028,6 @@ mod tests {
     use firn_sim::test_hill::Lane;
     use glam::DVec2;
 
-    #[test]
-    fn old_runs_keep_recorded_gains_and_get_the_new_limits() {
-        let old: SkierTuning =
-            ron::from_str("(course:(0.9,0.5),steady:(brake:(0.6,0.7)))").unwrap();
-        let defaults = SkierTuning::default();
-        assert_eq!(old.rail_yield, 0.);
-        assert_eq!(old.rail_guide, 0.);
-        assert!(!old.rail_seats);
-        assert!(!old.rail_tips);
-        assert!(!old.rail_release);
-        assert!(!old.link_pivots);
-        assert!(!old.switch_slash);
-        assert!(defaults.rail_guide > 0.);
-        assert!(defaults.rail_seats);
-        assert!(defaults.rail_tips);
-        assert!(defaults.rail_release);
-        assert!(defaults.link_pivots);
-        assert!(defaults.switch_slash);
-        assert_eq!(old.tuck_drag_rise, [0.; 3]);
-        assert!(defaults.tuck_drag_rise[2] > 0.);
-        assert_eq!(old.descent_tuck, 0.);
-        assert!(defaults.descent_tuck > 0.);
-        assert_eq!(old.course, [0.9, 0.5, defaults.course[2]]);
-        assert_eq!(old.steady.brake, [0.6, 0.7, defaults.steady.brake[2]]);
-        let new: SkierTuning =
-            ron::from_str("(course:(0.9,0.5,1.0),steady:(brake:(0.6,0.7,0.3)))").unwrap();
-        assert_eq!(new.course, [0.9, 0.5, 1.0]);
-        assert_eq!(new.steady.brake, [0.6, 0.7, 0.3]);
-        assert!(ron::from_str::<SkierTuning>("(course:(0.5,))").is_err());
-    }
-
-    #[test]
-    fn saved_runs_keep_their_edge_rail_and_pipe_response() {
-        let old: SkierTuning = ron::from_str("(ride:(carry:(10.,20.)))").unwrap();
-        assert_eq!(old.ride.carry, [10., 20.]);
-        assert_eq!(old.parallel_transfer, 0.);
-        assert_eq!(old.grind_drag, 0.);
-        let now = SkierTuning::default();
-        assert_eq!(now.ride.carry, [0., 0.]);
-        let sent = ron::to_string(&now).unwrap();
-        assert_eq!(ron::from_str::<SkierTuning>(&sent).unwrap(), now);
-    }
-
-    #[test]
-    fn old_runs_keep_immediate_airborne_spins_and_recorded_landing_help() {
-        let old: SkierTuning =
-            ron::from_str("(tricks:(stays:0.17),flight:(spare:(0.0,5.0)))").unwrap();
-        assert_eq!(old.tricks.steer_grace, 0.0);
-        assert_eq!(old.flight.spare[1], 5.0);
-        let now = SkierTuning::default();
-        assert_eq!(now.tricks.steer_grace, 0.1);
-        assert_eq!(now.flight.spare[1], 4.0);
-    }
-
-    /// A pop on a wall with the stick over was only that before there were tricks.
-    #[test]
-    fn walls_of_old_runs_have_no_tricks() {
-        let old: SkierTuning = ron::from_str("(ride:(swing:1.2))").unwrap();
-        let new = SkierTuning::default();
-        assert!(old.ride.flick + new.tricks.popped < 0.0);
-        assert!(new.ride.flick > 0.0);
-    }
-
     /// Every digit counts: a replay only ends where the run did if it is skied
     /// with the very same numbers.
     #[test]
@@ -1068,7 +1041,8 @@ mod tests {
     fn a_damaged_log_is_refused_not_skied() {
         let log = |skier: SkierTuning, z: f64, rest: &str| {
             let header = Header {
-                version: 4,
+                version: FORMAT,
+                build: None,
                 place: TEST_HILL.into(),
                 mountain: None,
                 drop_index: 0,
@@ -1104,7 +1078,83 @@ mod tests {
         assert!(log(good(), 70.0, &(clears + row)).is_err());
     }
 
+    /// The copy for a bug report holds the same run, also when a crash cut the
+    /// log short in the middle of a frame.
+    fn copies_for_a_report(text: &str) {
+        let copy = |text: &str| {
+            let mut tape = compact::Tape::default();
+            for line in text.lines() {
+                tape.push(line).unwrap_or_else(|| panic!("{line}"));
+            }
+            tape.finish().unwrap()
+        };
+        let small = copy(text);
+        let mut run = Run::parse(text).unwrap();
+        run.header.picture = None;
+        assert_eq!(
+            format!("{run:?}"),
+            format!("{:?}", Run::parse(&small).unwrap())
+        );
+        assert_eq!(copy(&format!("{text}+0 clear\n")), small);
+        assert!(!small.contains("picture:Some"));
+        assert!(small.len() < text.len());
+    }
+
     /// A log is only worth keeping if the run can be skied again from it.
+    #[test]
+    fn shared_sky_is_the_same_in_the_log_and_on_rewind() {
+        let dir = std::env::temp_dir().join(format!("firn-sky-{}", std::process::id()));
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        let mut log = RunLog::new(dir.clone());
+        for i in 0..100 {
+            if i == 0 || i == 50 {
+                game.ride.mark_sky(
+                    game.ride.snapshot().tick,
+                    if i == 0 { 650_000 } else { 2_040_000 },
+                );
+            }
+            game.step_frame(
+                0.016,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+            log.frame(&game, |_| DVec3::ZERO);
+        }
+        drop(log);
+        let file = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let text = std::fs::read_to_string(file).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(text.matches("+0 sky ").count(), 2);
+        copies_for_a_report(&text);
+        assert!(Run::parse(&text.replace("sky 650000", "sky 31200000")).is_err());
+        let run = Run::parse(&text).unwrap();
+        let mut ride = run.ride(&run.header.skier).unwrap();
+        let tape = run.tape();
+        for tick in 0..tape.inputs.len() {
+            tape.step(&mut ride, tick);
+        }
+        assert_eq!(ride.sky, game.ride.sky);
+        assert_eq!(ride.snapshot(), game.ride.snapshot());
+        game.enter_replay();
+        for t in [1.25, 0.3, 1.] {
+            let saved = crate::game::movie::Bookmark::start(&mut game, t).unwrap();
+            let at = game.last_snapshot.time;
+            assert!((at - t).abs() < 0.03);
+            assert_eq!(
+                game.ride.public_light(at).unwrap().1,
+                if t > 0.8 { 1. } else { 0. }
+            );
+            saved.restore(&mut game);
+        }
+    }
+
     #[test]
     fn a_logged_run_skis_again_exactly() {
         let dir = std::env::temp_dir().join(format!("firn-runlog-{}", std::process::id()));
@@ -1122,7 +1172,11 @@ mod tests {
             // Uneven frames, some too short for a tick, and a stick in motion.
             let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
             let steer = (i as f64 * 0.05).sin();
-            let buttons = if (315..350).contains(&i) {
+            let buttons = if (255..300).contains(&i) {
+                Buttons::LOAD
+            } else if i == 300 {
+                Buttons::RELEASE_LOAD
+            } else if (315..350).contains(&i) {
                 Buttons::SLIDE
             } else if i % 50 == 6 {
                 Buttons::POLE_PUSH
@@ -1139,7 +1193,7 @@ mod tests {
             };
             let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, buttons).with_body(body, side);
             let input = if (255..300).contains(&i) {
-                input.with_feet(-0.54, 0.61, -0.35)
+                input.with_pressure(-0.54)
             } else {
                 input
             };
@@ -1154,6 +1208,7 @@ mod tests {
         assert_eq!(files.len(), 1);
         let text = std::fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        copies_for_a_report(&text);
         let widths: std::collections::HashSet<_> = text
             .lines()
             .filter(|l| !l.starts_with('#'))
@@ -1174,6 +1229,7 @@ mod tests {
         assert_eq!(h.version, 5);
         assert_eq!(h.place, TEST_HILL);
         assert!(h.mountain().unwrap().is_none());
+        assert_eq!(h.build.as_deref(), Some(version::build()));
         let mut ride =
             Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
         let mut path = Vec::new();
@@ -1206,6 +1262,10 @@ mod tests {
                 if i == 220 {
                     game.apply_command(UiCommand::RestartRun);
                 }
+                if with && i == 250 {
+                    let hit = firn_sim::sim::Bump::between_skiers(DVec3::X, 2.).unwrap();
+                    assert!(game.ride.bump(hit));
+                }
                 let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
                 let steer = (i as f64 * 0.05).sin();
                 let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, Buttons::default());
@@ -1226,9 +1286,23 @@ mod tests {
         let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        copies_for_a_report(&text);
         let run = Run::parse(&text).unwrap();
         let count: usize = run.changes.iter().map(Vec::len).sum();
         assert!(count > 100, "{count} tracks");
+        let hit = text
+            .lines()
+            .find(|l| l.starts_with('+') && l.contains(" bump "))
+            .unwrap();
+        assert!(Run::parse(&text.replace(hit, &format!("{hit}\n{hit}"))).is_err());
+        let invalid = format!("{} bump ((999.,0.,0.))", hit.split_once(' ').unwrap().0);
+        assert!(Run::parse(&text.replace(hit, &invalid)).is_err());
+        // A contact belongs to one input row in one leg. It cannot drift
+        // into a later start, or disappear at the end of a short file.
+        let start = text.lines().filter(|s| s.starts_with("# ")).nth(2).unwrap();
+        let pending = format!("+0 bump {}", hit.split_once(" bump ").unwrap().1);
+        assert!(Run::parse(&text.replacen(start, &format!("{pending}\n{start}"), 1)).is_err());
+        assert!(Run::parse(&format!("{}\n{pending}", text.trim_end())).is_err());
         let h = &run.header;
         let again =
             || Ride::real_test_hill(Lane::Groomed, h.setup, h.skier.clone(), h.snow.clone());
@@ -1258,39 +1332,64 @@ mod tests {
     }
 
     #[test]
-    fn a_run_says_which_mountain_it_was_on() {
-        let key = ron::to_string(&WeatherKey::default()).unwrap();
-        let header = |place: &str| {
-            let (setup, skier) = (Setup::default(), SkierTuning::default());
+    fn a_run_says_which_mountain_and_which_build_it_was_on() {
+        let (key, setup, skier, snow) = (
+            ron::to_string(&WeatherKey::default()).unwrap(),
+            ron::to_string(&Setup::default()).unwrap(),
+            ron::to_string(&SkierTuning::default()).unwrap(),
+            ron::to_string(&SnowTuning::default()).unwrap(),
+        );
+        let header = |version: u32, more: &str| {
             let text = format!(
-                "# (version:1,{place}mountain:Some((27,{key})),drop_index:2,setup:{},skier:{},snow:{})",
-                ron::to_string(&setup).unwrap(),
-                ron::to_string(&skier).unwrap(),
-                ron::to_string(&SnowTuning::default()).unwrap(),
+                "# (version:{version},{more},mountain:Some((27,{key})),drop_index:2,\
+                 setup:{setup},skier:{skier},snow:{snow},gets_up:true)"
             );
-            Run::parse(&text).unwrap().header
+            Run::parse(&text).map(|run| run.header)
         };
-        // Written while there was one mountain.
-        let old = header("");
-        assert_eq!(old.mountain().unwrap().unwrap().0.id, "firn");
-        let new = header("place:\"firn\",");
-        assert_eq!(new.mountain().unwrap().unwrap().0.id, "firn");
-        let mut home = header("place:\"alderhorn\",");
-        let old = home.mountain().unwrap().unwrap().0;
-        assert_eq!(old.size, 3328);
-        home.version = 4;
-        assert!(Arc::ptr_eq(&old, &home.mountain().unwrap().unwrap().0));
-        home.version = 5;
-        let new = home.mountain().unwrap().unwrap().0;
+        let home = header(5, "place:\"alderhorn\",build:Some(\"1234abcd\")").unwrap();
+        let mountain = home.mountain().unwrap().unwrap().0;
         assert!(Arc::ptr_eq(
-            &new,
+            &mountain,
             firn_world::mountain(firn_world::HOME).unwrap()
         ));
-        assert_eq!(new.size, 5376);
-        assert_ne!(old.web_file(), new.web_file());
-        assert!(firn_world::mountain(home.recording_place()).is_none());
-        let gone = header("place:\"atlantis\",");
+        assert_eq!(home.build.as_deref(), Some("1234abcd"));
+        let gone = header(5, "place:\"atlantis\"").unwrap();
+        assert_eq!(gone.build, None);
         assert!(gone.mountain().err().unwrap().contains("atlantis"));
+        for version in [4, 6] {
+            let refused = header(version, "layout:\"unknown\"").unwrap_err();
+            assert_eq!(
+                refused,
+                format!("This run is in format {version}, and this build reads only format 5.")
+            );
+        }
+    }
+
+    #[test]
+    fn a_log_from_another_build_reads_with_the_numbers_of_today() {
+        let header = Header {
+            version: FORMAT,
+            build: None,
+            place: TEST_HILL.into(),
+            mountain: None,
+            drop_index: 0,
+            setup: Setup::default(),
+            skier: SkierTuning {
+                most_edge: 0.5,
+                ..Default::default()
+            },
+            snow: SnowTuning::default(),
+            gets_up: true,
+            picture: None,
+        };
+        let mut text = String::new();
+        comment(&mut text, &header);
+        assert_eq!(Run::parse(&text).unwrap().header, header);
+        // One number it did not know, and one that is gone since.
+        let grace = format!("steer_grace:{:?}", header.skier.tricks.steer_grace);
+        assert!(text.contains(&grace) && header.skier.tricks.steer_grace > 0.);
+        let other = text.replace(&grace, "gone_since:(true,3.0)");
+        assert_eq!(Run::parse(&other).unwrap().header, header);
     }
 
     #[test]
@@ -1301,12 +1400,13 @@ mod tests {
             ..first
         };
         let held = Buttons::RESTART.with(Buttons::RUN_START).0;
-        for (version, gate) in [(4, first), (5, first), (5, nearby)] {
+        for gate in [first, nearby] {
             let mut csv = String::new();
             comment(
                 &mut csv,
                 &Header {
-                    version,
+                    version: FORMAT,
+                    build: None,
                     place: TEST_HILL.into(),
                     mountain: None,
                     drop_index: 0,
@@ -1318,22 +1418,16 @@ mod tests {
                 },
             );
             // Ride Nearby moves the skier without changing the selected start.
-            // A lift can instead explicitly select the new gate in v5.
+            // A lift can instead explicitly select the new gate.
             for (spawn, again, selected) in [(first, false, first), (nearby, true, gate)] {
-                let where_to = if version == 4 {
-                    String::new()
-                } else {
-                    format!(
-                        ",run_start:Some({}),pin:None",
-                        ron::to_string(&selected).unwrap()
-                    )
+                let start = Start {
+                    spawn,
+                    again,
+                    clean: false,
+                    run_start: Some(selected),
+                    pin: None,
                 };
-                writeln!(
-                    csv,
-                    "# (spawn:{},again:{again}{where_to})",
-                    ron::to_string(&spawn).unwrap()
-                )
-                .unwrap();
+                comment(&mut csv, &start);
                 csv.push_str("1,0.001,1*0/0/0/0/0/0/0\n");
             }
             writeln!(csv, "402,0.402,400*0/0/0/0/{held}/0/0").unwrap();
@@ -1348,7 +1442,7 @@ mod tests {
             let replayed = ride.snapshot().com.z;
             assert!(
                 (taped - gate.z).abs() < 1. && (replayed - gate.z).abs() < 1.,
-                "v{version} gate {}, tape {taped}, ski_again {replayed}",
+                "gate {}, tape {taped}, ski_again {replayed}",
                 gate.z
             );
         }
@@ -1401,6 +1495,7 @@ mod tests {
         let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+        copies_for_a_report(&text);
         let run = Run::parse(&text).unwrap();
         assert_eq!(run.legs[0].0.pin, Some(pin));
         assert_eq!(run.legs[1].0.pin, None);
@@ -1420,12 +1515,12 @@ mod tests {
     }
 
     #[test]
-    fn a_manual_tape_replays_on_the_original_front_with_its_own_tuning() {
-        let old = recorded_place(firn_world::HOME).unwrap();
+    fn a_manual_tape_replays_with_its_own_tuning() {
+        let home = firn_world::mountain(firn_world::HOME).unwrap();
         let mut rec = firn_sim::sim::Recording::new(
             Spawn {
-                x: old.drops[0].at.0,
-                z: old.drops[0].at.1,
+                x: home.drops[0].at.0,
+                z: home.drops[0].at.1,
                 heading: DVec3::Z,
                 speed: 0.,
             },
@@ -1433,27 +1528,45 @@ mod tests {
         );
         rec.push(InputFrame::default());
         let mut tape = crate::ride::RecordedRun {
+            build: Some(version::build().into()),
             place: firn_world::HOME.into(),
             pin: Some(rec.spawn),
+            heap: None,
             recording: rec,
-            skier: ron::from_str("()").unwrap(),
+            skier: SkierTuning {
+                most_edge: 0.5,
+                ..Default::default()
+            },
             snow: SnowTuning::default(),
-            mountain: Some((old.seed, WeatherKey::default())),
+            mountain: Some((home.seed, WeatherKey::default())),
             strips: vec![],
+            bumps: vec![],
+            sky: vec![],
             length: 1,
         };
-        let old_ron = ron::to_string(&tape)
-            .unwrap()
-            .replace(",original_siding:false", "");
-        let mut ride = manual_ride(&old_ron).unwrap();
-        let world = ride.hill.world().unwrap();
-        assert_eq!(world.mountain().size, 3328);
-        assert!(world.siding_needs_update(false));
+        let mut ride = manual_ride(&ron::to_string(&tape).unwrap()).unwrap();
         assert_eq!(ride.pin(), tape.pin);
-        assert_eq!(ride.sim().unwrap().skier.tune.tuck_drag_rise, [0.; 3]);
+        assert_eq!(ride.sim().unwrap().skier.tune, tape.skier);
         ride.advance(TICK, InputFrame::default());
         assert!(!ride.is_playing_back());
-        tape.place = crate::settings::EXPANDED_ALDERHORN.into();
+        ride.restart(None);
+        assert_eq!(ride.sim().unwrap().skier.tune, tape.skier);
+        let unnamed = crate::ride::RecordedRun {
+            build: None,
+            ..tape.clone()
+        };
+        let refused = manual_ride(&ron::to_string(&unnamed).unwrap())
+            .err()
+            .unwrap();
+        assert!(refused.contains("which build"), "{refused}");
+        let other = crate::ride::RecordedRun {
+            build: Some("0badcafe".into()),
+            ..tape.clone()
+        };
+        let read = crate::ride::RecordedRun::read(&ron::to_string(&other).unwrap());
+        assert!(read.unwrap().1.unwrap().contains("0badcafe"));
+        tape.place = "atlantis".into();
+        assert!(manual_ride(&ron::to_string(&tape).unwrap()).is_err());
         assert!(ride.start_playback(tape).is_err());
     }
 
@@ -1575,7 +1688,8 @@ mod tests {
         ];
         for damage in damages {
             let mut header = Header {
-                version: 4,
+                version: FORMAT,
+                build: None,
                 place: TEST_HILL.into(),
                 mountain: None,
                 drop_index: 0,

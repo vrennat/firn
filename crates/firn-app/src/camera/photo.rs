@@ -4,7 +4,7 @@ use super::{DVec2, DVec3, Terrain, View};
 use crate::replay::director::{point_clear_of_obstacles, skier_chest_world};
 use firn_sim::snapshot::Snapshot;
 
-pub(crate) const FOV: [f64; 2] = [12., 120.];
+pub(crate) const FOV: [f64; 2] = [3., 120.];
 const PITCH: f64 = 89.5_f64.to_radians();
 const CLEARANCE: f64 = 0.16;
 
@@ -14,6 +14,7 @@ const CLEARANCE: f64 = 0.16;
 pub(crate) struct Focus {
     pub distance: f32,
     pub aperture: f32,
+    pub finish: [f32; 4],
     pub peaking: bool,
 }
 
@@ -42,6 +43,12 @@ impl Lens {
             target: initial_orbit.unwrap_or(chest),
             initial_orbit,
         }
+    }
+
+    pub fn restore_lens(&mut self) {
+        self.view.fov = self.initial.fov;
+        self.view.shot.bend = self.initial.shot.bend;
+        self.view.shot.optics = self.initial.shot.optics;
     }
 
     pub fn reset(&mut self) {

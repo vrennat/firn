@@ -41,11 +41,11 @@ fn linked_carves_in_the_sim_build_a_combo_without_a_jump() {
             break;
         }
     }
-    assert_eq!((score.links, score.multiplier, score.pending), (2, 2, 250));
+    assert_eq!((score.links, score.multiplier, score.pending), (2, 2, 312));
     score.bank();
     assert_eq!(
         (score.banked, score.technique, score.freestyle),
-        (250, 250, 0)
+        (312, 312, 0)
     );
 }
 
@@ -74,8 +74,8 @@ fn carve(score: &mut Score, switch: bool, slip: f64, jitter: bool) {
     let mut snap = snow();
     snap.skis[0].side_force = 90.0;
     snap.skis[0].slip_speed = 0.8;
-    snap.skis[0].slip_angle = slip;
     for i in 0..500 {
+        snap.skis[0].slip_angle = if i % 2 == 0 { slip } else { -slip };
         let yaw = -f64::from(i) * 0.0006;
         let stance = yaw + if switch { std::f64::consts::PI } else { 0.0 };
         snap.velocity = 12.0 * (DQuat::from_rotation_y(yaw) * DVec3::Z);
@@ -86,6 +86,22 @@ fn carve(score: &mut Score, switch: bool, slip: f64, jitter: bool) {
             0.28
         };
         score.tick(&snap);
+    }
+}
+
+#[test]
+fn less_slip_earns_more_on_the_same_arc_in_either_direction() {
+    for (switch, slip, label, points) in [
+        (false, 0.02, "Clean carve", 130),
+        (false, 0.08, "Carve", 100),
+        (false, 0.16, "Skidded carve", 60),
+        (true, 0.02, "Clean switch carve", 208),
+        (true, 0.16, "Skidded switch carve", 96),
+    ] {
+        let mut score = Score::default();
+        carve(&mut score, switch, slip, false);
+        assert_eq!(score.last, Some((label.into(), points)));
+        assert_eq!(score.pending, points);
     }
 }
 
@@ -230,4 +246,142 @@ fn repetition_stales_and_a_long_combo_has_a_ceiling() {
         (score.banked, score.technique, score.best),
         (MAX_COMBO, MAX_COMBO, MAX_COMBO)
     );
+}
+
+fn hold(score: &mut Score, snap: &Snapshot, ticks: u16) {
+    for _ in 0..ticks {
+        score.tick(snap);
+    }
+}
+
+fn air() -> Snapshot {
+    Snapshot {
+        mode: SkierMode::Airborne,
+        ..Snapshot::default()
+    }
+}
+
+fn straight_air(ticks: u16) -> Score {
+    let mut score = Score::default();
+    hold(&mut score, &snow(), 500);
+    tick(&mut score, &mut air(), SimEvent::Takeoff);
+    hold(&mut score, &air(), ticks - 1);
+    assert_eq!((score.pending, score.banked), (0, 0));
+    score
+}
+
+#[test]
+fn hangtime_counts_one_stable_landing_and_rewards_longer_cleaner_air() {
+    let points = |ticks: u16, speed, slip| {
+        let mut score = straight_air(ticks - 1);
+        let mut trim = air();
+        trim.trick.on = true;
+        trim.trick.turned = [-0.017, 0.21];
+        score.tick(&trim);
+        let mut ground = snow();
+        ground.skis[0].slip_angle = slip;
+        tick(&mut score, &mut ground, SimEvent::Landing { speed });
+        hold(&mut score, &ground, 100);
+        assert_eq!(score.pending, 0);
+        hold(&mut score, &ground, AIR_RIDEOUT);
+        assert_eq!(score.links, 1);
+        assert_eq!(score.last, Some(("Hangtime".into(), score.pending)));
+        score.bank();
+        assert_eq!(score.freestyle, score.banked);
+        score.banked
+    };
+    let clean = points(1_925, 4.23, 0.08);
+    assert!(clean > points(900, 4.23, 0.08));
+    assert!(clean > points(1_925, 7.0, 0.08));
+    assert!(clean > points(1_925, 4.23, 0.45));
+    assert!(points(15_000, 2.0, 0.0) < 190);
+}
+
+#[test]
+fn hangtime_ignores_rollers_clock_jumps_and_failed_rideouts() {
+    let mut score = straight_air(396);
+    let mut ground = snow();
+    ground.time = 90.0;
+    let landing = SimEvent::Landing { speed: 2.0 };
+    for _ in 0..5 {
+        tick(&mut score, &mut ground, landing);
+        hold(&mut score, &ground, 400);
+        hold(&mut score, &air(), 396);
+    }
+    assert_eq!(score.pending + score.banked, 0);
+    for event in [
+        SimEvent::Crash { energy: 80.0 },
+        SimEvent::Trick {
+            trick: Trick::default(),
+            landed: Landed::Bail,
+        },
+        SimEvent::Restart,
+    ] {
+        let mut score = straight_air(1_925);
+        tick(&mut score, &mut ground, landing);
+        hold(&mut score, &ground, 120);
+        tick(&mut score, &mut ground, event);
+        hold(&mut score, &ground, AIR_RIDEOUT);
+        assert_eq!(score.pending + score.banked, 0);
+    }
+}
+
+#[test]
+fn hangtime_needs_a_snow_rideout_but_later_rollers_do_not_erase_it() {
+    let landing = SimEvent::Landing { speed: 4.23 };
+    for (supported, expected) in [(120, 0), (500, 115)] {
+        let mut score = straight_air(1_925);
+        tick(&mut score, &mut snow(), landing);
+        hold(&mut score, &snow(), supported);
+        hold(&mut score, &air(), 393);
+        tick(&mut score, &mut snow(), landing);
+        hold(&mut score, &snow(), AIR_RIDEOUT);
+        assert_eq!(score.pending, expected);
+    }
+}
+
+#[test]
+fn hangtime_excludes_rail_catches_dismounts_and_delayed_tricks() {
+    let mut score = straight_air(1_200);
+    let mut rail = snow();
+    let matter = Matter::Steel;
+    rail.grind.on = true;
+    rail.events.push(SimEvent::RailOn { matter, speed: 2.0 });
+    let landing = SimEvent::Landing { speed: 2.0 };
+    tick(&mut score, &mut rail, landing);
+    hold(&mut score, &rail, 400);
+    tick(
+        &mut score,
+        &mut air(),
+        SimEvent::RailOff {
+            matter,
+            exit: Exit::Pop,
+        },
+    );
+    hold(&mut score, &air(), 1_200);
+    tick(&mut score, &mut snow(), landing);
+    hold(&mut score, &snow(), AIR_RIDEOUT);
+    assert_eq!(score.pending + score.banked, 0);
+
+    let mut score = straight_air(1_200);
+    let mut spin = air();
+    spin.trick.on = true;
+    score.tick(&spin);
+    hold(&mut score, &air(), 900);
+    tick(&mut score, &mut snow(), landing);
+    hold(&mut score, &snow(), 800);
+    let trick = Trick {
+        spins: 1,
+        ..Trick::default()
+    };
+    tick(
+        &mut score,
+        &mut snow(),
+        SimEvent::Trick {
+            trick,
+            landed: Landed::Clean,
+        },
+    );
+    hold(&mut score, &snow(), AIR_RIDEOUT);
+    assert_eq!((score.links, score.pending), (1, 190));
 }

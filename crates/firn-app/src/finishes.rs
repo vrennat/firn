@@ -4,6 +4,9 @@
 //! portal full PBR timber, masonry, metal, snow-cap and emissive lantern shading
 //! plus shadow casting with zero extra shaders or dependencies.
 
+mod fork;
+mod pile;
+
 use crate::{
     flags::{
         Colour, INDICES_PER_PENNANT, PennantCloth, PennantPattern, PennantShape, PennantSpec,
@@ -14,9 +17,9 @@ use crate::{
     render::*,
     ride::Ride,
 };
-use firn_sim::air::Air;
+use firn_sim::{air::Air, heap::Heap, snapshot::Snapshot, terrain::Terrain};
 use firn_world::{FinishGoal, GoalKind};
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec3, Vec3, Vec3Swizzles, Vec4};
 use std::f32::consts::TAU;
 use wgpu::{util::DeviceExt, *};
 
@@ -31,14 +34,11 @@ const STONE: Colour = [0.22, 0.215, 0.205, 0.05];
 const QUOIN: Colour = [0.31, 0.295, 0.275, 0.07];
 const IRON: Colour = [0.048, 0.052, 0.062, 0.05];
 const ROOF_SLATE: Colour = [0.085, 0.092, 0.11, 0.18];
-const BELL_BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
-const BELL_RING: Colour = [0.74, 0.48, 0.14, 0.02];
+const BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
 const SNOW: Colour = [0.85, 0.94, 1.0, 1.0];
 const IVORY: Colour = [0.84, 0.81, 0.74, 0.04];
 const SLATE: Colour = [0.065, 0.105, 0.165, 0.04];
 const OCHRE: Colour = [0.80, 0.45, 0.045, 0.04];
-const TEAL: Colour = [0.035, 0.25, 0.30, 0.04];
-const TERRACOTTA: Colour = [0.78, 0.20, 0.035, 0.04];
 const CRIMSON: Colour = [0.76, 0.04, 0.025, 0.04];
 const LAMP: Colour = [1.0, 0.56, 0.14, -7.5];
 const CELEBRATE: Colour = [1.0, 0.78, 0.24, -10.5];
@@ -53,16 +53,6 @@ fn palette(kind: GoalKind) -> Palette {
     match kind {
         GoalKind::Station => Palette {
             primary: OCHRE,
-            secondary: SLATE,
-            stripe: IVORY,
-        },
-        GoalKind::Run => Palette {
-            primary: TEAL,
-            secondary: OCHRE,
-            stripe: IVORY,
-        },
-        GoalKind::Park => Palette {
-            primary: TERRACOTTA,
             secondary: SLATE,
             stripe: IVORY,
         },
@@ -384,7 +374,7 @@ impl PortalKit {
         );
     }
 
-    /// Tapered round bar or bell ring from `a` to `b`.
+    /// Tapered round bar from `a` to `b`.
     #[allow(clippy::too_many_arguments)]
     fn tube(
         &mut self,
@@ -453,11 +443,11 @@ impl PortalKit {
     }
 }
 
+type PortalParts = (PropMesh, PropMesh, Vec<PennantSpec>, Vec<(DVec3, f32)>);
+
 /// Builds the static alpine arrival portal mesh, the celebratory crossed-state
 /// accent mesh, dynamic cloth pennant specs, and warm lantern world positions.
-pub(crate) fn build_portal_meshes(
-    goal: &FinishGoal,
-) -> (PropMesh, PropMesh, Vec<PennantSpec>, Vec<(DVec3, f32)>) {
+pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> PortalParts {
     let pal = palette(goal.kind);
     let fwd = DVec3::new(goal.forward.x, 0.0, goal.forward.y);
     let left = DVec3::new(goal.left.x, 0.0, goal.left.y);
@@ -594,7 +584,7 @@ pub(crate) fn build_portal_meshes(
             [0.125, 0.125],
             [0.105, 0.105],
             0.035,
-            BELL_BRONZE,
+            BRONZE,
             PropMat::Metal,
         );
 
@@ -716,7 +706,8 @@ pub(crate) fn build_portal_meshes(
                     [iw, 0.014],
                     0.5 * (yb - ya),
                     col,
-                    PropMat::Timber,
+                    // Enamel is smooth. The seams of the planks would cut it into bricks.
+                    PropMat::Plain,
                 );
             }
             // Crisp dark-timber divider battens separating the painted enamel bands.
@@ -1105,88 +1096,25 @@ pub(crate) fn build_portal_meshes(
         PropMat::Plain,
     );
 
-    // 5. Cast bronze alpine bell with wrought-iron yoke for shared Station arrivals.
-    if goal.kind == GoalKind::Station {
-        let crown = at_xz(0.0, 0.0, beam_y + 0.02);
-        // Wrought-iron yoke & headstock beam beneath the lower chord.
-        kit.beam(
-            crown - left * 0.52 - up * 0.04,
-            crown + left * 0.52 - up * 0.04,
-            0.075,
-            0.085,
-            IRON,
-            PropMat::Metal,
-        );
-        kit.beam(
-            crown + up * 0.22,
-            crown - up * 0.14,
-            0.07,
-            0.07,
-            IRON,
-            PropMat::Metal,
-        );
-        let bell_rings = [
-            (0.08, 0.17, BELL_BRONZE),
-            (0.22, 0.32, BELL_BRONZE),
-            (0.46, 0.40, BELL_BRONZE),
-            (0.72, 0.54, BELL_BRONZE),
-            (0.88, 0.68, BELL_RING),
-            (0.98, 0.74, BELL_RING),
-        ];
-        for w in bell_rings.windows(2) {
-            kit.tube(
-                crown - up * w[0].0,
-                crown - up * w[1].0,
-                w[0].1,
-                w[1].1,
-                12,
-                w[1].2,
-                PropMat::Metal,
-            );
-        }
-        // Cast-iron clapper stem & strike ball.
-        kit.tube(
-            crown - up * 0.82,
-            crown - up * 1.06,
-            0.05,
-            0.05,
-            8,
-            IRON,
-            PropMat::Metal,
-        );
-        kit.tube(
-            crown - up * 1.02,
-            crown - up * 1.18,
-            0.13,
-            0.07,
-            8,
-            BELL_RING,
-            PropMat::Metal,
-        );
-    }
-
-    // 6. Terrain-conforming snow-dye threshold line across the opening so the
-    // exact finish plane reads clearly under the skis at high speed.
+    // 5. Terrain-conforming line of fluorescent dye across the opening, so the exact
+    // finish plane reads clearly under the skis at high speed. Seen this flat it mirrors
+    // the sky. Without light of its own it would be grey and look like a shadow.
     if goal.threshold.len() >= 2 {
         let strip_half = 0.16;
         let lift = 0.025;
-        let dye = [
-            pal.primary[0] * 0.58 + 0.34,
-            pal.primary[1] * 0.58 + 0.34,
-            pal.primary[2] * 0.58 + 0.34,
-            0.55,
-        ];
+        let [r, g, b, _] = pal.primary;
+        let dye = [r, g, b, -0.3];
         for seg in goal.threshold.windows(2) {
             let [a, b] = [seg[0] + up * lift, seg[1] + up * lift];
             let p0 = kit.local(a - fwd * strip_half);
             let p1 = kit.local(b - fwd * strip_half);
             let p2 = kit.local(b + fwd * strip_half);
             let p3 = kit.local(a + fwd * strip_half);
-            kit.quad_mat([p0, p1, p2, p3], Vec3::Y, dye, [0.96; 4], PropMat::Snow);
+            kit.quad_mat([p0, p1, p2, p3], Vec3::Y, dye, [0.96; 4], PropMat::Plain);
         }
     }
 
-    // 7. Uphill approach wayfinder pennants funneling the player cleanly into the portal.
+    // 6. Uphill approach wayfinder pennants funneling the player cleanly into the portal.
     for (pair_idx, &[l_foot, r_foot]) in goal.approach.iter().enumerate() {
         let tall = if pair_idx == 0 { 3.6 } else { 3.1 };
         let inward_len = if pair_idx == 0 { 1.45 } else { 1.2 };
@@ -1265,7 +1193,22 @@ struct BuiltPortal {
 
 impl BuiltPortal {
     fn from_goal(d: &Device, goal: &FinishGoal) -> Self {
-        let (base_mesh, glow_mesh, specs, lamps) = build_portal_meshes(goal);
+        Self::upload(
+            d,
+            goal.id,
+            goal.center,
+            (goal.half_width as f32 + 40.0).max(52.0),
+            build_portal_meshes(goal),
+        )
+    }
+
+    fn upload(
+        d: &Device,
+        id: usize,
+        home: DVec3,
+        radius: f32,
+        (base_mesh, glow_mesh, specs, lamps): PortalParts,
+    ) -> Self {
         let pennants: Vec<PennantCloth> = specs.into_iter().map(PennantCloth::new).collect();
         let mut cloth_verts = Vec::with_capacity(pennants.len() * VERTS_PER_PENNANT);
         let mut cloth_indices = Vec::with_capacity(pennants.len() * INDICES_PER_PENNANT);
@@ -1292,9 +1235,9 @@ impl BuiltPortal {
             usage: BufferUsages::INDEX,
         });
         Self {
-            id: goal.id,
-            home: goal.center,
-            radius: (goal.half_width as f32 + 40.0).max(52.0),
+            id,
+            home,
+            radius,
             base: Mesh::new(d, &base_mesh.vertices, &base_mesh.indices),
             glow: Mesh::new(d, &glow_mesh.vertices, &glow_mesh.indices),
             pennants,
@@ -1369,6 +1312,8 @@ pub struct Finishes {
     instances: Option<Buffer>,
     exp_instance: Option<Buffer>,
     exp_seen: bool,
+    /// The heap of snow behind it.
+    pile: Option<pile::Pile>,
 }
 
 impl Finishes {
@@ -1389,6 +1334,10 @@ impl Finishes {
             return;
         }
         self.static_portals = goals.iter().map(|g| BuiltPortal::from_goal(d, g)).collect();
+        if world.mountain().id == "horseshoe" {
+            self.static_portals.extend(fork::directions(d, world));
+            self.static_portals.extend(fork::park_boards(d, world));
+        }
         self.seen = vec![false; self.static_portals.len()];
         self.instances = Some(buffer(
             d,
@@ -1411,7 +1360,25 @@ impl Finishes {
         if self.expedition_goal.as_ref() != expedition {
             self.expedition_goal = expedition.cloned();
             self.expedition_portal = None;
+            self.pile = None;
         }
+    }
+
+    /// The skier in the heap behind the finish: returns the snow they throw up.
+    pub fn dive(
+        &mut self,
+        g: &Gpu,
+        hill: &dyn Terrain,
+        s: &Snapshot,
+        live: bool,
+    ) -> Vec<crate::spray::Burst> {
+        let Some(goal) = &self.expedition_goal else {
+            return Vec::new();
+        };
+        let heap = Heap::behind(goal.center.xz(), goal.forward);
+        self.pile
+            .get_or_insert_with(|| pile::Pile::new(&g.device, heap, goal.center, hill))
+            .follow(&g.queue, s, live)
     }
 
     /// Warm lantern world positions of whichever finish portals are currently active.
@@ -1487,6 +1454,9 @@ impl Finishes {
                 p.set_vertex_buffer(1, buf.slice(..));
                 portal.base.draw(p, 0..1);
                 portal.draw_cloth(p, 0);
+                if let Some(pile) = &self.pile {
+                    pile.draw(p);
+                }
                 if self.expedition_crossed {
                     portal.glow.draw(p, 0..1);
                 }

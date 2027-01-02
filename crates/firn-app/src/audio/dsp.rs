@@ -63,7 +63,6 @@ impl Smoother {
         }
     }
 
-    #[cfg(test)]
     pub fn reset(&mut self, value: f32) {
         self.value = value;
     }

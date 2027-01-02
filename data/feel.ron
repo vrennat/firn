@@ -1,0 +1,203 @@
+// How the game skis, in numbers a player would feel. docs/feel.md explains them.
+// `cargo xtask feel` compares the game with this file. After a change that is meant to be
+// felt, `cargo xtask feel --write` rewrites it, and it goes into the same commit.
+[
+    (
+        ride: "straight tuck",
+        about: "White Arrow from a standstill, in a tuck for 900 m",
+        numbers: [
+            (name: "time to 50 km/h", unit: "s", now: 2.0, spread: 0.0, range: (1.8, 2.2)),
+            (name: "time to 100 km/h", unit: "s", now: 4.8, spread: 0.0, range: (4.5, 5.1)),
+            (name: "top speed", unit: "km/h", now: 260.3, spread: 0.0, range: (257.3, 263.3)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "pushing off",
+        about: "Go held on the flat at the foot of the Test Hill, from a standstill",
+        numbers: [
+            (name: "time to 15 km/h", unit: "s", now: 1.15, spread: 0.03, range: (1.00, 1.30)),
+            (name: "speed after 6 s", unit: "km/h", now: 42.7, spread: 0.1, range: (41.7, 43.7)),
+        ],
+    ),
+    (
+        ride: "first turn",
+        about: "The stick goes all the way over at 50 km/h on the groomer, and then all the way back",
+        numbers: [
+            (name: "skis tip after", unit: "s", now: 0.08, spread: 0.00, range: (0.06, 0.10)),
+            (name: "skis bite after", unit: "s", now: 0.45, spread: 0.00, range: (0.42, 0.48)),
+            (name: "most edge", unit: "deg", now: 46.3, spread: 0.0, range: (44.3, 48.3)),
+            (name: "path has turned 10 deg after", unit: "s", now: 0.56, spread: 0.01, range: (0.53, 0.59)),
+            (name: "path has turned 45 deg after", unit: "s", now: 1.60, spread: 0.00, range: (1.55, 1.65)),
+            (name: "over to the other edges after", unit: "s", now: 0.92, spread: 0.00, range: (0.89, 0.95)),
+        ],
+    ),
+    (
+        ride: "linked carves",
+        about: "Bell Run with the stick held three quarters over from turn to turn",
+        numbers: [
+            (name: "turn width", unit: "m", now: 31.4, spread: 3.2, range: (29.2, 33.7)),
+            (name: "turn length", unit: "m", now: 115.3, spread: 2.7, range: (111.7, 118.8)),
+            (name: "sideways pull", unit: "g", now: 1.06, spread: 0.01, range: (1.03, 1.09)),
+            (name: "skis across the path", unit: "deg", now: 2.7, spread: 0.0, range: (1.9, 3.5)),
+            (name: "average speed", unit: "km/h", now: 65.8, spread: 0.6, range: (64.3, 67.3)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "short turns",
+        about: "The whole stick from side to side as soon as the skis come round, with a little brake",
+        numbers: [
+            (name: "turn width", unit: "m", now: 4.0, spread: 0.6, range: (3.6, 4.5)),
+            (name: "turn length", unit: "m", now: 47.4, spread: 2.4, range: (45.7, 49.1)),
+            (name: "sideways pull", unit: "g", now: 1.07, spread: 0.02, range: (1.04, 1.10)),
+            (name: "skis across the path", unit: "deg", now: 9.2, spread: 0.5, range: (8.4, 10.0)),
+            (name: "speed at the end", unit: "km/h", now: 80.3, spread: 2.1, range: (78.8, 81.8)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "hard stop on a groomer",
+        about: "The brake and the whole stick at 80 km/h",
+        numbers: [
+            (name: "stopping distance", unit: "m", now: 49.1, spread: 2.2, range: (47.6, 50.7)),
+            (name: "stopping time", unit: "s", now: 3.59, spread: 0.09, range: (3.44, 3.74)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "hard stop on ice",
+        about: "The brake and the whole stick at 50 km/h",
+        numbers: [
+            (name: "stopping distance", unit: "m", now: 45.2, spread: 1.4, range: (43.8, 46.5)),
+            (name: "stopping time", unit: "s", now: 5.48, spread: 0.05, range: (5.33, 5.63)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "wedge",
+        about: "The brake alone at 40 km/h on the groomer, for six seconds",
+        numbers: [
+            (name: "speed after 2 s", unit: "km/h", now: 50.2, spread: 1.0, range: (49.2, 51.2)),
+            (name: "speed after 6 s", unit: "km/h", now: 55.6, spread: 0.6, range: (54.6, 56.6)),
+            (name: "distance", unit: "m", now: 85.2, spread: 1.4, range: (82.6, 87.7)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "powder turns",
+        about: "Round turns in 40 cm of cold powder",
+        numbers: [
+            (name: "turn width", unit: "m", now: 19.4, spread: 0.9, range: (18.6, 20.2)),
+            (name: "turn length", unit: "m", now: 98.9, spread: 1.8, range: (95.8, 101.9)),
+            (name: "sideways pull", unit: "g", now: 1.07, spread: 0.05, range: (1.04, 1.11)),
+            (name: "skis across the path", unit: "deg", now: 6.0, spread: 0.2, range: (5.2, 6.8)),
+            (name: "average speed", unit: "km/h", now: 55.4, spread: 0.6, range: (53.9, 56.9)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "switch",
+        about: "Turns the skis round on the groomer, links turns backward and stops",
+        numbers: [
+            (name: "skis round after", unit: "s", now: 0.52, spread: 0.00, range: (0.47, 0.57)),
+            (name: "turn width", unit: "m", now: 18.1, spread: 1.9, range: (16.7, 19.4)),
+            (name: "turn length", unit: "m", now: 86, spread: 7, range: (81, 91)),
+            (name: "sideways pull", unit: "g", now: 1.11, spread: 0.03, range: (1.08, 1.14)),
+            (name: "speed after the turns", unit: "km/h", now: 78.6, spread: 0.7, range: (77.1, 80.1)),
+            (name: "stopping distance", unit: "m", now: 54.2, spread: 3.8, range: (51.5, 56.9)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "hop",
+        about: "A pop on the open groomer at 40 km/h, with no jump",
+        numbers: [
+            (name: "air time", unit: "s", now: 0.48, spread: 0.00, range: (0.45, 0.51)),
+            (name: "boots above the snow", unit: "cm", now: 57.7, spread: 0.3, range: (54.7, 60.7)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "park jump",
+        about: "The fourth jump of Freight Yard, once rolled over and once with a pop",
+        numbers: [
+            (name: "air time without a pop", unit: "s", now: 1.87, spread: 0.03, range: (1.82, 1.92)),
+            (name: "air time with a pop", unit: "s", now: 2.03, spread: 0.06, range: (1.98, 2.08)),
+            (name: "height with a pop", unit: "m", now: 6.2, spread: 0.3, range: (6.0, 6.4)),
+            (name: "distance with a pop", unit: "m", now: 34.7, spread: 1.3, range: (33.8, 35.6)),
+            (name: "speed into the snow", unit: "km/h", now: 26.2, spread: 1.2, range: (25.2, 27.2)),
+            (name: "share of the hardest landing", unit: "%", now: 82.2, spread: 3.8, range: (79.2, 85.2)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "spin with a grab",
+        about: "A pop off the fifth jump of Freight Yard, one turn and a mute grab",
+        numbers: [
+            (name: "air time", unit: "s", now: 1.55, spread: 0.05, range: (1.50, 1.60)),
+            (name: "fastest spin", unit: "deg/s", now: 324, spread: 17, range: (309, 339)),
+            (name: "turned by the landing", unit: "deg", now: 329, spread: 14, range: (314, 344)),
+            (name: "hand on the ski after", unit: "s", now: 0.18, spread: 0.02, range: (0.13, 0.23)),
+            (name: "hand on the ski for", unit: "s", now: 0.65, spread: 0.00, range: (0.60, 0.70)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "box",
+        about: "Low Bridge in Freight Yard, a 0.10 s tap aims for a 45 degree turn",
+        numbers: [
+            (name: "gets on in ten rides", unit: "", now: 10.0, spread: 0.0, range: (9.5, 10.5)),
+            (name: "slides for", unit: "m", now: 14.2, spread: 0.1, range: (13.8, 14.6)),
+            (name: "speed gained on it", unit: "km/h", now: 8.9, spread: 0.4, range: (8.4, 9.4)),
+            (name: "hardest push", unit: "x weight", now: 1.24, spread: 0.16, range: (1.13, 1.35)),
+            (name: "furthest off balance", unit: "%", now: 12.4, spread: 5.3, range: (8.4, 16.4)),
+            (name: "skis across it", unit: "deg", now: 45, spread: 1, range: (40, 50)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "rail",
+        about: "Signal in Freight Yard, eight straight starts with one ski on the steel",
+        numbers: [
+            (name: "gets on in ten rides", unit: "", now: 10.0, spread: 0.0, range: (9.5, 10.5)),
+            (name: "slides for", unit: "m", now: 16.1, spread: 0.2, range: (15.7, 16.5)),
+            (name: "speed gained on it", unit: "km/h", now: 7.7, spread: 0.4, range: (7.2, 8.2)),
+            (name: "hardest push", unit: "x weight", now: 1.40, spread: 0.19, range: (1.27, 1.54)),
+            (name: "furthest off balance", unit: "%", now: 11.9, spread: 0.7, range: (10.0, 16.0)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "superpipe",
+        about: "Spillway from wall to wall for 26 seconds, with one thumb",
+        numbers: [
+            (name: "walls ridden", unit: "", now: 5.0, spread: 0.0, range: (4.5, 5.5)),
+            (name: "height over the lip", unit: "m", now: 4.5, spread: 0.7, range: (4.0, 5.0)),
+            (name: "air time", unit: "s", now: 2.15, spread: 0.14, range: (2.05, 2.26)),
+            (name: "speed at the foot of the wall", unit: "km/h", now: 51.6, spread: 2.4, range: (49.9, 53.3)),
+            (name: "top speed", unit: "km/h", now: 67.1, spread: 0.9, range: (65.1, 69.1)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "bumps",
+        about: "Round turns over the mogul lane, with a little brake",
+        numbers: [
+            (name: "average speed", unit: "km/h", now: 29.2, spread: 1.0, range: (27.7, 30.7)),
+            (name: "time off the snow", unit: "%", now: 27.1, spread: 3.7, range: (24.5, 29.7)),
+            (name: "hardest bump", unit: "x weight", now: 3.6, spread: 0.3, range: (3.4, 3.8)),
+            (name: "falls in ten rides", unit: "", now: 0.0, spread: 0.0, range: (0.0, 0.5)),
+        ],
+    ),
+    (
+        ride: "fall",
+        about: "A backflip off the fourth jump of Freight Yard, held until the snow, and up again",
+        numbers: [
+            (name: "falls in ten rides", unit: "", now: 10.0, spread: 0.0, range: (9.5, 10.5)),
+            (name: "down for", unit: "s", now: 2.2, spread: 0.1, range: (2.0, 2.4)),
+            (name: "slides for", unit: "m", now: 13.4, spread: 0.3, range: (11.9, 14.9)),
+            (name: "hardest blow", unit: "km/h", now: 31.3, spread: 0.7, range: (29.8, 32.8)),
+        ],
+    ),
+]

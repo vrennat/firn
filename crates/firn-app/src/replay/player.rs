@@ -83,6 +83,7 @@ pub struct ReplayPlayer {
     #[cfg(target_arch = "wasm32")]
     clip: ReplayClip,
     plan: ShotPlan,
+    flags: Vec<DVec3>,
     replay_time: f64,
     real_clock: f64,
     paused: bool,
@@ -99,10 +100,28 @@ pub struct ReplayPlayer {
 }
 
 impl ReplayPlayer {
-    /// Plans a cinematic replay over `clip` and starts playing from the beginning.
+    #[cfg(test)]
     pub fn new(clip: ReplayClip, terrain: &dyn Terrain, config: ReplayConfig) -> Self {
-        let director = Director::new(config.director.clone());
-        let plan = director.plan(&clip, terrain);
+        Self::with_air(clip, terrain, config, Default::default(), false)
+    }
+
+    /// Plan the shots with the same moving air as the replayed descent.
+    pub(crate) fn with_air(
+        clip: ReplayClip,
+        terrain: &dyn Terrain,
+        config: ReplayConfig,
+        air: firn_sim::air::Air,
+        moving_ground: bool,
+    ) -> Self {
+        let mut director = Director::new(config.director.clone());
+        director.air = air;
+        // A moving landing changes when playback seeks. Plan on its
+        // original surface before the first seek, as for a whole movie.
+        let plan = if moving_ground {
+            director.plan(&clip, terrain)
+        } else {
+            director.outline(&clip, terrain)
+        };
         let start = clip.start_time();
         let orbit = FreeOrbitState {
             entered_at: None,
@@ -121,6 +140,7 @@ impl ReplayPlayer {
             #[cfg(target_arch = "wasm32")]
             clip,
             plan,
+            flags: Vec::new(),
             replay_time: start,
             real_clock: 0.0,
             paused: false,
@@ -136,49 +156,52 @@ impl ReplayPlayer {
         }
     }
 
-    /// Find a window in viewing time. A director can change speed mid-shot.
-    /// March with the same clock as step, so the final frame cannot loop or
-    /// borrow a pose from another run on either side of a restart.
+    pub(crate) fn set_lip_flags(&mut self, world: &firn_world::World) {
+        self.flags = world
+            .mountain()
+            .markers()
+            .map(|m| DVec3::new(m.x, world.height(m.x, m.z), m.z))
+            .collect::<Vec<_>>();
+    }
+
+    /// Follow the playback clock from the start of this attempt to the
+    /// next restart. Count exposures with the same speed ramp as step_on.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn movie_range(&self, fps: u32, seconds: u32) -> Option<(f64, usize)> {
+    pub(crate) fn run_movie_range(&self, fps: u32) -> Option<(f64, usize)> {
         let segment = self.clip.sample_snapshot(self.replay_time)?.segment_id;
         let frames = &self.clip.snapshots;
-        let mut time = frames.iter().find(|s| s.segment_id == segment)?.record_time;
-        let end = frames
-            .iter()
-            .rfind(|s| s.segment_id == segment)?
-            .record_time;
-        let limit = (fps * seconds) as usize;
-        let mut times = std::collections::VecDeque::with_capacity(limit);
-        let mut after = 0;
+        let first = frames.partition_point(|s| s.segment_id < segment);
+        let past = frames.partition_point(|s| s.segment_id <= segment);
+        let start = frames[first].record_time;
+        let end = frames[past - 1].record_time;
         let step = 1. / f64::from(fps);
-        // A ring holds only the last window. Bound work even for a broken clock.
-        for _ in 0..60_000 {
-            if time > end {
-                break;
-            }
-            if times.len() == limit {
-                times.pop_front();
-            }
-            times.push_back(time);
-            if time >= self.replay_time {
-                after += 1;
-                if after >= limit / 2 && times.len() == limit {
-                    break;
-                }
+        let mut time = start;
+        // Reject a broken clock rather than exporting a truncated run.
+        for count in 0..=60_000 {
+            if time >= end - 1e-9 {
+                return (count >= 2).then_some((start, count));
             }
             let speed = self
                 .manual_speed
                 .unwrap_or_else(|| self.plan.speed_at(time));
-            if !speed.is_finite() || time + step * speed <= time {
+            let next = time + step * speed;
+            if !next.is_finite() || next <= time {
                 return None;
             }
-            time += step * speed;
+            time = next;
         }
-        if times.len() < 2 || time < self.replay_time.min(end) {
-            return None;
-        }
-        Some((*times.front()?, times.len()))
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_cuts_or_slow_motion(&self) -> bool {
+        let frames = &self.clip.snapshots;
+        self.manual_speed.is_some()
+            || self.plan.slow_mo.is_some()
+            || frames
+                .first()
+                .zip(frames.last())
+                .is_some_and(|(first, last)| first.segment_id != last.segment_id)
     }
 
     /// The full recording, including cuts, on an ordinary 1× movie clock.
@@ -328,6 +351,22 @@ impl ReplayPlayer {
             }
         }
         let shot_index = self.plan.shot_index_at(self.replay_time);
+        let ready = self.plan.shots.len();
+        if ready < self.plan.cuts.len() {
+            // One more camera per frame, or catch up immediately on a
+            // scrub. Resizing reframes playback but must not recut the film.
+            let planner = Director {
+                config: self.config.director.clone(),
+                air: self.director.air,
+            };
+            planner.place_through(
+                &mut self.plan,
+                ready.max(shot_index),
+                &self.clip,
+                terrain,
+                &self.flags,
+            );
+        }
         let shot = self.plan.shots.get(shot_index)?.clone();
         let shot_kind = shot.kind;
         let min_clear = self.director.clearance_for(&shot);
@@ -654,30 +693,30 @@ pub fn toggle_slow_motion(player: &mut ReplayPlayer) {
 
 /// Jumps to the start of the next planned shot (wrapping around to shot 0).
 pub fn next_shot(player: &mut ReplayPlayer) {
-    if player.plan.shots.is_empty() {
+    if player.plan.cuts.is_empty() {
         return;
     }
     let cur = player.plan.shot_index_at(player.replay_time);
-    let next = (cur + 1) % player.plan.shots.len();
-    player.replay_time = player.plan.shots[next].start_time;
+    let next = (cur + 1) % player.plan.cuts.len();
+    player.replay_time = player.plan.cuts[next].0;
     player.pending_cut = true;
 }
 
 /// Jumps to the start of the previous planned shot (or restarts current shot if > 0.6 s in).
 pub fn prev_shot(player: &mut ReplayPlayer) {
-    if player.plan.shots.is_empty() {
+    if player.plan.cuts.is_empty() {
         return;
     }
     let cur = player.plan.shot_index_at(player.replay_time);
-    let cur_start = player.plan.shots[cur].start_time;
+    let cur_start = player.plan.cuts[cur].0;
     let target_idx = if player.replay_time - cur_start > 0.6 {
         cur
     } else if cur == 0 {
-        player.plan.shots.len() - 1
+        player.plan.cuts.len() - 1
     } else {
         cur - 1
     };
-    player.replay_time = player.plan.shots[target_idx].start_time;
+    player.replay_time = player.plan.cuts[target_idx].0;
     player.pending_cut = true;
 }
 
@@ -734,4 +773,36 @@ pub fn orbit_camera(player: &mut ReplayPlayer, look: DVec2, pan: DVec2, zoom: f6
         fc.min_distance_m,
         fc.max_distance_m,
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn first_shot_opens_before_the_rest_and_a_seek_keeps_the_edit() {
+    use super::ReplayBuffer;
+    use firn_sim::{
+        demo::DemoSim,
+        test_hill::{Lane, TestHill},
+    };
+    let hill = TestHill::default();
+    let cfg = ReplayConfig::default();
+    let mut tape = ReplayBuffer::new(&cfg);
+    let mut sim = DemoSim::new(Lane::Powder.centre(), 25., 13.);
+    for _ in 0..12_000 {
+        sim.step(&hill);
+        tape.record(sim.snapshot(), &[], &[]);
+    }
+    let clip = tape.freeze_through(sim.snapshot());
+    let mut player = ReplayPlayer::new(clip, &hill, cfg);
+    let whole = player.director.plan(&player.clip, &hill);
+    assert!(whole.shots.len() > 2);
+    player.step(0., &hill).unwrap();
+    assert_eq!(player.plan.shots, whole.shots[..1]);
+    assert_eq!(player.plan.slow_mo, whole.slow_mo);
+    player.set_aspect(0.75);
+    prev_shot(&mut player);
+    assert_eq!(player.replay_time(), whole.shots.last().unwrap().start_time);
+    player.step(0., &hill).unwrap();
+    assert_eq!(player.plan.shots, whole.shots);
+    next_shot(&mut player);
+    assert_eq!(player.replay_time(), whole.shots[0].start_time);
 }

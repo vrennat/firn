@@ -4,7 +4,6 @@ Run `cargo run --release -p firn-app` and choose **Drop in** to ski your last ru
 
 ```sh
 cargo run --release -p firn-app -- --drop 6
-cargo run --release -p firn-app -- --mountain alderhorn --drop 8
 cargo run --release -p firn-app -- --smoke 10
 ```
 
@@ -34,8 +33,8 @@ The timed window opens with the tuning panel visible. Drop numbers follow
 | W / S pressed in the air | Left stick up / down | Flip |
 | Arrows pressed in the air | Right stick | Grab |
 | Arrows or right mouse drag | LB + right stick | Look around |
-| C | RB | Cycle Action cam, Helmet, Ski height and Drone |
-| C in replay | D-pad up in replay | Cycle all six views and the director |
+| C | RB | Cycle Action cam, Chase, Helmet, Ski height and Drone |
+| C in replay | D-pad up in replay | Cycle all five views and the director |
 | P or Y | Y | Set a pin or watch the replay after a fall |
 | R or X | X | Hold to restart from the pin or the top. Tap after a fall |
 | M | Touchpad click or D-pad left | Mountain map |
@@ -45,7 +44,7 @@ The timed window opens with the tuning panel visible. Drop numbers follow
 | F | View | Write a feedback note on desktop |
 | F1 | — | Native tuning panel |
 
-The table shows Classic controls with Xbox names. In **Settings → Controls**, choose **Trigger Turns** to steer with LT and RT, push off with A and brake with RB. Choose **Two Feet** for one ski per stick with RT to go and LT to brake. D-pad Up changes the camera in both. In Two Feet, flick both sticks up to pop. In Trigger Turns, pivot with the left stick and pull the right down to tuck, then flick it up to pop. Spin with a fresh trigger squeeze in the air or use the right stick for spins and flips. The left stick grabs. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Help** from the title or pause menu for skiing tips. The next three pages compare the keyboard and controller side by side. In **Settings → Controls**, the guide opens directly to the bindings.
+The table shows Classic controls with Xbox names. In **Settings → Controls**, choose **Advanced** to swing the skis sideways with the right stick and control the slide with LT. RB brakes hard. The left stick carves in both layouts. D-pad Up then changes the camera. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Help** from the title or pause menu for skiing tips. The next three pages compare the keyboard and controller side by side. In **Settings → Controls**, the guide opens directly to the bindings.
 
 In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and Right change only that row. Clicking a tile selects it and focuses its row. Enter or the bottom face button starts the run.
 
@@ -55,9 +54,9 @@ In **Skier**, start with a complete look. Q / E or the bumpers switch between Lo
 
 On the **Mountain map**, Up and Down preview a run. The same number highlights its trail and marks the row above its profile. Use Y or the top face button beside the track key to cycle overlays. When a lift is in reach, **Board lift** shows where it goes. A change at Bell House takes a second press. Your chosen run stays highlighted on both rides. Hiding button hints removes the boarding prompt on snow and keeps the map controls available.
 
-On desktop, **Ski together** lets one friend join on a trusted local network. Anyone on that network can take the open spot. Type the host’s address, paste a complete one or use the keypad. Pasting replaces partial typing. You still have to choose Join.
+On desktop, **Private group** lets you invite one friend or join with a code. Choose **Other ways to play** for a trusted local network. Anyone on that network can take the open spot. Type the host’s address, paste a complete one or use the keypad. Pasting replaces partial typing. You still have to choose Join.
 
-Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
+Choose a starting view under **Settings → Camera**. The camera button cycles through all five views. Replay adds the director.
 
 In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.
 
@@ -85,7 +84,7 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 | Snow spray | `spray-all`, or `spray-` followed by `straight-powder`, `turns-powder`, `stop-powder`, `stop-groomed`, `carve-groomed`, `turns-ice`, `stop-ice`, `turns-crust`, `turns-corn`, `landing`, `crash-powder`, `crash-groomed` or `turns-storm` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |
 
-For offline comparison, `--capture drop --mountain ID --drop N` draws a start by number, including on retired terrain. Interactive play always uses Alderhorn.
+For offline comparison, `--capture drop --drop N` draws a start by number.
 
 The default size is 1920×1080. Captures go to `evidence/3` for sled and `evidence/6` otherwise. Override the directory with `--out`. The binary takes `--capture SCENE --out DIR` followed by the same options. Stills advance the rider and animator at fixed intervals. The renderer draws twice at the same instant and saves the second image. It prints the maximum RGB difference and counts pixels that differ by more than one code value. No retry depends on the image contents.
 
@@ -109,14 +108,14 @@ Run the native adapter test with `cargo test -p firn-app carved_skidded_and_deep
 
 ## Adding a screen
 
-A screen touches these places. The list of mountains (`Screen::Places`) is a small example of all of them.
+Follow `Screen::MountainMap` for an example of how to connect a screen.
 
-1. `game/mod.rs`: a variant of `Screen`, its focus as a field of `GameSession`, a `UiCommand` for everything a click can do, and a line in `step_frame` that calls the screen's step. If it opens from the title and from pause, give the variant a `return_to: ReturnTo` like `Settings`.
+1. `game/mod.rs`: a variant of `Screen`, its focus in `Menus`, a `UiCommand` for everything a click can do, and a line in `step_frame` that calls the screen's step. If it opens from the title and from pause, give the variant a `return_to: ReturnTo` like `Settings`.
 2. `game/menus.rs`: the entry in `title_items` or `pause_items`, and a `step_...` method that turns `MenuActions` (keyboard and controller) into the same commands as the mouse.
-3. `game/commands.rs`: what each command does, and where `Back` leads.
+3. `game/commands.rs`: a line for each command that calls a method beside the thing it changes, and where `Back` leads.
 4. In `ui/screens/NAME.rs`, draw from the session and return a `UiCommand`. Use `menu_button`, `choice_row` and `tab_button` from the theme. Use `action_bar` for clickable shortcuts and `paint_prompt_bar` for hints. Multiply sizes by `scale`. Call the screen from `draw_screen` in `ui/screens.rs`.
-5. `shell.rs`: the name of the screen for the browser, and a picture of it in `run_scenario_shell`.
-6. What must be kept goes into `UserSettings` in `settings.rs`, with a default so that old files still open.
+5. The name of the screen for the browser in `web_runtime::report_frame`, `lib.rs`, and a picture of it in `capture/walk.rs`.
+6. What must be kept goes into the `Prefs` of the part of the game it belongs to, such as `ui/prefs.rs`, with a default so that old files still open. `UserSettings` in `settings.rs` puts the parts together. The saved file is one flat list, so the name of a key must be new.
 
 Add a pointer journey in `ui/screens/navigation.rs` or the screen's tests. Check a key or pad held through a screen change, where Back lands, and which item has focus. The input tests in `controls.rs` use the game's device mapping.
 
@@ -140,7 +139,7 @@ The main sequence covers the trip from title to snow, playback and settings. `--
 
 Compare `10c-playing` and `10d-scrub` in `--menus` for idle playback and the first seek. Check `10e-fall` in the main sequence and `10f-jump` in `--hints` for timeline markers from recorded simulation events.
 
-`--settings` compares six cameras at the same two moments on Blue Amphitheatre, then pauses to inspect every settings section, previews and pairs of render options. It supplies sample 144 Hz and 60 Hz display reports, an 81.2% Auto step, a sample frame rate and a known amount of snow on the lens. The render scale comparison uses real 75% and 100% scene targets. Compare sharpening at each scale in the `18-upscale` and `18-sharpness` pairs. The flare comparison faces the sun. These captures check layout and visible effects. They do not measure performance or display timing.
+`--settings` compares five cameras at the same two moments on Blue Amphitheatre, then pauses to inspect every settings section, previews and pairs of render options. It supplies sample 144 Hz and 60 Hz display reports, an 81.2% Auto step, a sample frame rate and a known amount of snow on the lens. The render scale comparison uses real 75% and 100% scene targets. Compare sharpening at each scale in the `18-upscale` and `18-sharpness` pairs. The flare comparison faces the sun. These captures check layout and visible effects. They do not measure performance or display timing.
 
 `--hints` uses scripted ski inputs on the mountain, in the park and in the pipe. Compare a deliberate pivot with the landing of a 180, then check the grab, release, rail and wall cues. `FIRN_HINT_FRAMES` records either the switch sequence or the two jumps. Play each set of numbered PNGs (`switch-`, `grab-`, `landing-`) in order at 30 fps. The filenames use the original 60 Hz frame numbers and advance by two.
 
@@ -148,5 +147,5 @@ Compare `10c-playing` and `10d-scrub` in `--menus` for idle playback and the fir
 
 - `ride.rs` owns the driver, previous snapshot, fixed-step accumulator, terrain and Test Hill dressing. Add the physical rider to `Driver` there. Keep visual marks separate from mechanical snow tiles.
 - `Renderer::wear` dresses the player's skier; `Renderer::others` lists other skiers, set per frame. Animation advances once per interpolated snapshot. The sound engine takes snapshot events, camera yaw, wind, altitude, storm intensity and nearby tree count.
-- `range.rs` extends the physical map with a visual apron and an eroded, world-space mesh. It uses the world's precomputed skyline for direct sunlight and evaluates a separate horizon for the distant geometry. The moving clipmap overlaps this mesh. Changes to the sun direction rebuild the lighting and ranges.
-- `data/render.ron` and `data/camera.ron` reload once a second on desktop. The browser embeds defaults and starts on Medium. F1 A/B slots stay in memory.
+- `range.rs` extends the physical map with a visual apron and an eroded, world-space mesh. It traces the sun over the heights of the ground for direct sunlight and evaluates a separate horizon for the distant geometry. The moving clipmap overlaps this mesh. Changes to the sun direction rebuild the lighting and ranges.
+- `skier.ron`, `character.ron`, `camera.ron`, `render.ron`, `spray.ron` and `ui.ron` in `data` reload once a second in a game run from its build folder. The browser embeds defaults and starts on Medium. F1 A/B slots stay in memory.

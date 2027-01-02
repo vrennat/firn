@@ -48,6 +48,387 @@ fn carve(line: &mut Line, start: f64, sign: f64, x: f64) {
 }
 
 #[test]
+fn gate_pairs_are_staggered_by_the_music_and_stay_where_they_open() {
+    let mut run = line();
+    let hill = crate::Slope::new(&mut run.chart, 4., 7);
+    run.chart.beats.clear();
+    run.chart.accents = [(1., 0.35, 0.), (1.5, 0.65, 0.3), (2.7, 1., 0.9)]
+        .map(|(at, strength, bright)| crate::chart::Accent {
+            at,
+            strength,
+            bright,
+        })
+        .into();
+    let mut s = snow(200., -180., 0., 0.);
+    s.velocity.x = 0.;
+    let origin = s.com.x;
+    run.time = -1.3;
+    run.read_gates(&s, &hill);
+    let first = run.gates()[0];
+    for k in &mut s.skis {
+        k.pose.p.x = first.center.x;
+        k.pose.p.z += 52.;
+    }
+    run.time = 0.4;
+    run.read_gates(&s, &hill);
+    let [left, right] = run.gates() else {
+        panic!("expected two different turns");
+    };
+    assert_eq!(*left, first);
+    // Half a second after the last gate is too soon for another.
+    assert_eq!((left.at, right.at), (1., 2.7));
+    assert!(left.center.x - left.half > origin);
+    assert!(!left.right && right.right);
+    assert!(right.center.x + right.half < left.center.x);
+    assert!(left.half * 2. > 10. && right.half * 2. > 10.);
+}
+
+#[test]
+fn dense_beats_leave_time_between_gates_and_rests_stay_open() {
+    let mut song = Song {
+        rate: 8000,
+        frames: vec![[0; 2]; 12 * 8000],
+    };
+    for i in 2..18 {
+        song.frames[i * 4000] = [24000; 2];
+    }
+    let mut chart = Chart::read(&song);
+    // Without jumps and boxes, so that only the music decides.
+    song.frames.fill([0; 2]);
+    let hill = crate::Slope::new(&mut Chart::read(&song), 12., 7);
+    chart.accents = [4., 5.]
+        .map(|at| crate::chart::Accent {
+            at,
+            strength: 0.92,
+            bright: 0.4,
+        })
+        .into();
+    // The last regular beat deliberately projects into silence.
+    chart.beats = vec![4., 4.5, 5., 5.5, 6.5, 11.5];
+    let mut run = Line::new(chart, 12.);
+    let mut s = snow(180., -175., 0., 0.);
+    s.velocity.x = 0.;
+    run.time = 1.7;
+    run.read_gates(&s, &hill);
+    let first = run.gates()[0];
+    for k in &mut s.skis {
+        k.pose.p.z += 30.;
+    }
+    run.time = 2.7;
+    run.read_gates(&s, &hill);
+    let times: Vec<_> = run.gates().iter().map(|g| g.at).collect();
+    assert_eq!(times, [4., 5.], "the beat at 4.5 keeps only its light");
+    for k in &mut s.skis {
+        k.pose.p.z = first.center.y + 0.1;
+        k.pose.p.x = first.center.x;
+    }
+    run.time = 4.06;
+    run.carves.pressure = if first.right { 0.55 } else { -0.55 };
+    run.read_gates(&s, &hill);
+    let link = run.last.unwrap();
+    assert_eq!((link.action, link.points), (Move::Gate, 300));
+    assert!((link.offset - 0.06).abs() < 0.001);
+    run.time = 10.;
+    run.read_gates(&s, &hill);
+    assert!(run.gates().is_empty());
+    assert_eq!(run.hits, 1);
+}
+
+#[test]
+fn a_beat_that_waited_behind_two_gates_is_not_shown_late() {
+    // Two gates are the most ahead at once. The third beat gets its first
+    // try when the skier passes the first gate, a little behind the beat.
+    for (passed, shows) in [(4.2, true), (4.35, false)] {
+        let mut chart = Chart::read(&Song {
+            rate: 8000,
+            frames: vec![[0; 2]; 12 * 8000],
+        });
+        let hill = crate::Slope::new(&mut chart, 12., 7);
+        chart.beats.clear();
+        chart.accents = [4., 4.8, 5.6]
+            .map(|at| crate::chart::Accent {
+                at,
+                strength: 0.8,
+                bright: 0.4,
+            })
+            .into();
+        let mut run = Line::new(chart, 12.);
+        let mut s = snow(180., -175., 0., 0.);
+        s.velocity = DVec3::new(0., -5., 36.);
+        run.time = 1.6;
+        while run.time < 3.2 {
+            run.time += 0.05;
+            for k in &mut s.skis {
+                k.pose.p.z += s.velocity.z * 0.05;
+            }
+            run.read_gates(&s, &hill);
+        }
+        let times: Vec<_> = run.gates().iter().map(|g| g.at).collect();
+        assert_eq!(times, [4., 4.8]);
+        let first = run.gates()[0];
+        for k in &mut s.skis {
+            k.pose.p.x = first.center.x;
+            k.pose.p.z = first.center.y + 0.1;
+        }
+        run.time = passed;
+        run.read_gates(&s, &hill);
+        assert_eq!(
+            run.gates().iter().any(|g| g.at == 5.6),
+            shows,
+            "passed the first gate at {passed}"
+        );
+    }
+}
+
+#[test]
+fn gates_use_open_bypasses_but_keep_the_approach_and_side_hit_clear() {
+    let mut song = Song {
+        rate: 8_000,
+        frames: vec![[0; 2]; 12 * 8_000],
+    };
+    for i in [1, 6] {
+        song.frames[i * 8_000] = [24000; 2];
+    }
+    let mut chart = Chart::read(&song);
+    let hill = crate::Slope::new(&mut chart, 12., 7);
+    // A gate just to the left of where a glide from `start` ends up.
+    let opens = |z: f64, start: f64, glide: f64| {
+        let feet = glam::DVec2::new(start, z - 51.);
+        gates::open_snow(&hill, feet, glam::DVec2::new(glide + 7.5, z), 5.8)
+    };
+    // Every valley is like the first, also far out.
+    for valley in [0., 84., -84., 840.] {
+        let jump = hill.flights[0];
+        let middle = jump.center + valley;
+        assert!(!opens(jump.lip, middle, middle));
+        assert!(!opens(jump.catch, middle, middle));
+        // Halfway to the next jump there is room for a gate beside both.
+        let ridge = middle + 42. - 7.5;
+        assert!(opens(jump.lip, ridge, ridge));
+        assert!(opens(jump.catch, ridge, ridge));
+        // Not for a skier who comes there over the jump.
+        assert!(!opens(jump.catch, middle, ridge));
+
+        let fork = hill.forks[0];
+        let x = hill.arc.x(fork.lip) + valley;
+        assert!(!opens(fork.lip, x, x));
+        // The side hit keeps its side clear, the other one is open.
+        assert!(!opens(fork.lip, x - 16. * fork.side, x - 16. * fork.side));
+        let open = x + 24. * fork.side;
+        assert!(opens(fork.lip, open, open));
+
+        // The gate is clear of the 30 m runout, but the skier is still 20 m
+        // short of the end and would cross it.
+        let exit = hill.arc.x(fork.end) + valley;
+        let across = exit - fork.side * 12.;
+        let bypass = exit + fork.side * 24.;
+        assert!(opens(fork.end + 31., bypass, bypass));
+        assert!(!opens(fork.end + 31., exit + fork.side * 4., across));
+        assert!(opens(fork.end + 52., exit + fork.side * 4., across));
+    }
+}
+
+#[test]
+fn a_phrase_can_be_skied_on_either_side_or_skipped_down_the_middle() {
+    let mut song = Song {
+        rate: 8000,
+        frames: vec![[0; 2]; 18 * 8000],
+    };
+    song.frames[12 * 8000] = [24000; 2];
+    for side in [-1., 0., 1.] {
+        let mut chart = Chart::read(&song);
+        let hill = crate::Slope::new(&mut chart, 18., 7);
+        chart.beats.clear();
+        chart.accents = [12., 13., 14.]
+            .map(|at| crate::chart::Accent {
+                at,
+                strength: 0.8,
+                bright: 0.6,
+            })
+            .into();
+        let mut run = Line::new(chart, 18.);
+        let mut s = snow(200., -180., 0., 0.);
+        s.velocity.x = 0.;
+        run.time = 9.05;
+        run.read_gates(&s, &hill);
+        let [a, b]: [Gate; 2] = run.gates().try_into().expect("only the first pair");
+        assert_eq!((a.at, a.center.y), (b.at, b.center.y));
+        assert_ne!(a.right, b.right);
+        assert!(a.center.x - a.half > s.com.x && b.center.x + b.half < s.com.x);
+        // Lean to one side. The rest of that side opens and no other.
+        s.velocity.x = side * 3.;
+        while run.time < 11.6 {
+            run.time += 0.05;
+            for k in &mut s.skis {
+                k.pose.p += s.velocity.with_y(0.) * 0.05;
+            }
+            run.read_gates(&s, &hill);
+        }
+        let mut goal = if side > 0. { a } else { b };
+        for (i, at) in [12., 13., 14.].into_iter().enumerate() {
+            if side != 0. && i > 0 {
+                goal = *run.gates().iter().find(|g| g.at == at).unwrap();
+                assert!((goal.center.x - s.com.x) * side > goal.half);
+            }
+            run.time = at;
+            run.carves.pressure = if goal.right { 0.5 } else { -0.5 };
+            s.velocity.x = 0.;
+            for k in &mut s.skis {
+                k.pose.p.x = if side == 0. { s.com.x } else { goal.center.x };
+                k.pose.p.z = goal.center.y + 0.1;
+            }
+            run.read_gates(&s, &hill);
+            assert_eq!(run.hits, if side == 0. { 0 } else { i + 1 });
+            run.time = at + Gate::TAIL + 0.01;
+            run.read_gates(&s, &hill);
+        }
+    }
+}
+
+#[test]
+fn forks_leave_half_a_minute_of_single_gates_between_them() {
+    let mut song = Song {
+        rate: 8_000,
+        frames: vec![[0; 2]; 64 * 8000],
+    };
+    song.frames[60 * 8000] = [24_000; 2];
+    for (at, gates) in [(41., 1), (45., 2)] {
+        let mut chart = Chart::read(&song);
+        let hill = crate::Slope::new(&mut chart, 64., 7);
+        chart.beats.clear();
+        chart.accents = [at, at + 1., at + 2.]
+            .map(|at| crate::chart::Accent {
+                at,
+                strength: 0.8,
+                bright: 0.6,
+            })
+            .into();
+        let mut run = Line::new(chart, 64.);
+        run.gates.ended_fork(12.);
+        let mut s = snow(200., -180., 0., 0.);
+        s.velocity.x = 0.;
+        // A split shows up earlier than a single gate.
+        run.time = at - if gates == 2 { 2.95 } else { 2.35 };
+        run.read_gates(&s, &hill);
+        assert_eq!(run.gates().len(), gates, "{at}");
+    }
+}
+
+#[test]
+fn a_fork_needs_a_whole_phrase_and_clear_snow_on_both_sides() {
+    let mut song = Song {
+        rate: 8_000,
+        frames: vec![[0; 2]; 18 * 8000],
+    };
+    song.frames[12 * 8000] = [24_000; 2];
+    let mut chart = Chart::read(&song);
+    let hill = crate::Slope::new(&mut chart, 18., 7);
+    let jump = hill.flights[0];
+    let mut run = Line::new(chart, 18.);
+    run.chart.beats.clear();
+    let mut openings = |gap: f64, speed: f64, offset: f64, at: f64| {
+        run.gates = Default::default();
+        run.chart.accents = [12., 12. + gap, 12. + gap * 2.]
+            .map(|at| crate::chart::Accent {
+                at,
+                strength: 0.8,
+                bright: 0.6,
+            })
+            .into();
+        let z = at - 2.95 * speed;
+        let mut s = snow(z, RIDGE.x(z) - jump.center - offset, 0., 0.);
+        s.velocity = DVec3::Z * speed;
+        run.time = 9.05;
+        run.read_gates(&s, &hill);
+        run.gates().len()
+    };
+    // Well before the jump it fits in any valley, and on the ridge between two.
+    let before = jump.lip - 150.;
+    for offset in [0., 42., 84., -420.] {
+        assert_eq!(openings(1., 32., offset, before), 2, "{offset}");
+    }
+    // Beside the jump there is no room for both of its sides.
+    for offset in [0., 42., 84.] {
+        assert_eq!(openings(1., 32., offset, jump.lip), 0, "{offset}");
+    }
+    assert_eq!(openings(1.5, 32., 0., before), 0);
+    assert_eq!(openings(1., 22., 0., before), 0);
+}
+
+#[test]
+fn gates_stay_up_through_a_fall_and_count_only_for_a_skier_on_their_feet() {
+    for up_again in [false, true] {
+        let mut run = line();
+        let hill = crate::Slope::new(&mut run.chart, 4., 7);
+        run.time = -1.3;
+        let mut s = snow(200., -180., 0., 0.);
+        s.velocity.x = 0.;
+        run.read_gates(&s, &hill);
+        let standing = run.gates().to_vec();
+        let gate = standing[0];
+        s.mode = SkierMode::Crashed;
+        run.riding(-1.2, &s, None);
+        run.read_gates(&s, &hill);
+        assert_eq!(run.gates(), standing);
+        if up_again {
+            s.mode = SkierMode::Skiing;
+            run.step(-0.1, &s);
+            assert_eq!(run.gates(), standing);
+        }
+        for k in &mut s.skis {
+            k.pose.p.x = gate.center.x;
+            k.pose.p.z = gate.center.y + 0.01;
+        }
+        run.carves.pressure = if gate.right { 0.3 } else { -0.3 };
+        run.time = gate.at;
+        run.read_gates(&s, &hill);
+        assert_eq!(run.hits, usize::from(up_again));
+    }
+}
+
+#[test]
+fn a_gate_requires_an_edge_towards_it_and_both_bindings_inside_on_the_beat() {
+    let check = |pressure, offset, change: fn(&mut Snapshot, Gate), expected| {
+        let mut run = line();
+        let hill = crate::Slope::new(&mut run.chart, 4., 7);
+        run.time = -1.3;
+        let mut s = snow(200., -180., 0., 0.);
+        s.velocity.x = 0.;
+        run.read_gates(&s, &hill);
+        let gate = run.gates()[0];
+        let mut s = snow(gate.center.y + 0.01, 0., 0., 0.);
+        for k in &mut s.skis {
+            k.pose.p.x = gate.center.x;
+        }
+        change(&mut s, gate);
+        run.carves.pressure = pressure;
+        run.time = gate.at + offset;
+        run.read_gates(&s, &hill);
+        assert_eq!(run.hits, expected);
+        assert_eq!(run.last_gate.is_some(), expected == 1);
+        run.time = run.time.max(gate.at);
+        run.carves.pressure = -0.3;
+        run.read_gates(&s, &hill);
+        assert_eq!(run.hits, expected, "a crossing is final");
+    };
+    let clean = |_: &mut Snapshot, _: Gate| {};
+    check(-0.3, 0., clean, 1);
+    check(0., 0., clean, 0);
+    check(0.3, 0., clean, 0);
+    check(-0.3, -WINDOW - 0.01, clean, 0);
+    check(-0.3, WINDOW + 0.01, clean, 0);
+    check(-0.3, 0., |s, g| s.skis[0].pose.p.x += g.half + 0.01, 0);
+    check(-0.3, 0., |s, _| s.mode = SkierMode::Airborne, 0);
+    check(-0.3, 0., |s, _| s.grind.on = true, 0);
+    check(
+        -0.3,
+        0.,
+        |s, _| s.skis.iter_mut().for_each(|k| k.load = 0.),
+        0,
+    );
+}
+
+#[test]
 fn sustained_changes_link_on_either_bank_even_through_a_rest() {
     for (start, sign, x) in [(0.84, 1., -18.), (0.25, -1., 15.)] {
         let mut run = line();
@@ -239,4 +620,39 @@ fn rail_contact_slide_rotation_and_pop_each_link_once() {
     let s = touch(&mut run, 0.);
     ride(&mut run, 2.47, &s);
     assert_eq!((run.hits, run.chain), (5, 5));
+}
+
+#[test]
+fn skiing_through_a_flag_knocks_that_one_and_scores_nothing() {
+    use firn_sim::terrain::Terrain;
+    // How far outside the pole, how high, and whether the flag is hit.
+    for (out, lift, hit) in [
+        (0.5, 0., true),
+        (-0.2, 0., true),
+        (-2., 0., false),
+        (2., 0., false),
+        (0.5, 3., false),
+    ] {
+        for side in [1., -1.] {
+            let mut run = line();
+            let hill = crate::Slope::new(&mut run.chart, 4., 7);
+            run.time = -1.3;
+            let mut s = snow(200., -180., 0., 0.);
+            s.velocity.x = 0.;
+            run.read_gates(&s, &hill);
+            let gate = run.gates()[0];
+            s.com.x = gate.center.x + side * (gate.half + out);
+            s.com.z = gate.center.y + 0.01;
+            s.com.y = hill.height(s.com.x, s.com.z) + 1. + lift;
+            for k in &mut s.skis {
+                k.pose.p = s.com - DVec3::Y;
+            }
+            run.time = gate.at;
+            run.read_gates(&s, &hill);
+            let knock = run.gates()[0].knock;
+            assert_eq!(knock.map(|k| k.side), hit.then_some(side), "{out} {lift}");
+            assert_eq!(run.knock, knock);
+            assert!(out < 0. || run.hits == 0);
+        }
+    }
 }

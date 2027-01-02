@@ -43,12 +43,15 @@ pub(super) fn run(
     let course = (place.courses.get(index.wrapping_sub(1))).ok_or("no such course")?;
     let wanted = std::env::var("VIEW").unwrap_or("chase".into());
     let mut settings = UserSettings {
-        place: place.id.clone(),
-        drop_index: course.plan.drop,
+        run: crate::game::Prefs {
+            place: place.id.clone(),
+            drop_index: course.plan.drop,
+            ..Default::default()
+        },
         ..UserSettings::default()
     };
     let named = |c: &CameraPreset| c.label().to_lowercase().starts_with(&wanted);
-    settings.camera = *CameraPreset::ALL
+    settings.view.camera = *CameraPreset::ALL
         .iter()
         .find(|c| named(c))
         .ok_or("no such view")?;
@@ -95,7 +98,7 @@ pub(super) fn run(
     };
 
     for (label, page) in [
-        ("00-places", UiCommand::GoPlaces),
+        ("00-places", UiCommand::EnterMountainMap),
         ("00-start", UiCommand::GoOverview),
     ] {
         session.apply_command(page);

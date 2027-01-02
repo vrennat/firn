@@ -15,7 +15,7 @@ use firn_sim::sim::{Recording, Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::test_hill::{Lane, TestHill};
-use firn_world::{Mountain, World, is_current, mountains};
+use firn_world::{Mountain, World, is_current};
 use glam::DVec3;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -90,12 +90,29 @@ fn gzip_file(src: &Path, dst: &Path) -> Result<u64, String> {
     Ok(output.stdout.len() as u64)
 }
 
+const WEB_MEDIA: [&str; 3] = ["loading.webp", "loading.mp4", "share.png"];
+
+// Only the canonical and social tags need absolute URLs. Match complete lines
+// so an asset or script on the same host still fails the offline bundle check.
+const SHARE_TAGS: [&str; 4] = [
+    r#"<link rel="canonical" href="https://firn.vrennat.com/" />"#,
+    r#"<meta property="og:url" content="https://firn.vrennat.com/" />"#,
+    r#"<meta property="og:image" content="https://firn.vrennat.com/share.png" />"#,
+    r#"<meta name="twitter:image" content="https://firn.vrennat.com/share.png" />"#,
+];
+
+fn has_external_url(name: &str, text: &str) -> bool {
+    text.lines().any(|line| {
+        (line.contains("http://") || line.contains("https://"))
+            && !(name == "index.html" && SHARE_TAGS.contains(&line.trim()))
+    })
+}
+
 fn build_web_bundle() -> Result<(), String> {
     let started = Instant::now();
     let wasm_bindgen = find_wasm_bindgen()?;
-    let caches: Vec<_> = (mountains().iter())
-        .map(ensure_world_cache)
-        .collect::<Result<_, _>>()?;
+    let home = firn_world::home();
+    let cache = ensure_world_cache(home)?;
 
     crate::run(
         "cargo",
@@ -144,24 +161,30 @@ fn build_web_bundle() -> Result<(), String> {
         let src = Path::new("web").join(name);
         let dst = dist.join(name);
         let text = fs::read_to_string(&src).map_err(|e| format!("read {}: {e}", src.display()))?;
-        if text.contains("http://") || text.contains("https://") {
+        if has_external_url(name, &text) {
             return Err(format!(
                 "external URL detected in {} — dist/ must have zero CDN dependencies",
                 src.display()
             ));
         }
-        let text = text.replace("%FIRST_WORLD%", &mountains()[0].web_file());
+        let text = text.replace("%FIRST_WORLD%", &home.web_file());
         fs::write(&dst, text).map_err(|e| format!("write {}: {e}", dst.display()))?;
     }
 
+    // Social crawlers fetch the card separately from the first visit.
+    for name in WEB_MEDIA {
+        fs::copy(Path::new("web").join(name), dist.join(name))
+            .map_err(|e| format!("copy {name}: {e}"))?;
+    }
+    fs::copy("packaging/windows/Firn.ico", dist.join("favicon.ico"))
+        .map_err(|e| format!("copy favicon.ico: {e}"))?;
     for name in ["LICENSE", "NOTICE.md", "assets/audio/SOURCES.md"] {
         let src = Path::new(name);
         let dst = dist.join(src.file_name().unwrap());
         fs::copy(src, &dst).map_err(|e| format!("copy {name}: {e}"))?;
     }
 
-    // Compress the built worlds and the wasm binary for fast transfer. The page
-    // fetches one world at a time. Names change with the contents, so drop the old.
+    // Names change with the contents. Clear stale versions before compressing.
     let worlds = dist.join("worlds");
     for stale in [&worlds, &dist.join("world.bin.gz"), &dist.join("world.bin")] {
         let _ = if stale.is_dir() {
@@ -171,13 +194,9 @@ fn build_web_bundle() -> Result<(), String> {
         };
     }
     fs::create_dir_all(&worlds).map_err(|e| format!("create dist/worlds: {e}"))?;
-    let mut world_sizes = vec![];
-    for (mountain, cache) in mountains().iter().zip(&caches) {
-        let name = format!("{}.gz", mountain.web_file());
-        let gz = gzip_file(cache, &worlds.join(&name))?;
-        let raw = fs::metadata(cache).map_err(|e| e.to_string())?.len();
-        world_sizes.push((format!("worlds/{}", mountain.id), raw, gz));
-    }
+    let name = format!("{}.gz", home.web_file());
+    let world_gz_size = gzip_file(&cache, &worlds.join(name))?;
+    let world_raw_size = fs::metadata(&cache).map_err(|e| e.to_string())?.len();
 
     let wasm_bg = pkg.join("firn_app_bg.wasm");
     let wasm_bg_gz = pkg.join("firn_app_bg.wasm.gz");
@@ -207,9 +226,12 @@ fn build_web_bundle() -> Result<(), String> {
         fmt_bytes(glue_raw_size),
         fmt_bytes(glue_gz_size)
     );
-    for (name, raw, gz) in &world_sizes {
-        println!("{name:<28} {:>12} {:>12}", fmt_bytes(*raw), fmt_bytes(*gz));
-    }
+    println!(
+        "{:<28} {:>12} {:>12}",
+        format!("worlds/{}", home.id),
+        fmt_bytes(world_raw_size),
+        fmt_bytes(world_gz_size)
+    );
     let mut shell_raw = 0u64;
     for name in web_files {
         let sz = fs::metadata(dist.join(name))
@@ -218,8 +240,19 @@ fn build_web_bundle() -> Result<(), String> {
         shell_raw += sz;
         println!("{:<28} {:>12} {:>12}", name, fmt_bytes(sz), "-");
     }
-    // What a first visit loads.
-    let (_, world_raw_size, world_gz_size) = world_sizes[0];
+    // The poster is always shown. Reduced motion and data saving skip the film.
+    shell_raw += fs::metadata(dist.join("loading.webp"))
+        .map_err(|e| e.to_string())?
+        .len();
+    let film = fs::metadata(dist.join("loading.mp4"))
+        .map_err(|e| e.to_string())?
+        .len();
+    println!(
+        "{:<28} {:>12} {:>12}",
+        "loading.mp4 (optional)",
+        fmt_bytes(film),
+        "-"
+    );
     let total_raw = wasm_raw_size + glue_raw_size + world_raw_size + shell_raw;
     let total_transfer = wasm_gz_size + glue_gz_size + world_gz_size + shell_raw;
     println!("{}", "-".repeat(54));
@@ -389,11 +422,14 @@ fn mime_type(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("wasm") => "application/wasm",
+        Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
         Some("gz") => "application/gzip",
         Some("bin") => "application/octet-stream",
         Some("json") => "application/json",
         Some("ron" | "txt") => "text/plain; charset=utf-8",
         Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
         Some("svg") => "image/svg+xml",
         _ => "application/octet-stream",
     }
@@ -545,4 +581,37 @@ fn run_determinism_native(seconds: u32) -> String {
         "{{\"platform\":\"native\",\"seconds\":{seconds},\"checksums\":[{}]}}",
         rows.join(",")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_index_metadata_allows_absolute_urls() {
+        let index = include_str!("../../web/index.html");
+        assert!(!has_external_url("index.html", index));
+        assert!(has_external_url("check.html", index));
+        for tag in [
+            r#"<script src="https://firn.vrennat.com/main.js"></script>"#,
+            r#"<img src="http://example.org/photo.png" />"#,
+            r#"<meta property="og:image" content="https://example.org/share.png" />"#,
+        ] {
+            assert!(has_external_url("index.html", &format!("{index}{tag}")));
+        }
+    }
+
+    #[test]
+    fn social_cards_reference_the_packaged_png() {
+        let index = include_str!("../../web/index.html");
+        assert!(WEB_MEDIA.contains(&"share.png"));
+        for tag in SHARE_TAGS {
+            assert_eq!(index.matches(tag).count(), 1, "{tag}");
+        }
+        let card = include_bytes!("../../web/share.png");
+        let reader = png::Decoder::new(std::io::Cursor::new(card))
+            .read_info()
+            .unwrap();
+        assert_eq!(reader.info().size(), (1200, 630));
+    }
 }

@@ -16,11 +16,12 @@ fn beamCurtain(index:u32) -> Glider {
     let seed=prismNoise(vec2f(root.z,side));
     let show=smoothstep(45.,98.,wave.x)*(1.-smoothstep(245.,303.,wave.x));
     let lean=14.+9.*seed+6.*song.balance.y;
-    let x=73.+seed*23.+h*lean+edge*(6.+4.*h);
+    let column=acrossRidge(root.x+side*(73.+seed*23.),328.+64.*seed);
+    let x=column.x+side*(h*lean+edge*(6.+4.*h));
     let y=-6.+h*(44.+11.*wave.y+7.*wave.z);
-    let p=root.xyz+vec3f(side*x,y,5.*h);
+    let p=vec3f(x,root.y+y,root.z+5.*h);
     let hue=.48+side*(.16+.23*wave.w);
-    let power=show*song.timing.y*song.cue.w*(.24+.24*wave.y+.18*wave.z);
+    let power=show*column.y*song.timing.y*song.cue.w*(.24+.24*wave.y+.18*wave.z);
     return Glider(onScreen(p-frame.eye.xyz),vec4f(edge,h,hue,power),9u,1.);
 }
 
@@ -99,6 +100,49 @@ fn tide(w:vec3f, offset:f32, d:f32, ray:vec3f) -> vec3f {
     return wash*flank*near*tintLevel*(.76+.18*ripple+.24*runnel);
 }
 
+// Keep a blue core in the bass. The high strands take the same
+// section colour on the snow, the banks and the curtains above.
+fn auroraInk(strike:vec2f) -> vec3f {
+    let low=mix(vec3f(.018,.53,1.22),prismIce()*1.25,.46);
+    let high=prismMint()*1.18;
+    return (low*strike.x+high*strike.y)*song.timing.y;
+}
+
+// The folds are part of the snow, across the whole run and out past the
+// last gates. They never go out in a quiet passage, so a loud entry only
+// brightens them. Bass moves out along them and treble flows in.
+fn lightWings(offset:f32,p:vec2f,foot:f32) -> vec3f {
+    let x=abs(offset);
+    let mask=1.-smoothstep(.19,.63,foot);
+    if mask<.001 || song.timing.y<=0. {return vec3f(0.);}
+    let z=p.y;
+    // Rest the eye a little in the middle without drawing a path there.
+    let middle=mix(.5,1.,smoothstep(0.,17.,x));
+    // Both sides are alike at the ridge, where they meet those of the next valley.
+    let lean=offset*(1.-smoothstep(.27,.49,x/song.bend.z));
+    let side=lean/sqrt(lean*lean+30.);
+    let bend=sin(.062*z+side*1.27+.31*sin(z*.137+lean*.18));
+    let r=sqrt(x*x+4.)*(1.+.18*bend)+1.24*bend;
+    let u=.5-.5*cos(r*.168);
+    let fold=.5+.5*sin(r*.58+.045*z);
+    let at=max(0.,r-1.5-.84*fold)/54.;
+    // A bass hit starts in the middle. Let it gather on the way out, or the
+    // snow under the skier lights up all at once.
+    let front=percussion(at,.034)*vec2f(smoothstep(.02,.24,at),smoothstep(.0,.16,at));
+    let age=at*.9;
+    // After a quiet passage let the light swell for most of a second.
+    let before=radianceAt(u,age+.42);
+    let band=radianceAt(u,age)*mix(.3,1.,smoothstep(.02,.35,before.x));
+    let rays=brush(sin(r*2.23+.51*fold),.25+.83*foot);
+    let tint=auroraInk(vec2f(1.-fold,fold));
+    let calm=.15+.10*song.music.x;
+    let thread=tint*(calm+.45*band.x+.70*band.y)*(.18+.96*rays);
+    let flare=auroraInk(front)*(.34+.48*rays);
+    let clear=openSnow(p);
+    let frost=frostField(p.x-axisX(z),p,foot,band,front,clear)*song.timing.y;
+    return mask*(middle*mix(.16,1.,clear)*(thread+flare)+frost*(.34+.10*song.music.x));
+}
+
 // Trace the shoulder of the same compact bank the solver displaces.
 // A broad sheen climbs a rise or sinks into a hollow. No route markers.
 fn catchLight(p:vec2f,foot:f32) -> vec3f {
@@ -123,13 +167,14 @@ fn cutLight(w:vec2f, foot:f32, hit:vec4f, force:f32, dye:vec3f) -> vec3f {
     let delta=w-hit.xy;
     let path=song.feet.xz-hit.xy;
     let travel=length(path);
-    let along=path/max(.01,travel);
+    // The impact and the bindings coincide on the first frame.
+    let along=select(song.along.xy,path/max(.01,travel),travel>.01);
     let ahead=dot(delta,along)-travel*.82;
     let x=abs(dot(delta,vec2f(along.y,-along.x)));
     let span=2.3+hit.z*(4.+force*5.);
     let t=ahead/span;
     let gap=x-(.78+hit.z*(2.2+force*4.)+.31*ahead+.64*t*t);
     let sliver=brush(gap,.12+foot*.38+.14*hit.z)+.22*brush(gap,.72);
-    let fade=smoothstep(.67,1.5,x)*(1.-smoothstep(.23,1.,abs(t)));
+    let fade=smoothstep(.4,1.02,x)*(1.-smoothstep(.23,1.,abs(t)));
     return dye*sliver*fade*hit.w*(.24+.29*force);
 }

@@ -1,7 +1,12 @@
 //! Limits in parent space. Swing tips the long axis, twist turns around it.
 //! Keeping them separate avoids counting lateral bend as spinal twist.
 use super::skeleton::JointLimits;
+use firn_sim::{
+    math::Pose,
+    snapshot::{RAGDOLL_BODIES, RagdollBone},
+};
 use glam::{DQuat, DVec3};
+use std::f64::consts::PI;
 
 fn swing_twist(q: DQuat) -> (DVec3, f64) {
     let q = if q.w < 0.0 { -q } else { q };
@@ -103,6 +108,44 @@ pub(super) fn socket(relative: DQuat, leg: bool, limits: JointLimits) -> DQuat {
     neutral
         * DQuat::from_scaled_axis(swing.clamp_length_max(cone))
         * DQuat::from_rotation_y(twist.clamp(-axial, axial))
+}
+
+/// How `b` is turned against `a` in a fall.
+pub(super) fn relative(rag: &[Pose; RAGDOLL_BODIES], a: RagdollBone, b: RagdollBone) -> DQuat {
+    rag[a as usize].q.conjugate() * rag[b as usize].q
+}
+
+/// Let a hanging ski roll with a sideways shin before measuring forward
+/// flex. In the unrolled boot a shin past the edge can point below the
+/// sole, where a tiny change fore or aft reverses the sign of the pitch.
+pub(super) fn follow_shin(boot: DQuat, shin: DVec3, limit: f64, free: f64) -> DQuat {
+    if free == 0. {
+        return boot;
+    }
+    let roll = (-shin.x).atan2(shin.y);
+    // Leave some sideways play in the cuff. At a half turn the two
+    // directions of roll must lead to the same orientation.
+    let room = (PI - roll.abs()).min(0.4);
+    let excess = roll - roll.clamp(-room, room);
+    let (boot, up) = if excess == 0. {
+        (boot, shin.y)
+    } else {
+        // Measure flex in the fully rolled frame, then ease both
+        // corrections away together as the snow takes the weight.
+        let up = shin.x.hypot(shin.y) * room.cos();
+        (boot * DQuat::from_rotation_z(excess * free), up)
+    };
+    let pitch = shin.z.atan2(up);
+    let flex = (pitch - pitch.clamp(-limit, limit)) * free;
+    boot * DQuat::from_rotation_x(flex)
+}
+
+/// Computes the relative flexion angle (0 = straight) of a hinge joint like knee or elbow
+/// from parent and child bone world orientations.
+pub(super) fn hinge_bend_angle(parent_q: DQuat, child_q: DQuat) -> f64 {
+    let d1 = (parent_q * DVec3::NEG_Y).normalize();
+    let d2 = (child_q * DVec3::NEG_Y).normalize();
+    d1.dot(d2).clamp(-1.0, 1.0).acos()
 }
 
 #[cfg(test)]

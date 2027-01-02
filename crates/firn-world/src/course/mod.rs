@@ -8,7 +8,6 @@
 //! person: full stick from side to side, and late.
 
 pub mod clock;
-pub(crate) mod dye;
 pub mod fixtures;
 pub mod player;
 pub mod poles;
@@ -51,10 +50,6 @@ pub struct Plan {
     /// Numbers of the gates after which the time is taken on the way.
     #[serde(default)]
     pub splits: Vec<usize>,
-    /// The piste continues to other runs beyond the clock. Leave the
-    /// back of the finish corral open and stop offering race restarts there.
-    #[serde(default)]
-    pub through: bool,
 }
 
 /// What stands at the gates.
@@ -65,8 +60,6 @@ pub enum Style {
     /// Two poles with a panel between them on each side.
     Giant,
 }
-
-impl Style {}
 
 /// The middle of a run, metre by metre.
 #[derive(Clone, Debug)]
@@ -232,8 +225,8 @@ impl Course {
     pub fn holds(&self, x: f64, z: f64) -> bool {
         let (along, across) = self.way.nearest((x, z));
         across.abs() < self.plan.half + 12.0
-            && (!self.plan.through
-                || (along < self.finish + RUNOUT && (along > 0. || self.near_start((x, z)))))
+            && along < self.finish + RUNOUT
+            && (along > 0. || self.near_start((x, z)))
     }
 
     // The projected distance clamps to zero everywhere uphill of the

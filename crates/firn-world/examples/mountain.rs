@@ -1,7 +1,6 @@
 //! Skis the real mountain with fixed stick patterns from every drop point and
 //! scores what a player would see: `cargo run --release --example mountain`.
-//! `PLACE` picks a mountain or park, `SET` changes gains, `WEATHER` picks a
-//! preset, `WIND` scales its wind,
+//! `SET` changes gains, `WEATHER` picks a preset, `WIND` scales its wind,
 //! `DROPS=6` or `ONLY=hold` limits the runs, `ALL=1` prints each run, and
 //! `TRACE=1` follows them. The start after the last one is the test hill.
 //! `KEYS=file` skis recorded input instead: a run a line, in the form of the
@@ -199,9 +198,9 @@ fn show(world: &dyn Terrain, sim: &Sim, t: f64, flex: f64) {
         deg(n.y.acos()),
         angle(down, f.heading),
         deg(f.lean),
-        deg(c.lean),
+        deg(c.lean()),
         deg(0.5 * (f.edge[0] + f.edge[1])),
-        deg(c.edge),
+        deg(c.edge()),
         deg(f.skid),
         f.yaw_rate,
         angle(f.heading, k.upper.pose.forward()),
@@ -287,7 +286,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
                 frame.go(),
                 frame.slow(),
                 deg(f.lean),
-                deg(k.control.lean),
+                deg(k.control.lean()),
                 now,
                 deg(f.skid),
                 f.deep,
@@ -403,7 +402,7 @@ fn ski(world: &dyn Terrain, spawn: Spawn, input: &[InputFrame], setup: Setup) ->
 
 fn main() {
     let env = |name: &str| std::env::var(name).unwrap_or_default();
-    let mut world = World::build(place::place()).expect("mountain");
+    let mut world = World::build(place::home()).expect("mountain");
     let preset = &presets()[env("WEATHER").parse().unwrap_or(2)];
     world.apply_conditions(preset, &SnowTuning::default());
     let ski = env("SKI").to_lowercase();

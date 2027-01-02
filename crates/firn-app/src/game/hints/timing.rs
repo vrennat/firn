@@ -62,7 +62,7 @@ fn stopping_at_the_drop_offers_a_ride_and_boarding_never_needs_the_hint() {
     }
     assert_eq!(game.hints.cue, Some(Cue::Lift(lift.drop)));
     game.drop_in_sync().unwrap();
-    game.settings.reduced_motion = false;
+    game.settings.ui.reduced_motion = false;
     game.step_hints(1. / 60.);
     assert_eq!(game.hints.cue, Some(Cue::Start));
     game.apply_command(UiCommand::Gondola);
@@ -125,6 +125,54 @@ fn wall_only_coaches_an_uphill_crouch_and_clears_at_takeoff() {
     for _ in 0..60 {
         game.step_hints(1. / 60.);
         assert_eq!(game.hints.cue, None);
+    }
+}
+
+#[test]
+fn wall_pop_coaching_retires_only_after_following_the_cue_into_the_air() {
+    use SkierMode::{Airborne, Skiing};
+
+    for hz in [30, 60, 120, 240] {
+        let mut game = riding();
+        game.ride.sim_mut().unwrap().skier.ride.stick = Some(0.);
+        let ride = |game: &mut GameSession, mode, draw, climb, seconds: f32| {
+            game.last_snapshot.mode = mode;
+            game.last_snapshot.control.draw = draw;
+            game.last_snapshot.velocity.y = climb;
+            for _ in 0..(seconds * hz as f32).round() as usize {
+                game.step_hints(1. / hz as f32);
+            }
+            game.hints.cue
+        };
+        let crouch = |g: &mut GameSession| ride(g, Skiing, 1., 2., 0.35);
+        // A passive hop, a flip started in the air and an early flick with
+        // no takeoff should all get another chance to learn on the next wall.
+        for draw in [1., -1.] {
+            assert_eq!(crouch(&mut game), Some(Cue::Pop));
+            ride(&mut game, Airborne, draw, 1., 0.20);
+            ride(&mut game, Skiing, 0., -2., 0.4);
+        }
+        assert_eq!(crouch(&mut game), Some(Cue::Pop));
+        ride(&mut game, Skiing, -1., 2., 0.06);
+        ride(&mut game, Skiing, 0., 2., 0.7);
+        for retry in [false, true] {
+            assert_eq!(crouch(&mut game), Some(Cue::Pop));
+            // Cross neutral, flick and take off after the cue has faded.
+            ride(&mut game, Skiing, 0., 2., 0.04);
+            ride(&mut game, Skiing, -1., 2., 0.06);
+            ride(&mut game, Skiing, 0., 2., 0.18);
+            assert_eq!(ride(&mut game, Airborne, 0., 1.8, 0.20), None);
+            ride(&mut game, Skiing, 0., -2., 0.4);
+            assert_eq!(crouch(&mut game), None);
+            if retry {
+                game.hints.restart();
+            } else {
+                game.ride.sim_mut().unwrap().skier.ride.stick = None;
+                ride(&mut game, Skiing, 0., 0., 0.2);
+                game.ride.sim_mut().unwrap().skier.ride.stick = Some(0.);
+            }
+        }
+        assert_eq!(crouch(&mut game), Some(Cue::Pop));
     }
 }
 

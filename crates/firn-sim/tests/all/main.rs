@@ -3,6 +3,7 @@ mod controls;
 mod crash;
 mod equipment;
 mod grind;
+mod heap;
 mod pipe;
 mod pushing;
 mod sim;
@@ -11,6 +12,7 @@ mod sled;
 mod solver_audit;
 mod spray;
 mod switch;
+mod water;
 mod weather;
 
 /// Count calls independently of the simulation. A broken step can stop its clock too.

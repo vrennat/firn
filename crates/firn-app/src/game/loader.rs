@@ -44,6 +44,7 @@ fn prepared(world: World, outlook: Outlook) -> Result<Box<Loaded>, String> {
     }
     places.extend(starts);
     places.extend(outlook.pin.map(DVec2::from));
+    crate::ui::screens::prepare_chart(&hill);
     let sun = render::sun_over(outlook.sun, Some(world));
     let groundwork = Some(Groundwork::new(&hill, sun, &places).into());
     let ride::Hill::Mountain(world) = hill else {
@@ -216,6 +217,7 @@ impl WorldLoader {
         {
             let progress = Arc::clone(&self.progress);
             self.handle = Some(std::thread::spawn(move || {
+                crate::character::Animator::traffic_outfits();
                 let world = load_or_build_with_progress(&progress, &place, &preset, &snow_tune)?;
                 let loaded = prepared(world, outlook)?;
                 Self::set_progress(&progress, 1.0, "Mountain ready");
@@ -456,15 +458,7 @@ fn ground(
     place: &Arc<Mountain>,
     tell: &dyn Fn(f32, &str),
 ) -> Result<World, String> {
-    // One-off seeds must not fill the disk with a large cache per trip.
-    if place.id.starts_with("expedition-") {
-        return World::build_telling(place, &|done| tell(done, "Raising the ridge..."));
-    }
-    let cache = if place.id == firn_world::HOME && place.size == 3328 {
-        dir.join("alderhorn-3328.bin")
-    } else {
-        dir.join(format!("{}.bin", place.id))
-    };
+    let cache = dir.join(format!("{}.bin", place.id));
     if let Ok(bytes) = std::fs::read(&cache) {
         match World::from_bytes(place, &bytes) {
             Ok(world) => return Ok(world),
@@ -542,8 +536,8 @@ pub(crate) mod tests {
     /// A small place that is not part of the game.
     pub fn dummy(name: &str, note: &str) -> Arc<Mountain> {
         let text = format!(
-            "(name: \"{name}\", about: \"{note}\", kind: Park, size: 320, heights: (900, 1000), \
-             seed: 1, trees: (full: 100, none: 200), ground: Stored((rain: 0, slides: 0)), \
+            "(name: \"{name}\", about: \"{note}\", size: 320, heights: (900, 1000), \
+             seed: 1, trees: (full: 100, none: 200), relief: (detail: 0, rock: 0), \
              drops: [(name: \"Top\", note: \"Down\", at: (160, 40), line: [(160, 280)])])"
         );
         let slope = (0..41 * 41u32).map(|k| (65_535 - k / 41 * 1_600) as u16);

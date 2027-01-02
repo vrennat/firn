@@ -19,6 +19,18 @@ pub(super) struct Transfer {
     weight: f64,
 }
 
+/// The incoming skier has one chest frame. Share its twist between
+/// the two links, within the same 45 degree turn as the visible spine.
+/// Keep the incoming tilt and both mass centres.
+fn spine_turn(parent: DQuat, child: DQuat) -> DQuat {
+    const STOP: f64 = core::f64::consts::FRAC_PI_8;
+    let (swing, _, twist) = joints::swing_twist(parent.conjugate() * child);
+    if twist.abs() <= STOP {
+        return child;
+    }
+    (parent * swing * DQuat::from_rotation_y(twist.clamp(-STOP, STOP))).normalize()
+}
+
 /// Passive excursions can exceed the narrower range used for actively
 /// pulling the leg. Keep the hard stops in pelvis space so a deep squat
 /// does not trade extra twist for forward flexion.
@@ -74,6 +86,12 @@ impl Transfer {
         pose[0] = start.pelvis.pose;
         pose[2] = start.upper.pose;
         pose[1] = pose[0].mix(&pose[2], 0.5);
+        let abdomen = spine_turn(pose[0].q, pose[1].q);
+        if abdomen != pose[1].q {
+            let half = pose[0].q.conjugate() * abdomen;
+            pose[1].q = abdomen;
+            pose[2].q = (pose[1].q * half).normalize();
+        }
         // Carry the arms, head and pack with the chest.
         for i in [3, 4, 5, 6, 7, 8, 9, 14] {
             let j = rag.joints[i - 1];
@@ -127,7 +145,9 @@ impl Transfer {
             let mut q = (self.axes[i] * self.turn(i).conjugate()).normalize();
             // The frames can turn by different amounts in a twisting
             // landing. Never twist a knee or an elbow between them.
-            if (3..SKI).contains(&i) {
+            if i == 1 || i == 2 {
+                q = spine_turn(bodies[i - 1].pose.q, q);
+            } else if (3..SKI).contains(&i) {
                 let j = joints[i - 1];
                 let parent = bodies[j.parent].pose.q;
                 let rel = parent.conjugate() * q;

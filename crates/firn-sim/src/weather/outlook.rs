@@ -81,7 +81,11 @@ impl Now {
     /// gust is. In the worst squall a skier at 30 m/s still sees half the contrast of
     /// what comes in two seconds.
     pub fn thickness(&self) -> f64 {
-        0.0002 * self.murk + (0.0012 + 0.0064 * self.snow) * self.snow
+        // Fine suspended snow fills in the gaps between visible flakes
+        // well before the peak of the storm.
+        let veil = crate::math::smoothstep(0.32, 0.80, self.snow);
+        let density = self.snow + veil * (1. - self.snow);
+        0.0002 * self.murk + (0.0012 + 0.0064 * density) * self.snow
     }
 }
 

@@ -2,11 +2,11 @@
 
 use super::look::Body;
 use super::pose_tests::on_snow;
-use super::{AnimView, Animator, Bone, CharacterTuning, SKI_BONES, animate::hinge_bend_angle};
+use super::{AnimView, Animator, Bone, CharacterTuning, SKI_BONES, joints::hinge_bend_angle};
 use crate::{mesh::SkinPose, runlog::Run};
 use firn_sim::{
     sim::TICK,
-    skier::{Grab, GrabTuning},
+    skier::{Grab, GrabHand, GrabTuning},
     snapshot::{SkierMode, Snapshot},
 };
 use glam::{DQuat, DVec3};
@@ -246,6 +246,55 @@ fn a_jump_stretches_gathers_and_reaches_for_the_snow() {
     }
 }
 
+#[test]
+fn a_skier_tipped_down_a_steep_roll_does_not_straighten_up() {
+    let tip = 0.35;
+    let level = aloft(&fall(0.75, |_, _| {}));
+    let tipped = aloft(&fall(0.75, |_, s| {
+        let turn = DQuat::from_rotation_x(tip);
+        for p in [&mut s.pelvis, &mut s.upper] {
+            p.p = s.com + turn * (p.p - s.com);
+            p.q = turn * p.q;
+        }
+    }));
+    // Before the chest folds there is nothing for the tilt to take away.
+    let more = (level.iter().zip(&tipped))
+        .skip(3)
+        .take(8)
+        .map(|(a, b)| b.chest.y - a.chest.y)
+        .fold(f64::MAX, f64::min);
+    println!("of {tip} rad the chest keeps {more:.3}");
+    assert!(
+        more > 0.8 * tip,
+        "the chest goes down the hill with the hips"
+    );
+}
+
+#[test]
+fn the_skier_braces_before_a_hard_landing() {
+    // The faster skier lands gently. Only the slower one comes down hard
+    // into the flat. The hands should already be up before contact.
+    let grips = |secs: f64, speed| {
+        let frames = aloft(&drop_from(
+            Body::default(),
+            4.905 * secs * secs,
+            speed,
+            |_, _| {},
+            |_, _, _| {},
+        ));
+        let last = frames.len() - 1;
+        [last - 8, last].map(|i| frames[i].hands)
+    };
+    let easy = grips(0.8, 34.);
+    let hard = grips(1.4, 15.);
+    for (ordinary, braced) in easy.into_iter().zip(hard) {
+        for (low, high) in ordinary.into_iter().zip(braced) {
+            assert!(high.y > low.y + 0.10, "normal {low:.3?}, hard {high:.3?}");
+            assert!(high.z > 0.30, "grip in front: {high:.3?}");
+        }
+    }
+}
+
 /// Playtest, 2026-12-24: "getting airborne feels goofy". One stiff pose hung in the
 /// picture for seconds, the same for a hop and for a cliff.
 #[test]
@@ -320,6 +369,15 @@ const GRABS: [Grab; 4] = [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDrive
 
 /// How far the hands are from where they should hold a ski, at each time of a flight.
 fn reached(grab: Grab, secs: f64, stick: f64) -> Vec<(f64, [f64; 2])> {
+    reach_with(grab, secs, stick, |_| None)
+}
+
+fn reach_with(
+    grab: Grab,
+    secs: f64,
+    stick: f64,
+    hand: impl Fn(f64) -> Option<GrabHand>,
+) -> Vec<(f64, [f64; 2])> {
     let grabs = CharacterTuning::default().flight.grabs;
     let (pose, left) = match grab {
         Grab::Safety => (grabs.safety, [true, false]),
@@ -331,6 +389,7 @@ fn reached(grab: Grab, secs: f64, stick: f64) -> Vec<(f64, [f64; 2])> {
     let asked = |t: f64, s: &mut Snapshot| {
         s.control.stick = stick;
         grabbed(s, Some(grab), t, secs);
+        s.trick.hand = hand(t);
     };
     let mut all = vec![];
     drop_from(
@@ -402,6 +461,105 @@ fn the_glove_stays_on_the_short_tail_at_different_heights() {
         );
         assert!(held >= 50);
         assert!(far < 0.11, "height {height} hand to tail {far} m");
+    }
+}
+
+#[test]
+fn a_short_safety_brings_the_edge_to_either_glove() {
+    for (stick, side) in [(1., 1), (-1., 0)] {
+        let all = reached(Grab::Safety, 2.5, stick);
+        // The stick goes down 200 ms into the flight. A brief hold
+        // needs several frames of contact before the hand opens.
+        let held: Vec<_> = all
+            .iter()
+            .filter(|(t, _)| (0.45..=0.50).contains(t))
+            .collect();
+        assert!(held.len() >= 3);
+        for (time, gap) in held {
+            assert!(gap[side] < 0.075, "hand {side} at {time:.3}, {gap:.3?} m");
+        }
+    }
+}
+
+#[test]
+fn rolling_a_safety_turns_both_skis_and_keeps_the_grabbing_hand() {
+    for (stick, hand) in [(-1., 0), (1., 1)] {
+        let jump = |side: f64| {
+            aloft(&fall(2.5, |t, s| {
+                s.control.stick = stick;
+                grabbed(s, Some(Grab::Safety), t, 2.5);
+                if s.trick.grab.is_some() {
+                    s.control.draw = 1.;
+                    if (0.55..1.35).contains(&t) {
+                        s.control.side = side;
+                        s.control.draw = 0.6;
+                    }
+                }
+            }))
+        };
+        let plain = jump(0.);
+        let held = at(&plain, 0.4);
+        assert_eq!(at(&jump(0.55), 0.4).skis, held.skis);
+        for side in [-0.8, 0.8] {
+            let frames = jump(side);
+            let pose = at(&frames, 0.4);
+            for i in 0..2 {
+                assert!(side * (pose.skis[i][0] - held.skis[i][0]) < -0.16);
+            }
+            assert!(side * (pose.chest.x - held.chest.x) > 0.02);
+            let lead = |f: &Frame| f.boots[0].z - f.boots[1].z;
+            assert!(side * (lead(pose) - lead(held)) > 0.06);
+            assert!(pose.boots[0].distance(pose.boots[1]) > 0.24);
+            assert!(pose.hands[hand].distance(pose.boots[hand]) < 0.40);
+            assert!(pose.hands[1 - hand].distance(pose.boots[1 - hand]) > 0.60);
+            // The thumb can roll back down without letting go.
+            for fraction in [0.75, 0.99] {
+                let (a, b) = (at(&frames, fraction), at(&plain, fraction));
+                assert!((a.skis[0][0] - b.skis[0][0]).abs() < 0.02);
+                assert!((lead(a) - lead(b)).abs() < 0.015);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_safety_held_to_the_snow_unwinds_before_touchdown() {
+    let last = |side| {
+        let flight = fall(1.8, |t, s| {
+            // Keep the glove on the ski through the last airborne frame.
+            grabbed(s, Some(Grab::Safety), t, 2.3);
+            s.control.stick = -1.;
+            s.control.draw = f64::from(t < 0.6);
+            if t >= 0.6 {
+                s.control.side = side;
+            }
+        });
+        *aloft(&flight).last().unwrap()
+    };
+    let plain = last(0.);
+    for side in [-1., 1.] {
+        let rolled = last(side);
+        assert!((rolled.chest.x - plain.chest.x).abs() < 0.02);
+        assert!((rolled.skis[1][0] - plain.skis[1][0]).abs() < 0.02);
+    }
+}
+
+#[test]
+fn a_tucked_spinning_flip_staggers_the_skis_without_a_grab() {
+    for spin in [-3.8, 3.8] {
+        let frames = fall(3., |t, s| {
+            s.trick.on = true;
+            s.trick.rate = [spin, -3.9];
+            s.trick.turned = [spin * t, -3.9 * t];
+            s.trick.tuck = 0.8;
+        });
+        let flight = aloft(&frames);
+        let mid = at(&flight, 0.5);
+        let lead = (mid.boots[0] - mid.boots[1]) * spin.signum();
+        // When the boot cuff limits the bend, part of the lift goes
+        // into fore-aft separation. Measure along that diagonal.
+        assert!(lead.y - lead.z > 0.10, "{spin} {lead:.3?}");
+        assert!(mid.hands[0].distance(mid.hands[1]) > 0.55);
     }
 }
 
@@ -664,7 +822,73 @@ fn poles_lie_still_in_a_jump_with_go_held() {
     }
 }
 
+/// The hands go round with the chest, and one of them ends up before the middle of the hips.
+#[test]
+fn a_pole_does_not_hang_between_the_legs_when_the_chest_is_wound_up() {
+    for sign in [-1., 1.] {
+        let wound = |t: f64, s: &mut Snapshot| {
+            let yaw = sign * (t / 0.15).clamp(0., 1.);
+            s.upper.q = s.pelvis.q * DQuat::from_rotation_y(yaw);
+        };
+        // The pole of the hand that comes to the middle.
+        let side = usize::from(sign > 0.);
+        let (hand, pole) = [(Bone::HandL, Bone::PoleL), (Bone::HandR, Bone::PoleR)][side];
+        let own = [1., -1.][side];
+        let mut least = f64::MAX;
+        let mut most: f64 = 0.;
+        let mut began = None;
+        drop_from(Body::default(), 4., 20., wound, |s, anim, pose| {
+            if s.mode != SkierMode::Airborne {
+                return;
+            }
+            let since = s.time - *began.get_or_insert(s.time);
+            let skel = anim.skeleton();
+            let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+            let hips = skel.world_bone_rotation(Bone::Pelvis, &pose.bones);
+            let tip =
+                at(pole) - skel.world_bone_rotation(pole, &pose.bones) * DVec3::Y * skel.pole_len;
+            let seen = |p: DVec3| own * (hips.conjugate() * (p - at(Bone::Pelvis))).x;
+            if since > 0.35 {
+                least = least.min(seen(tip));
+                most = most.max(seen(at(hand)));
+            }
+        });
+        assert!(most < 0.2, "the hand stayed {most:.2} m out");
+        assert!(least > 0.35, "basket {least:.2} m from the middle");
+    }
+}
+
 /// A ski boot lets the shin lean forward a little and hardly to the side.
+#[test]
+fn a_sideways_shin_does_not_whip_the_ski_across_the_body() {
+    use super::joints::follow_shin;
+    let limit = CharacterTuning::default().flight.ankle[0];
+    for side in [-1., 1.] {
+        let before = DVec3::new(side * 0.77, -0.636, -0.006).normalize();
+        let after = DVec3::new(side * 0.744, -0.668, 0.012).normalize();
+        let boot = DQuat::from_rotation_y(side * 0.7);
+        for free in [0., 0.4, 0.994, 1.] {
+            let a = follow_shin(boot, before, limit, free);
+            let b = follow_shin(boot, after, limit, free);
+            assert!(a.angle_between(b) < 0.06);
+            if free == 0. {
+                assert_eq!(a, boot);
+            } else if free == 1. {
+                assert!((b.conjugate() * (boot * after)).y > 0.9);
+            }
+        }
+    }
+    let inverted = |x| {
+        follow_shin(
+            DQuat::IDENTITY,
+            DVec3::new(x, -1., 0.).normalize(),
+            limit,
+            1.,
+        )
+    };
+    assert!(inverted(0.0001).angle_between(inverted(-0.0001)) < 0.001);
+}
+
 #[test]
 fn ankles_stay_in_their_boots() {
     let mut most = [
@@ -709,6 +933,50 @@ fn ankles_stay_in_their_boots() {
     {
         println!("ankle {what} {a:.0} degrees at {place}");
         assert!(a.abs() < *limit, "ankle {what} {a:.0} degrees at {place}");
+    }
+}
+
+#[test]
+fn arms_settle_after_a_spin_with_time_left_in_the_air() {
+    for side in [-1., 1.] {
+        let mut sampled = 0;
+        let mut highest = f64::NEG_INFINITY;
+        let mut forward = f64::INFINITY;
+        drop_from(
+            Body::default(),
+            4.905 * 12. * 12.,
+            30.,
+            |t, s| {
+                let rate = if t < 2. { std::f64::consts::PI } else { 0.025 };
+                s.trick.on = true;
+                s.trick.rate[0] = side * rate;
+                s.trick.turned[0] =
+                    side * (std::f64::consts::PI * t.min(2.) + 0.025 * (t - 2.).max(0.));
+                s.trick.tuck = if t < 2. { 0.55 } else { 0. };
+            },
+            |s, anim, pose| {
+                if !(3.0..10.).contains(&(s.time - 1.)) {
+                    return;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                let chest = sk.world_bone_rotation(Bone::Spine3, &pose.bones);
+                for (shoulder, hand) in [
+                    (Bone::UpperArmL, Bone::HandL),
+                    (Bone::UpperArmR, Bone::HandR),
+                ] {
+                    let delta = chest.conjugate() * (at(hand) - at(shoulder));
+                    highest = highest.max(delta.y);
+                    forward = forward.min(delta.z);
+                    sampled += 1;
+                }
+            },
+        );
+        assert!(sampled >= 800);
+        assert!(
+            highest < 0.02 && forward > 0.08,
+            "side {side}, high {highest:.3}, ahead {forward:.3}"
+        );
     }
 }
 
@@ -846,4 +1114,35 @@ fn flight_log() {
             v.frozen
         );
     }
+}
+
+#[test]
+fn bumpers_reach_and_release_with_either_hand() {
+    for grab in GRABS {
+        for (index, hand) in [GrabHand::Left, GrabHand::Right].into_iter().enumerate() {
+            let frames = reach_with(grab, 2.5, 0., |_| Some(hand));
+            let gap = |t| frames.iter().find(|a| a.0 >= t).unwrap().1[index];
+            let distances = [0.22, 0.75, 0.9, 1.3, 1.9, 2.45].map(gap);
+            println!("{grab:?} {hand:?} {distances:.3?}");
+            assert!(distances[0] > 0.15 && distances[5] > 0.2);
+            assert!(
+                distances[1..5].iter().all(|&d| d < 0.075),
+                "{grab:?} {hand:?} {distances:.3?}"
+            );
+        }
+    }
+    let frames = reach_with(Grab::Safety, 3., 0., |t| {
+        Some(if t < 1.1 {
+            GrabHand::Left
+        } else {
+            GrabHand::Right
+        })
+    });
+    let gap = |t| frames.iter().find(|a| a.0 >= t).unwrap().1;
+    assert!(gap(1.)[0] < 0.075 && gap(1.9)[1] < 0.075);
+    assert!(
+        frames
+            .iter()
+            .any(|(t, d)| (1.1..1.8).contains(t) && d[0] > 0.15 && d[1] > 0.15)
+    );
 }

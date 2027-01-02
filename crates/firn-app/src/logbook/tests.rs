@@ -263,6 +263,8 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     draw(&mut next, &mut game, vec![paste], Default::default());
     next.shutdown();
     next.shutdown();
+    // Quitting passes on what the player saved, not the draft still open.
+    assert_eq!(next.noted.len(), 1);
     let saved = fs::read_to_string(notes).unwrap();
     assert!(saved.contains("retry me"));
     assert_eq!(saved.matches(draft).count(), 1, "{saved}");
@@ -290,14 +292,14 @@ fn privacy() {
     book.begin_note(&mut game, [1280, 720], None);
     assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
     assert_eq!(game.controller_name(), Some("Controller"));
-    game.settings.ski_controls = crate::settings::SkiControls::TriggerTurns;
+    game.settings.controls.ski_controls = crate::settings::SkiControls::Advanced;
     book.watch(&game, true);
     book.shutdown();
     let mut sessions = fs::read_dir(root.join("sessions")).unwrap();
     let file = sessions.next().unwrap().unwrap();
     let text = fs::read_to_string(file.path()).unwrap();
     assert!(text.contains("key=ski_controls value=Classic"));
-    assert!(text.contains("key=ski_controls value=TriggerTurns prev=Classic"));
+    assert!(text.contains("key=ski_controls value=Advanced prev=Classic"));
     assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
     assert_eq!(
         format::private_text(
@@ -305,6 +307,22 @@ fn privacy() {
         ),
         "~/w ~/x [private] [private] [private] [private] [private] "
     );
+    for (typed, kept) in [
+        (r"C:\Users\John Smith\Desktop\x.png", r"~\Desktop\x.png"),
+        (r"see c:\users\john\x, then stop", r"see ~\x, then stop"),
+        ("D:/Users/john/x", "~/x"),
+        (r"on \\host\Users\john\x", r"on ~\x"),
+        (
+            r"c:\users\bob then it froze at the lip and again at 10:30",
+            "~ then it froze at the lip and again at 10:30",
+        ),
+        (
+            "/Users/alice near ice and/or snow",
+            "~ near ice and/or snow",
+        ),
+    ] {
+        assert_eq!(format::private_text(typed), kept);
+    }
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -337,7 +355,6 @@ fn offscreen_errors_are_fatal() {
     assert!(crate::capture::try_read_pixels(&gpu, &tex, tex.size(), || true).is_err());
 }
 
-#[cfg(feature = "rhythm")]
 #[test]
 fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
     let (root, mut game, mut book) = trial("ridge-note");
@@ -374,6 +391,71 @@ fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
         assert!(mountain.contains("run=previous.csv tick="));
         assert!(!mountain.contains("ridge_tick="));
         game.note_open = false;
+    }
+    book.shutdown();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_replay_note_marks_the_visible_time_and_lens_not_the_last_live_frame() {
+    let (root, mut game, mut book) = trial("replay-note");
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..90 {
+        game.step_frame(
+            1. / 60.,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+    }
+    let live = game.last_snapshot.tick;
+    game.apply_command(UiCommand::EnterReplay);
+    let start = game.replay.player.as_ref().unwrap().clip().start_time();
+    game.apply_command(UiCommand::ReplayScrub(start + 0.375));
+    let mut controls = test_controls(Default::default());
+    let size = [1280, 720];
+    for mode in ["Director", "FreeOrbit"] {
+        if mode == "FreeOrbit" {
+            game.apply_command(UiCommand::ReplayToggleOrbit);
+        }
+        let tick = game.last_snapshot.tick;
+        assert!(tick < live);
+        let eye = game.view().eye;
+        controls.key_event(KeyF, true);
+        let mut actions = controls.poll_frame(0.016, Default::default()).2;
+        book.input(&mut game, &controls, &mut actions, size, None);
+        assert!(game.note_open);
+        let line = book
+            .note
+            .take()
+            .unwrap()
+            .line("test", "unbundled", "current.csv", "");
+        assert!(
+            line.contains(&format!("run=current.csv tick={tick} ")),
+            "{line}"
+        );
+        assert!(line.contains(&format!("camera={mode} ")), "{line}");
+        assert!(line.contains("replay_s=0.375 "), "{line}");
+        assert!(line.contains(&format!("eye={:.3},{:.3},{:.3}", eye.x, eye.y, eye.z)));
+        assert_eq!(
+            game.replay.player.as_ref().unwrap().replay_time(),
+            start + 0.375
+        );
+        game.note_open = false;
+        let ridge = game.last_snapshot.clone();
+        book.begin_note(&mut game, size, Some((&ridge, 0.25)));
+        let line = book
+            .note
+            .take()
+            .unwrap()
+            .line("test", "unbundled", "previous.csv", "");
+        assert!(line.contains("run=none tick=none"), "{line}");
+        assert!(line.contains("music_s=0.250 "), "{line}");
+        assert!(line.contains("replay_s=0.375 "), "{line}");
+        assert!(line.contains(&format!("camera={mode} ")), "{line}");
+        game.note_open = false;
+        controls.key_event(KeyF, false);
+        controls.poll_frame(0.016, Default::default());
     }
     book.shutdown();
     fs::remove_dir_all(root).unwrap();
@@ -451,9 +533,9 @@ fn tape_feedback_cannot_claim_the_live_run() {
     assert!(game.ride.is_playing_back());
     runs.frame(&game, |_| glam::DVec3::ZERO);
     book.watch_run(&game, &runs);
-    game.settings.ski_controls = crate::settings::SkiControls::TriggerTurns;
+    game.settings.controls.ski_controls = crate::settings::SkiControls::Advanced;
     book.begin_note(&mut game, [1280, 720], None);
-    game.settings.ski_controls = crate::settings::SkiControls::Classic;
+    game.settings.controls.ski_controls = crate::settings::SkiControls::Classic;
     book.save_note(false);
     book.shutdown();
     drop(runs);
@@ -461,7 +543,7 @@ fn tape_feedback_cannot_claim_the_live_run() {
     let linked = root.join(format!("marks/runs/run-{stamp}.csv")).exists();
     fs::remove_dir_all(root).unwrap();
     assert!(text.contains("run=none tick=none") && !linked, "{text}");
-    assert!(text.contains("ski_controls=TriggerTurns"), "{text}");
+    assert!(text.contains("ski_controls=Advanced"), "{text}");
     assert!(text.contains("commit="), "{text}");
 }
 
@@ -477,15 +559,15 @@ fn notes_keep_the_actual_layout_and_only_reference_available_runs() {
     fs::write(runs.join("run-9.csv"), "tick,frame_ms\n2,8\n").unwrap();
     fs::create_dir_all(root.join("marks/runs/run-9.csv")).unwrap();
     for (stamp, layout) in [
-        (7, SkiControls::TwoFeet),
+        (7, SkiControls::Advanced),
         (7, SkiControls::Classic),
-        (8, SkiControls::TriggerTurns),
+        (8, SkiControls::Advanced),
         (9, SkiControls::Classic),
     ] {
         book.sink.send(Msg::Run(0, Some(stamp), String::new()));
-        game.settings.ski_controls = layout;
+        game.settings.controls.ski_controls = layout;
         book.begin_note(&mut game, [1280, 720], None);
-        game.settings.ski_controls = SkiControls::Classic;
+        game.settings.controls.ski_controls = SkiControls::Classic;
         book.save_note(false);
         game.note_open = false;
     }
@@ -518,7 +600,7 @@ fn notes_keep_the_actual_layout_and_only_reference_available_runs() {
     assert!(lines[3].contains("run=run-9.csv "), "{text}");
     for (line, layout) in lines
         .iter()
-        .zip(["TwoFeet", "Classic", "TriggerTurns", "Classic"])
+        .zip(["Advanced", "Classic", "Advanced", "Classic"])
     {
         assert!(line.contains(commit) && session.contains(line), "{line}");
         assert!(line.contains(&format!("ski_controls={layout} ")), "{line}");
@@ -540,7 +622,7 @@ fn finishing_a_tape_does_not_link_the_tail_of_the_recording() {
 }
 
 fn check_tape_exit(paused: bool) {
-    let (root, mut game, mut book) = trial("tape-exit");
+    let (root, mut game, mut book) = trial(if paused { "tape-stop" } else { "tape-end" });
     let mut runs = crate::runlog::RunLog::new(root.join("runs"));
     game.apply_command(UiCommand::DropTestHill);
     game.start_recording().unwrap();
@@ -576,15 +658,9 @@ fn check_tape_exit(paused: bool) {
         // Stop Play is applied by the tuning panel before watch_run.
         game.end_input_session();
     } else {
-        // The last playback frame reaches the CSV, but the first 40 ticks did not.
-        let stamp = runs.recording(game.ride.start().0).unwrap();
-        runs.flush();
-        let csv = fs::read_to_string(root.join(format!("runs/run-{stamp}.csv"))).unwrap();
+        // The tape ended in this frame. Its last ten ticks cannot start a new run.
         assert_eq!(game.last_snapshot.tick, 50);
-        assert_eq!(
-            crate::runlog::Run::parse(&csv).unwrap().tape().inputs.len(),
-            10
-        );
+        assert!(runs.recording(game.ride.start().0).is_none());
     }
     assert!(!game.ride.is_playing_back());
     book.watch_run(&game, &runs);
@@ -602,13 +678,24 @@ fn check_tape_exit(paused: bool) {
     book.sink.flush();
     // Isolate the next recording even if the clock has not advanced a millisecond.
     drop(runs);
-    fs::rename(root.join("runs"), root.join("previous")).unwrap();
-    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
     if paused {
-        game.apply_command(UiCommand::DropTestHill);
+        fs::rename(root.join("runs"), root.join("previous")).unwrap();
     } else {
-        game.start_recording().unwrap();
+        assert!(!root.join("runs").exists());
     }
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    // Record starts at the tape position. Keeping that private through the
+    // recording protects the tape tail even when the previous CSV is gone.
+    game.start_recording().unwrap();
+    step(&mut game, 0.02, false);
+    frame(&mut book, &mut runs, &game);
+    assert!(game.ride.is_recording());
+    assert!(game.ride.began_with_playback());
+    assert!(runs.recording(game.ride.start().0).is_none());
+    mark(&mut book, &mut game);
+    game.end_input_session();
+    game.apply_command(UiCommand::DropTestHill);
+    assert!(!game.ride.began_with_playback());
     step(&mut game, 0.02, false);
     frame(&mut book, &mut runs, &game);
     let stamp = runs.recording(game.ride.start().0).unwrap();
@@ -618,13 +705,14 @@ fn check_tape_exit(paused: bool) {
     let notes = fs::read_to_string(root.join("notes.log")).unwrap();
     fs::remove_dir_all(root).unwrap();
     let lines: Vec<_> = notes.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert!(lines[0].contains("run=none tick=none"), "{}", lines[0]);
-    assert!(lines[1].contains("run=none tick=none"), "{}", lines[1]);
+    assert_eq!(lines.len(), 4);
+    for line in &lines[..3] {
+        assert!(line.contains("run=none tick=none"), "{line}");
+    }
     assert!(
-        lines[2].contains(&format!("run=run-{stamp}.csv tick=20 ")),
+        lines[3].contains(&format!("run=run-{stamp}.csv tick=20 ")),
         "{}",
-        lines[2]
+        lines[3]
     );
 }
 
@@ -710,4 +798,153 @@ fn lobby_feedback_scrubs_pasted_codes_and_endpoints_from_note_text() {
     let code = "a2B3CdfF".repeat(4);
     let text = format!("invite=({code}) LAN:192.0.2.77:5555. near ice");
     assert_eq!(format::private_text(&text), "[private] [private] near ice");
+}
+
+/// The Quit question and the feedback box, drawn one over the other as in a window.
+#[test]
+fn feedback_lies_over_quit_and_each_closes_alone() {
+    use crate::{controls::InputDevice, game::Confirm, ui::screens::draw_screen};
+    use egui::{Event, Key, Rect, Shape, pos2, vec2};
+    let (root, mut game, mut book) = trial("over-quit");
+    let (ctx, theme) = (egui::Context::default(), UiTheme::default());
+    let screen = Rect::from_min_size(pos2(0., 0.), vec2(1280., 720.));
+    // Everything painted, bottom to top: the words with their place, and solid cards without.
+    let draw = |book: &mut Logbook, game: &mut GameSession, events: Vec<Event>, pad| {
+        let mut command = UiCommand::None;
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_pass(raw, |ctx| {
+            command = draw_screen(ctx, &theme, game, InputDevice::KeyboardMouse, 1.);
+            book.show(ctx, &theme, game, InputDevice::KeyboardMouse, pad, None);
+        });
+        output.textures_delta.clear();
+        game.apply_command(command);
+        let mut painted = vec![];
+        for shape in output.shapes {
+            match shape.shape {
+                Shape::Text(t) => painted.push((
+                    t.galley.text().to_owned(),
+                    Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                Shape::Rect(r) if r.fill == theme.panel_solid() && r.rect.width() > 400. => {
+                    painted.push((String::new(), r.rect));
+                }
+                _ => {}
+            }
+        }
+        painted
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let click = |book: &mut Logbook, game: &mut GameSession, pos| {
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let events = vec![Event::PointerMoved(pos), button];
+            draw(book, game, events, Default::default());
+        }
+    };
+    let last = |painted: &[(String, Rect)], word: &str| {
+        (painted.iter().rposition(|(t, _)| t == word))
+            .unwrap_or_else(|| panic!("{word} is not drawn: {painted:?}"))
+    };
+    let size = [1280, 720];
+    let title = Confirm::Quit.prompt(&game).0;
+    for round in 0..4 {
+        game.confirm = Some(Confirm::Quit);
+        for _ in 0..3 {
+            draw(&mut book, &mut game, vec![], Default::default());
+        }
+        book.begin_note(&mut game, size, None);
+        for _ in 0..3 {
+            draw(&mut book, &mut game, vec![], Default::default());
+        }
+        let typed = vec![Event::Text("hi".into())];
+        draw(&mut book, &mut game, typed, Default::default());
+        let painted = draw(&mut book, &mut game, vec![], Default::default());
+        let card = last(&painted, "");
+        assert!(
+            last(&painted, title) < card && card < last(&painted, "Feedback"),
+            "round {round}: the card of the feedback box does not cover Quit: {painted:?}"
+        );
+        assert!(card < last(&painted, "hi"));
+        // The buttons of Quit end lower than the box and do not hear a click there.
+        for x in (400..900).step_by(50) {
+            click(&mut book, &mut game, pos2(x as f32, 430.));
+        }
+        assert!(game.note_open && game.confirm.is_some());
+        match round {
+            0 => drop(draw(
+                &mut book,
+                &mut game,
+                vec![key(Key::Escape)],
+                Default::default(),
+            )),
+            1 => drop(draw(
+                &mut book,
+                &mut game,
+                vec![key(Key::Enter)],
+                Default::default(),
+            )),
+            2 => {
+                let back = MenuActions {
+                    back: true,
+                    ..Default::default()
+                };
+                drop(draw(&mut book, &mut game, vec![], back));
+            }
+            _ => {
+                let at = painted[last(&painted, "Save")].1.center();
+                click(&mut book, &mut game, at);
+            }
+        }
+        assert!(!game.note_open && !game.quit_requested, "round {round}");
+        assert_eq!(game.confirm, Some(Confirm::Quit), "round {round}");
+        // The question still answers, to the mouse and to the keys.
+        draw(&mut book, &mut game, vec![], Default::default());
+        let painted = draw(&mut book, &mut game, vec![], Default::default());
+        if round % 2 == 0 {
+            // The bar at the foot of the screen says it once more.
+            let button = (painted.iter().skip(last(&painted, title)))
+                .find(|(t, _)| t == "Cancel")
+                .unwrap();
+            click(&mut book, &mut game, button.1.center());
+        } else {
+            let back = MenuActions {
+                back: true,
+                ..Default::default()
+            };
+            game.step_frame(0.02, InputFrame::default(), Default::default(), back);
+        }
+        assert_eq!(
+            (game.confirm, game.quit_requested),
+            (None, false),
+            "round {round}"
+        );
+    }
+    // The other way round: the box takes every key, so Quit cannot open behind it.
+    book.begin_note(&mut game, size, None);
+    let mut actions = MenuActions {
+        confirm: true,
+        back: true,
+        ..Default::default()
+    };
+    let mut controls = test_controls(Default::default());
+    controls.key_event(Enter, true);
+    book.input(&mut game, &controls, &mut actions, size, None);
+    assert_eq!(actions, MenuActions::default());
+    drop(book);
+    fs::remove_dir_all(root).unwrap();
 }

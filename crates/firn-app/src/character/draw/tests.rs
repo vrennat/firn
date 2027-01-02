@@ -25,6 +25,7 @@ fn contact_snow_and_the_bones_after_it_match_the_shader() {
     assert_eq!(*span as usize, size_of::<Skier>());
     for (name, offset) in [
         ("contactSnow", offset_of!(Skier, contact_snow)),
+        ("wet", offset_of!(Skier, wet)),
         ("bones", offset_of!(Skier, bones)),
     ] {
         let member = members

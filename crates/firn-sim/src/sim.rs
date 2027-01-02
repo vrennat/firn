@@ -1,10 +1,13 @@
 //! The whole simulation behind one small interface: input in, snapshot out.
 
+mod cause;
 mod contact;
 mod crossing;
+mod landing;
 
 use alloc::vec::Vec;
 
+pub use cause::FallCause;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +29,7 @@ use crate::weather::{Now, Outlook, WeatherPreset};
 pub const TICK: f64 = 1.0e-3;
 
 /// Choices made in the menus. All but `ski` may change during a run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Setup {
     pub ski: SkiPreset,
@@ -34,20 +37,32 @@ pub struct Setup {
     pub wind: DVec3,
     /// How hard it gusts, 0 to 1. See [`Air::gusts`].
     pub gusts: f64,
-    /// Seeds the crash motors, the gusts and the squalls. Nothing else is random.
+    /// Seeds the crash motors, rail balance, gusts and squalls.
     pub seed: u64,
     /// What the weather does during the run.
     pub sky: Outlook,
     /// Share of the branches left bare by the weather before the run.
     pub branch_loss: f32,
-    /// Before the run-in was widened, a diagonal approach hit the shoulder
-    /// of Siding harder. Both input recordings and run logs store this setup.
-    #[serde(default = "original_siding")]
-    pub original_siding: bool,
+    /// Moving equipment is solid. Replay must follow the recorded shift
+    /// even when the viewer has chosen a different light.
+    pub night_shift: bool,
+    /// Whether a backpack is worn, which a fall can land on.
+    pub pack: bool,
 }
 
-fn original_siding() -> bool {
-    true
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            ski: SkiPreset::default(),
+            wind: DVec3::ZERO,
+            gusts: 0.,
+            seed: 0,
+            sky: Outlook::default(),
+            branch_loss: 0.,
+            night_shift: false,
+            pack: false,
+        }
+    }
 }
 
 impl Setup {
@@ -70,7 +85,8 @@ impl Setup {
             seed: air.seed,
             sky: weather.sky,
             branch_loss: (1. - load) as f32,
-            original_siding: false,
+            night_shift: false,
+            pack: false,
         }
     }
 
@@ -114,6 +130,9 @@ pub struct FallTuning {
     /// Lowest pelvis and head heights above the level the skis ride at, m.
     pub hip_height: f64,
     pub head_height: f64,
+    /// Hips deeper than this under the snow, m, for this many seconds are a
+    /// fall at speed, however deep the skis ride.
+    pub hip_under: [f64; 2],
     /// Twist and forward-lean torque that opens a binding, N·m. Real ones open
     /// far sooner. Skis thrown across at 60 mph on rough ice see 300, and a hard
     /// stop is there to be used (Playtest, 2026-12-24).
@@ -195,6 +214,7 @@ impl Default for FallTuning {
         Self {
             hip_height: 0.16,
             head_height: 0.30,
+            hip_under: [0.05, 0.12],
             twist: 300.0,
             lean: 700.0,
             time: 0.03,
@@ -218,6 +238,30 @@ pub fn touch_load(s: &Skier, incoming: DVec3, speed: f64) -> f64 {
     // Above 27 m/s the same runout gives less time to turn the velocity into the
     // slope. From 31 m/s on that does not grow any more: a long steep landing holds.
     fmax(flight.hit(), felt) * clamp(incoming.length() / 27., 1., 1.15)
+}
+
+/// Change in velocity from another skier, m/s. Keep the same bounded
+/// impulse for the live tick and for a recording played without the peer.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bump(DVec3);
+
+impl Bump {
+    pub fn between_skiers(normal: DVec3, closing: f64) -> Option<Self> {
+        // Two equal masses with little bounce. Skis travelling alongside
+        // each other share no speed. Limit what one contact can impart.
+        if !closing.is_finite() || closing < 0.2 {
+            return None;
+        }
+        Some(Self(normal.try_normalize()? * (closing * 0.55).min(10.)))
+    }
+
+    pub fn opposite(self) -> Self {
+        Self(-self.0)
+    }
+
+    pub fn sound(self) -> bool {
+        (0.01..=100.000001).contains(&self.0.length_squared())
+    }
 }
 
 /// What one ski has reported to the renderer so far.
@@ -244,7 +288,10 @@ pub struct Sim {
     fall: Option<Ragdoll>,
     /// How the latest one began.
     start: Option<CrashStart>,
+    cause: Option<FallCause>,
     snapshot: Snapshot,
+    /// A heap of loose snow behind a finish.
+    pub heap: Option<crate::heap::Heap>,
     pin: Option<Spawn>,
     /// Selected run or lift exit, independent of pins and intermediate restarts.
     run_start: Spawn,
@@ -252,12 +299,12 @@ pub struct Sim {
     thrown: bool,
     /// Good places to restart, newest last.
     stable: [Spawn; 4],
-    /// Where the skier was last put down to start, east and south.
-    began: (f64, f64),
     /// Where the skier last was on their feet or in the air, before a fall.
     upright: DVec3,
     /// Seconds each binding has been overloaded in twist and in lean.
     strain: [f64; 2],
+    /// Seconds the hips have been under the snow.
+    under: f64,
     air: f64,
     held: f64,
     poling: Option<f64>,
@@ -299,14 +346,16 @@ impl Sim {
             solver,
             fall: None,
             start: None,
+            cause: None,
             snapshot: Snapshot::default(),
+            heap: None,
             pin: None,
             run_start: spawn,
             thrown: false,
             stable: [spawn; 4],
-            began: (spawn.x, spawn.z),
             upright: DVec3::ZERO,
             strain: [0.0; 2],
+            under: 0.0,
             air: 0.0,
             held: 0.0,
             poling: None,
@@ -336,6 +385,20 @@ impl Sim {
         self.pin = pin;
     }
 
+    /// A pin saves a bearing on the map. Placement projects its input
+    /// onto the snow, which would shorten just the downhill component.
+    /// Invert that projection so the skis keep the saved bearing.
+    pub fn pin_start(&self, terrain: &dyn Terrain) -> Option<Spawn> {
+        let pin = self.pin?;
+        let ground = terrain.surface(pin.x, pin.z);
+        let grade = DVec3::new(ground.dhdx, 0., ground.dhdz);
+        let bearing = pin.heading.with_y(0.);
+        Some(Spawn {
+            heading: (bearing + grade * grade.dot(bearing)).normalize_or(DVec3::Z),
+            ..pin
+        })
+    }
+
     /// Taking a lift changes which start a restart should return to.
     pub fn set_run_start(&mut self, spawn: Spawn) {
         self.run_start = spawn;
@@ -346,10 +409,20 @@ impl Sim {
         self.fall.as_ref()
     }
 
+    /// Seconds until a skier who fell into the water stands on the shore.
+    pub fn ashore_in(&self) -> Option<f64> {
+        self.fall.as_ref()?.left_in_water()
+    }
+
     /// How the crash in progress began. Falling from it again with
     /// [`Self::topple`] gives the same crash on the same snow.
     pub fn toppled(&self) -> Option<CrashStart> {
         self.start
+    }
+
+    /// Why the latest fall was called.
+    pub fn fall_cause(&self) -> Option<FallCause> {
+        self.cause
     }
 
     /// Lets the skier fall, wherever they were.
@@ -357,8 +430,7 @@ impl Sim {
         let s = &mut self.skier;
         (s.upper, s.pelvis, s.feet) = (start.upper, start.pelvis, start.feet);
         self.start = Some(*start);
-        self.fall =
-            Some(Ragdoll::equipped(start, &s.skis[0].shape).with_rail_seats(s.tune.rail_seats));
+        self.fall = Some(Ragdoll::equipped(start, &s.skis[0].shape).wearing(self.setup.pack));
     }
 
     /// Where the skier is now, as a place to come back to.
@@ -383,7 +455,6 @@ impl Sim {
     /// Starts again somewhere. Tracks, craters and flying snow stay.
     pub fn restart(&mut self, terrain: &dyn Terrain, spawn: Spawn) {
         self.stable = [spawn; 4];
-        self.began = (spawn.x, spawn.z);
         self.stand(terrain, spawn);
         self.publish(terrain);
         self.snapshot.events.push(SimEvent::Restart);
@@ -475,7 +546,7 @@ impl Sim {
             seed: self.setup.seed ^ self.snapshot.tick,
         };
         self.start = Some(start);
-        Ragdoll::leaving(&start, &s.skis).with_rail_seats(s.tune.rail_seats)
+        Ragdoll::leaving(&start, &s.skis).wearing(self.setup.pack)
     }
 
     /// Fresh snow everywhere.
@@ -502,6 +573,7 @@ impl Sim {
         self.start = None;
         self.thrown = false;
         self.strain = [0.0; 2];
+        self.under = 0.0;
         self.air = 0.0;
         self.held = 0.0;
         self.poling = None;
@@ -516,6 +588,16 @@ impl Sim {
 
     /// Advances one millisecond.
     pub fn step(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
+        self.step_with_bump(terrain, input, None);
+    }
+
+    /// As `step`, with at most one body contact at this tick.
+    pub fn step_with_bump(
+        &mut self,
+        terrain: &dyn Terrain,
+        input: &InputFrame,
+        bump: Option<Bump>,
+    ) {
         self.snapshot.events.clear();
         self.struck_tree = None;
         self.snapshot.tick += 1;
@@ -540,7 +622,7 @@ impl Sim {
                 self.held = self.falls.hold;
             }
             if before < self.falls.hold && self.held >= self.falls.hold {
-                let to = self.pin.unwrap_or_else(|| {
+                let to = self.pin_start(terrain).unwrap_or_else(|| {
                     if input.buttons.has(Buttons::RUN_START) {
                         return self.run_start;
                     }
@@ -551,7 +633,7 @@ impl Sim {
                         (self.stable[0], self.upright)
                     };
                     terrain
-                        .again(at.x, at.z, self.began)
+                        .again(at.x, at.z)
                         .unwrap_or_else(|| crate::way::clear(terrain, last))
                 });
                 self.restart(terrain, to);
@@ -568,6 +650,7 @@ impl Sim {
             if pressed(Buttons::POLE_PUSH, old) {
                 fall.ask();
             }
+            fall.heap = self.heap;
             let events = &mut self.snapshot.events;
             fall.step_at(
                 terrain,
@@ -582,20 +665,46 @@ impl Sim {
             for mark in fall.marks() {
                 self.marks.push(mark);
             }
-            self.get_up(terrain);
+            if !self.leave_water(terrain) {
+                self.get_up(terrain);
+            }
         } else {
             if pressed(Buttons::SWITCH, old) {
                 self.skier.begin_pivot(input.steer());
             }
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.tiles.sluff.drag(&mut self.skier);
-            self.ski(terrain, input);
+            self.ski(terrain, input, bump);
         }
         let wind = self.wind(terrain);
         self.spray.step(terrain, &mut self.tiles, wind, TICK);
         self.publish(terrain);
         self.tiles
             .advance_sluff(terrain, &self.snapshot, &mut self.marks);
+    }
+
+    /// Sets a skier who fell into the water on the shore once it is time. True while
+    /// they are in the water, where nobody gets up.
+    fn leave_water(&mut self, terrain: &dyn Terrain) -> bool {
+        let Some(fall) = self.fall.as_ref().filter(|f| f.in_water().is_some()) else {
+            return false;
+        };
+        if let Some(basin) = fall.ashore() {
+            let at = fall.bodies()[0].pose.p;
+            let far = |s: &Spawn| (s.x - at.x) * (s.x - at.x) + (s.z - at.z) * (s.z - at.z);
+            let to = terrain
+                .shore(basin)
+                .iter()
+                .copied()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .or_else(|| {
+                    let dry = |s: &&Spawn| terrain.water(s.x, s.z).is_none();
+                    self.stable.iter().rev().find(dry).copied()
+                })
+                .unwrap_or(self.run_start);
+            self.restart(terrain, Spawn { speed: 0., ..to });
+        }
+        true
     }
 
     /// Lets the fallen skier rise when they can, and ski on from there.
@@ -664,7 +773,7 @@ impl Sim {
         }
         let c = &s.control;
         let sink = 0.5 * s.skis.iter().map(|k| k.report.depth_mid).sum::<f64>();
-        let edge = fabs(c.edge);
+        let edge = fabs(c.edge());
         // The legs push as well where the snow bears a ski, nobody turns and the hill is
         // neither so steep that it does the work nor too steep to climb like that.
         let k = &t.skate;
@@ -683,7 +792,7 @@ impl Sim {
         self.outrun = speed > last || self.outrun && wanted && speed > again;
         // Nobody reaches forward with both poles in the middle of a fast turn, or from
         // one to the next.
-        let turning = fmax(edge / k.edge[1], fabs(c.turn) / 0.5) > 1.0 && speed > t.turning;
+        let turning = fmax(edge / k.edge[1], fabs(c.turn()) / 0.5) > 1.0 && speed > t.turning;
         let able = !occupied && !self.outrun && !turning && self.air < 0.05 && input.slow() < 0.5;
         // Out of a tuck one stands up before the poles go in.
         let starts = wanted && able && (!backwards || skates > 0.15);
@@ -745,7 +854,7 @@ impl Sim {
         (self.setup.air()).over(terrain, self.snapshot.com, self.snapshot.time)
     }
 
-    fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
+    fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame, bump: Option<Bump>) {
         let [l, r] = &self.skier.feet;
         self.crossing
             .advance((l.pose.p + r.pose.p) * 0.5, &self.tiles);
@@ -760,14 +869,40 @@ impl Sim {
             wind,
         };
         self.skier.step(input, &mut scene, TICK);
+        if matches!(self.skier.grind.moment, Some(Moment::On { .. })) {
+            self.skier
+                .grind
+                .land_balance(self.setup.seed ^ self.snapshot.tick);
+        }
         for i in 0..2 {
             self.mark(terrain, i);
         }
-        self.notice(terrain);
+        let mut knocked_down = false;
+        if let Some(hit) = bump.filter(|hit| hit.sound()) {
+            let speed = hit.0.length();
+            self.snapshot.events.push(SimEvent::BodyImpact {
+                position: self.skier.upper.pose.p,
+                speed,
+            });
+            contact::shove(&mut self.skier, hit.0);
+            // A skier yields more than a fixed post. A hard hit still
+            // cuts a trick and enters the usual binding and fall path.
+            knocked_down = speed > 2. * self.falls.bump;
+        }
+        let mut dug_in = false;
+        if let Some(heap) = self.heap {
+            let s = &mut self.skier;
+            let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
+            let ground = terrain.height(feet.x, feet.z);
+            let (slows, over) = heap.wade(feet, ground, s.velocity(), TICK);
+            dug_in = over;
+            contact::shove(s, slows);
+        }
+        self.notice(terrain, knocked_down, dug_in);
     }
 
     /// Raises events and decides whether the skier has fallen.
-    fn notice(&mut self, terrain: &dyn Terrain) {
+    fn notice(&mut self, terrain: &dyn Terrain, knocked_down: bool, dug_in: bool) {
         let s = &self.skier;
         let events = &mut self.snapshot.events;
         let touching = s.skis.iter().any(|k| k.report.load > 20.0) || s.grind.touching();
@@ -831,7 +966,7 @@ impl Sim {
                 self.cracking[i] = fmax(self.cracking[i] - TICK, 0.0);
             }
         }
-        let edge = s.control.edge;
+        let edge = s.control.edge();
         if fabs(edge) > 0.06 {
             let right = edge > 0.0;
             if self.turning_right.is_some_and(|r| r != right) {
@@ -883,18 +1018,46 @@ impl Sim {
                 && (a - b).reject_from(n).length() > 1.30 * reach
         };
         let folded = (s.grind.lost() || s.tricks.landing()) && folded_landing(s, n);
-        let mut fell = slammed
-            || split
-            || folded
-            || attached != [true; 2]
-            || above(s.pelvis.pose.p) + sunk < self.falls.hip_height
-            || above(head) + 0.5 * sunk < self.falls.head_height
-            || s.control.sense.lean.abs() > 1.35
-            || s.grind.blow > s.grind.tune.trip;
+        // In a steep, deep turn the skis can sink further than the legs are
+        // long. A brush of the hips passes, but nobody ploughs along on them.
+        // Slow skiers can still stand up out of it.
+        let hips = above(s.pelvis.pose.p);
+        self.under = if hips < -self.falls.hip_under[0] && v.length() > 8.0 {
+            self.under + TICK
+        } else {
+            0.0
+        };
+        let hips = hips + sunk < self.falls.hip_height || self.under > self.falls.hip_under[1];
+        let head = above(head) + 0.5 * sunk < self.falls.head_height;
+        let lean = s.control.sense.lean.abs() > 1.35;
         let contact = contact::collide(terrain, s, &self.falls, self.snapshot.time);
         self.struck_tree = contact.trunk;
-        fell |= contact.fall;
-        if fell {
+        // Both skis in over the boots.
+        let swamped = s.feet.iter().all(|f| {
+            let p = f.pose.p;
+            terrain
+                .water(p.x, p.z)
+                .is_some_and(|w| p.y < w.level - crate::crash::WADE)
+        });
+        let cause = [
+            (knocked_down, FallCause::Skier),
+            (swamped, FallCause::Water),
+            (dug_in, FallCause::Heap),
+            (slammed, FallCause::HardLanding),
+            (split, FallCause::Split),
+            (folded && s.grind.lost(), FallCause::LostRail),
+            (folded, FallCause::Folded),
+            (attached != [true; 2], FallCause::Binding),
+            (hips, FallCause::Hips),
+            (head, FallCause::Head),
+            (lean, FallCause::Lean),
+            (s.grind.blow > s.grind.tune.trip, FallCause::RailSide),
+            (contact.fall, FallCause::Obstacle),
+        ]
+        .into_iter()
+        .find_map(|(fell, cause)| fell.then_some(cause));
+        if cause.is_some() {
+            self.cause = cause;
             if let Some(trick) = s.tricks.cut(&s.tune.tricks) {
                 let landed = Landed::Bail;
                 events.push(SimEvent::Trick { trick, landed });
@@ -1045,23 +1208,33 @@ impl Sim {
             out.control.leg_extension[i] = clamp((length - low) / (high - low), 0.0, 1.0);
         }
         out.control = ControlSnap {
-            edge_target: c.edge,
-            stance: c.stance,
+            edge_target: c.edge(),
+            stance: c.stance(),
             effort: c.effort,
             tuck: s.tuck,
-            pole: c.pole,
+            pole: c.pole(),
             stroke: match self.poling {
                 _ if s.tricks.in_switch() || self.last_buttons.has(Buttons::NO_POLES) => 0.,
                 Some(at) if at < push.stroke => at / push.stroke,
                 Some(at) => 1.0 + (at - push.stroke) / fmax(push.every - push.stroke, TICK),
                 None => 0.0,
             },
-            stick: c.turn,
-            draw: c.draw,
-            side: c.side,
+            stick: c.turn(),
+            draw: c.draw(),
+            side: c.side(),
             ..out.control
         };
         out.grind = s.grind.snap(terrain);
+        if out.grind.on {
+            for (i, leg) in s.legs.iter().enumerate() {
+                if out.grind.load[i] == 0. {
+                    continue;
+                }
+                let axis = s.feet[i].pose.left();
+                out.grind.ankle[i] = leg.boot_torque.dot(axis);
+                out.grind.hip[i] = leg.hip_torque.dot(axis);
+            }
+        }
         out.trick = s.tricks.snap();
     }
 }
@@ -1082,7 +1255,7 @@ fn folded_landing(s: &Skier, n: DVec3) -> bool {
     // Twist about the spine can leave both up vectors parallel even
     // as the shoulders turn backwards. tan(70°/2) is about 0.70.
     let relative = s.pelvis.pose.q.conjugate() * s.upper.pose.q;
-    if fabs(relative.y) > 0.70 * fabs(relative.w) {
+    if fabs(relative.y) > 0.70 * fabs(relative.w) && !landing::brushing(s) {
         return true;
     }
     // One leg can catch a deep crouch. Lose both if the boots fold

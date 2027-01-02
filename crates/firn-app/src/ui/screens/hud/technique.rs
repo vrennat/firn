@@ -4,7 +4,7 @@ use super::*;
 use crate::game::hints::{Cue, ease};
 use crate::ui::prompts::paint_badge;
 
-mod landing;
+pub(in crate::ui::screens) mod landing;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
@@ -43,24 +43,14 @@ fn controls(
     use PromptGlyph::*;
     match cue {
         Cue::Start
-            if device == InputDevice::Gamepad && layout == crate::settings::SkiControls::Carve =>
+            if device == InputDevice::Gamepad
+                && layout == crate::settings::SkiControls::Advanced =>
         {
             &[
                 (Turn, "Turn"),
-                (Pressure, "Carve"),
                 (Go, "Go"),
                 (Slow, "Brake"),
-            ]
-        }
-        Cue::Start
-            if device == InputDevice::Gamepad
-                && layout == crate::settings::SkiControls::TriggerTurns =>
-        {
-            &[
-                (Turn, "Turn"),
-                (Go, "Push"),
-                (Tuck, "Tuck"),
-                (Slow, "Brake"),
+                (Shift, "Slide"),
             ]
         }
         Cue::Start => &[(Turn, "Turn"), (Go, "Go"), (Slow, "Brake")],
@@ -76,7 +66,6 @@ fn controls(
         Cue::Lift(_) => &[], // The clickable boarding cue owns the corner.
         Cue::Pop if device == InputDevice::KeyboardMouse => &[(Pop, "Release to pop")],
         Cue::Pop => &[(Stand, "Flick up to pop")],
-        Cue::Runout => &[(HoldRestart, "Hold for another run"), (Pause, "Pause")],
     }
 }
 
@@ -88,7 +77,7 @@ struct ResultLine {
 }
 
 fn live_result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
-    if game.settings.hud == HudMode::Off {
+    if game.settings.ui.hud == HudMode::Off {
         return None;
     }
     let snap = &game.last_snapshot;
@@ -97,11 +86,13 @@ fn live_result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
     let over = flip.abs() > TURNED_OVER;
     if (air.on && (spin.abs() > 0.5 || over)) || air.grab.is_some() {
         let name = if over && flip.abs() > spin.abs() {
-            if flip < 0. {
-                "Backflip".into()
-            } else {
-                "Frontflip".into()
-            }
+            // Announce the first flip as soon as the skier turns over,
+            // then count turns the same way the landing verdict does.
+            let turns = (flip.abs() / std::f64::consts::TAU).round().max(1.);
+            landing::combo(firn_sim::skier::Trick {
+                flips: turns.copysign(flip) as i8,
+                ..Default::default()
+            })
         } else if spin.abs() > 0.5 {
             let degrees = (spin.to_degrees().abs() / 15.).floor() * 15.;
             format!("{degrees:.0}°")
@@ -121,7 +112,7 @@ fn live_result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
             opacity: 1.,
         });
     }
-    if let Some(slide) = game.slide
+    if let Some(slide) = game.segment.slide
         && slide.metres > 0.1
     {
         let name = slide
@@ -142,7 +133,7 @@ fn live_result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
             None if snap.grind.yaw.sin().abs() > 0.68 => ("Slide", 1.),
             None => ("50-50", 1.),
         };
-        let (length, unit) = game.settings.units.height(slide.metres);
+        let (length, unit) = game.settings.ui.units.height(slide.metres);
         let detail = format!("{label}   {length:.1} {unit}");
         return Some(ResultLine {
             name,
@@ -163,7 +154,7 @@ pub(super) fn draw(
 ) {
     let device = prompt_device(p.ctx(), game, device);
     let screen = p.clip_rect();
-    if game.settings.button_hints && game.hints.release > 0. {
+    if game.settings.ui.button_hints && game.hints.release > 0. {
         let mut p = p.clone();
         p.set_opacity(ease(game.hints.release));
         let text = p.layout_no_wrap(
@@ -189,15 +180,14 @@ pub(super) fn draw(
     }
 
     let result = live_result(game, theme);
-    let landing = game.trick_note.filter(|_| {
-        game.settings.hud != HudMode::Off
+    let landing = game.segment.trick_note.filter(|_| {
+        game.settings.ui.hud != HudMode::Off
             && game.last_snapshot.mode == SkierMode::Skiing
             && result.is_none()
     });
     let hint = game.hints.cue.filter(|&cue| match cue {
         Cue::Pin => game.ride.pin().is_some(),
-        Cue::Runout => true,
-        _ => game.settings.button_hints,
+        _ => game.settings.ui.button_hints,
     });
     if result.is_none() && hint.is_none() && landing.is_none() {
         return;
@@ -205,8 +195,8 @@ pub(super) fn draw(
     let hands = game.pad_style();
     let items = match hint {
         None => &[][..],
-        Some(Cue::Pin) if !game.settings.button_hints => &[],
-        Some(cue) => controls(cue, device, game.settings.ski_controls),
+        Some(Cue::Pin) if !game.settings.ui.button_hints => &[],
+        Some(cue) => controls(cue, device, game.settings.controls.ski_controls),
     };
     let opacity = if hint.is_some() {
         ease(game.hints.opacity)
@@ -217,7 +207,7 @@ pub(super) fn draw(
     let mut content = Vec::with_capacity(items.len());
     let mut w = 0.;
     for &(glyph, label) in items.iter().rev() {
-        let glyph = glyph.skiing(game.settings.ski_controls, device);
+        let glyph = glyph.skiing(game.settings.controls.ski_controls, device);
         let text = p.layout_no_wrap(
             label.into(),
             FontId::proportional(16. * scale),

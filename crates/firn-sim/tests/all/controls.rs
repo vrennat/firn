@@ -30,38 +30,29 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 }
 
 #[test]
-fn pressure_roll_and_lead_move_the_loaded_skis() {
+fn pressure_moves_the_load_between_the_skis() {
     // Measure the two simulated boards. Inspecting the requested load
     // would miss a controller that cancels the transfer to stay upright.
     let hill = Plane::preset(18., SnowPreset::FirmGroomed);
     let start = glide(&hill, SkiPreset::Carver);
-    let sample = |feet: [f64; 3]| {
+    let on_the_right = |pressure: f64| {
         let mut sim = start.clone();
         let mut load = [0.; 2];
-        let mut roll = 0.;
-        let mut lead = 0.;
         for tick in 0..900 {
-            let v = feet.map(|a| a * (tick as f64 / 200.).min(1.));
-            sim.step(&hill, &InputFrame::default().with_feet(v[0], v[1], v[2]));
-            let [l, r] = &sim.snapshot().skis;
+            let pressure = pressure * (tick as f64 / 200.).min(1.);
+            sim.step(&hill, &InputFrame::default().with_pressure(pressure));
             if tick >= 400 {
+                let [l, r] = &sim.snapshot().skis;
                 load[0] += l.load;
                 load[1] += r.load;
-                roll += l.edge_angle - r.edge_angle;
-                lead += (l.pose.p - r.pose.p).dot(l.pose.forward());
             }
         }
         assert_eq!(sim.snapshot().mode, SkierMode::Skiing);
-        [load[1] / (load[0] + load[1]), roll / 500., lead / 500.]
+        load[1] / (load[0] + load[1])
     };
-    for axis in 0..3 {
-        let mut one = [0.; 3];
-        one[axis] = 0.7;
-        let hi = sample(one);
-        let lo = sample(one.map(|d| -d));
-        eprintln!("foot axis {axis} {lo:?} to {hi:?}");
-        assert!(hi[axis] - lo[axis] > [0.04, 0.04, 0.035][axis]);
-    }
+    let (left, right) = (on_the_right(-0.7), on_the_right(0.7));
+    eprintln!("share on the right ski {left:.3} to {right:.3}");
+    assert!(right - left > 0.04);
 }
 
 #[test]
@@ -184,7 +175,7 @@ fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
             let mut wedged = false;
             for _ in 0..5000 {
                 sim.step(&hill, &brake);
-                wedged |= sim.skier.control.wedge > 0.5;
+                wedged |= sim.skier.control.wedge() > 0.5;
                 let shape = &sim.skier.skis[0].shape;
                 let z = shape.wide_tip;
                 let [a, b] = [0, 1].map(|i| {
@@ -272,11 +263,11 @@ fn a_pivot_sets_the_angle_and_loading_the_edge_scrubs_speed() {
         for side in [-1., 1.] {
             let sample = |pressure: f64| {
                 let mut sim = start.clone();
-                let input = InputFrame::from_axes(side * pressure, 0., 0., 0., Buttons::SLIDE)
+                let input = InputFrame::from_axes(0., 0., 0., pressure, Buttons::SLIDE)
                     .with_body(0., side * 0.65);
                 for _ in 0..1200 {
                     sim.step(&hill, &input);
-                    assert!(sim.skier.control.wedge < 0.01);
+                    assert!(sim.skier.control.wedge() < 0.01);
                 }
                 let angle = side * sim.skier.control.sense.skid.to_degrees();
                 let speed = sim.skier.velocity().length();
@@ -312,14 +303,14 @@ fn a_pivot_sets_the_angle_and_loading_the_edge_scrubs_speed() {
 fn a_hockey_stop_works_on_either_side_of_a_loaded_carve() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
     let mut entry = moving(&hill, SkiPreset::AllMountain, 15.);
-    let carve = InputFrame::from_axes(1., 0., 0., 0., Buttons::default()).with_feet(-0.55, 0., 0.);
+    let carve = InputFrame::from_axes(1., 0., 0., 0., Buttons::default()).with_pressure(-0.55);
     for _ in 0..1100 {
         entry.step(&hill, &carve);
     }
     assert!(entry.skier.velocity().length() > 10.);
     for side in [-1., 1.] {
         let mut sim = entry.clone();
-        let input = InputFrame::from_axes(side, 0., 0., 0., Buttons::SLIDE).with_body(0., side);
+        let input = InputFrame::from_axes(side, 0., 0., 1., Buttons::SLIDE).with_body(0., side);
         let mut crossed = false;
         for _ in 0..5000 {
             sim.step(&hill, &input);
@@ -715,4 +706,123 @@ fn keeping_a_tuck_in_a_carve_requires_go() {
     };
     assert_eq!(link(0., true), link(0., false));
     assert!(link(1., true) > link(1., false) + 0.25);
+}
+
+#[test]
+fn a_clean_carve_stays_tucked_until_it_skids_or_lets_go() {
+    for (slope, snow) in [
+        (20., SnowPreset::FirmGroomed),
+        (25., SnowPreset::SettledPowder),
+    ] {
+        let hill = Plane::preset(slope, snow);
+        let start = Sim::new(
+            &hill,
+            Spawn {
+                speed: 24.,
+                heading: DVec3::Z,
+                ..Default::default()
+            },
+            Setup::default(),
+        );
+        for side in [-1., 1.] {
+            // How tucked they are after two seconds at full stick.
+            let tuck = |go, slow| {
+                let mut sim = start.clone();
+                let input =
+                    |steer, slow| InputFrame::from_axes(steer, 0., go, slow, Buttons::default());
+                for _ in 0..800 {
+                    sim.step(&hill, &input(0., 0.));
+                }
+                for _ in 0..2000 {
+                    sim.step(&hill, &input(side, slow));
+                }
+                assert!(sim.fall().is_none());
+                sim.snapshot().control.tuck
+            };
+            let carving = tuck(1., 0.);
+            assert!(
+                (0.6..0.9).contains(&carving),
+                "{snow:?}, side {side}: tuck {carving:.2}"
+            );
+            assert!(tuck(1., 0.45) < 0.1, "a braked turn opens up");
+            assert!(tuck(0., 0.) < 0.1, "letting go stands up");
+        }
+    }
+}
+
+#[test]
+fn a_fast_side_stop_keeps_the_legs_together_in_steep_powder() {
+    let hill = Plane::preset(50., SnowPreset::SettledPowder);
+    for side in [-1., 1.] {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed: 37.,
+                ..Spawn::default()
+            },
+            Setup::default(),
+        );
+        let mut widest = 0_f64;
+        for ms in 0..2400 {
+            let (steer, brake) = match ms {
+                0..400 => (0., 0.),
+                400..850 => (side, 0.),
+                850..1020 | 1450..1730 => (-side, 0.),
+                1020..1450 | 1730..2080 => (-side, 1.),
+                _ => (0., 1.),
+            };
+            sim.step(
+                &hill,
+                &InputFrame::from_axes(steer, 0., 0., brake, Buttons::default()),
+            );
+            let gap = sim.skier.ankle(0).distance(sim.skier.ankle(1));
+            widest = widest.max(gap);
+        }
+        assert!(sim.fall().is_none());
+        assert!(widest < 0.9, "side {side}, boots {widest:.2} m apart");
+    }
+}
+
+#[test]
+fn the_skis_leave_a_fast_powder_wedge_together() {
+    let hill = Plane::preset(45., SnowPreset::ColdPowder);
+    for side in [-1., 1.] {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::new(0.16 * side, 0., 1.),
+                speed: 36.,
+                ..Spawn::default()
+            },
+            Setup {
+                ski: SkiPreset::Float,
+                ..Setup::default()
+            },
+        );
+        let mut spread = 0_f64;
+        let mut dive = 0_f64;
+        for ms in 0..1880 {
+            let braking = (360..910).contains(&ms);
+            let input = if braking {
+                InputFrame::from_axes(-0.25 * side, 0., 0., 1., Buttons::default())
+            } else {
+                InputFrame::default()
+            };
+            sim.step(&hill, &input);
+            let s = &sim.skier;
+            if braking {
+                spread = spread.max(s.ankle(0).distance(s.ankle(1)));
+            } else if ms >= 910 {
+                // The normal component distinguishes one tip diving
+                // from the skis simply pointing in towards one another.
+                let [a, b] = &s.feet;
+                let difference = a.pose.forward() - b.pose.forward();
+                dive = dive.max(difference.dot(s.control.sense.normal).abs());
+            }
+        }
+        assert!(sim.fall().is_none());
+        assert!(spread > 0.65, "side {side}, wedge only {spread:.2} m");
+        assert!(dive < 0.30, "side {side}, split in pitch {dive:.3}");
+    }
 }

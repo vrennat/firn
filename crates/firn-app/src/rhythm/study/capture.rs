@@ -94,7 +94,7 @@ fn pictures() {
     let view = tex.create_view(&Default::default());
     let mut number = 0;
     let mode = std::env::var("FIRN_RHYTHM_VIEW").unwrap_or_default();
-    game.settings.reduced_motion = mode == "reduced";
+    game.settings.ui.reduced_motion = mode == "reduced";
     let bare = mode == "normal";
     let filming = std::env::var_os("FIRN_RHYTHM_MOVIE").is_some();
     let runs: &[Run] = if std::env::var_os("FIRN_RHYTHM_FLOW").is_some() {

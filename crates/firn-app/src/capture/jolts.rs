@@ -12,7 +12,7 @@
 //! | `LEAST` | Jolts from this on are printed, cm. 8 if left out |
 //! | `FROM`, `TO` | Seconds of the run to look at |
 //! | `SUPPORT` | Also write world positions and signed heights over terrain in metres, and per-frame crash limit errors in degrees, elbow bends, trunk orientation, impacts and roll rate |
-//! | `NOW` | Set: with the gains of this build in place of those of the day |
+//! | `NOW` | Set: with the stock gains in place of those in the log |
 use crate::{
     character::{Animator, Bone},
     runlog::Run,

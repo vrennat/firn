@@ -85,13 +85,9 @@ pub struct RideTuning {
     pub stand: [f64; 2],
     /// Seconds that this goes on after the bend.
     pub calm: f64,
-    /// Legacy recordings carried the skier to the next wall between these
-    /// angles in degrees. Zero disables automatic steering across and out.
-    pub carry: [f64; 2],
-    /// Metres before the walls of a pipe sink at its end from which the skier begins
-    /// to be turned down and out of it, and always is, and how far off straight
-    /// down they may still go there, degrees.
-    pub exit: [f64; 3],
+    /// So far before the end of a pipe, where its walls sink, a turn back down into it
+    /// begins to be as sharp as the stick asks, m.
+    pub runout: f64,
     /// Turning in the air: how firmly the body follows, 1/s and 1/s, and the
     /// hardest it is turned, rad/s².
     pub turn: [f64; 3],
@@ -99,14 +95,10 @@ pub struct RideTuning {
     pub swing: f64,
     /// A trick over the lip: how long before it the flick up may come, s, and how long
     /// after it the stick has to be over still, s. Otherwise it is only for the height.
-    ///
-    /// Runs from before 25 December have no such numbers. There nothing started a trick.
-    #[serde(default = "no_flick")]
     pub flick: f64,
     pub held: f64,
     /// Minimum flight for a turn over the lip, s. A short unweighting
-    /// halfway up a wall must not spend the throw. Old logs had no limit.
-    #[serde(default)]
+    /// halfway up a wall must not spend the throw.
     pub trick_air: f64,
     /// The pace of a spin there, of one against the turn of a plain air, and of a flip:
     /// how much of the flight is left out, s, the pace over the one that would just come
@@ -121,63 +113,14 @@ pub struct RideTuning {
     /// Tidying a spin up for the landing: hardest torque, rad/s², and the miss up to which it
     /// does so and past which it does nothing, rad.
     pub tidy: [f64; 3],
-    /// A flight that has gone far out over the deck, past everything the wall owns, is
-    /// still that flight, and a trick in it goes on. Runs from before 26 December forgot
-    /// both there, in the middle of the air.
-    #[serde(default)]
-    pub beyond: bool,
-    /// Keep the rider's stance through a pipe entrance and treat a drop
-    /// from its deck as ordinary air. Older runs forced a wall turn.
-    #[serde(default)]
-    pub free_entry: bool,
     /// After a trick on a wall: how far the skis may be across the path, rad, until the
     /// help with the balance begins to let go, and has done so.
     pub across: [f64; 2],
 }
 
-/// Longer after the lip than any trick may start.
-fn no_flick() -> f64 {
-    -10.0
-}
-
 impl Default for RideTuning {
     fn default() -> Self {
-        Self {
-            swing: 1.2,
-            flick: 0.6,
-            held: 0.1,
-            trick_air: 0.8,
-            spin: [0.35, 1.17, 2.5, 7.0],
-            against: [0.35, 1.05, 1.8, 7.0],
-            flip: [0.45, 1.085, 2.2, 7.5],
-            half: [0.4, 1.2],
-            tidy: [9.0, 0.25, 0.4],
-            beyond: true,
-            free_entry: true,
-            across: [0.5, 0.7],
-            holds: [0.88, 0.45, 0.25],
-            leave: [72.0, 58.0],
-            cross: [62.0, 71.0, 80.0],
-            sheer: [60.0, 72.0, 0.5],
-            steer: 3.0,
-            wait: [2.0, 7.0],
-            ready: [0.55, 0.2],
-            aim: [2.4, 0.45],
-            effort: 2.0,
-            legs: [0.64, 0.87, 0.72],
-            pop: [2.4, 0.9],
-            hop: [4.0, 1.8, 0.07],
-            land: [1.02, 0.45, 0.25],
-            upright: 0.9,
-            greet: [0.18, 0.8],
-            catch: [0.28, 0.1, 60.0, 8.0, 30.0],
-            heavy: 2.2,
-            stand: [0.6, 0.25],
-            calm: 0.5,
-            carry: [0.0, 0.0],
-            exit: [14.0, 2.0, 20.0],
-            turn: [10.0, 18.0, 30.0],
-        }
+        super::SkierTuning::default().ride
     }
 }
 
@@ -204,7 +147,6 @@ struct Flight {
     /// Direction of the skis at both, radians up the wall from straight along it.
     angles: [f64; 2],
     /// Keep the takeoff stance through the landing.
-    #[serde(default)]
     switch: bool,
     /// Along the wall, the way the tips point.
     along: DVec3,
@@ -235,7 +177,6 @@ pub struct Ride {
     tip: DVec3,
     shaken: f64,
     flight: Option<Flight>,
-    #[serde(default)]
     entry: Entry,
     /// How fast the last flight ended straight into the snow, m/s, if that was on the
     /// deck or the flat floor and not on a wall.
@@ -292,7 +233,7 @@ impl Ride {
         let velocity = s.velocity();
         let load = s.skis[0].report.load + s.skis[1].report.load;
         let climb = velocity.dot(spot.up);
-        let pipe = t.free_entry && spot.across.is_finite();
+        let pipe = spot.across.is_finite();
         let mut landed = false;
         match &mut self.flight {
             None if pipe && self.entry == Entry::Dropping => {
@@ -388,7 +329,7 @@ impl Ride {
     /// skis are on some snow. False if there is none.
     fn goes_on(&mut self, s: &Skier, terrain: &dyn Terrain, dt: f64) -> bool {
         let load = s.skis[0].report.load + s.skis[1].report.load;
-        let Some(f) = self.flight.as_mut().filter(|_| s.tune.ride.beyond) else {
+        let Some(f) = self.flight.as_mut() else {
             return false;
         };
         f.since += dt;
@@ -460,7 +401,7 @@ fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64, direction
     };
     let right = ahead.cross(spot.normal);
     // Nothing to lean on where the wall stands up straight.
-    let lean = s.control.lean * direction * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
+    let lean = s.control.lean() * direction * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
     let side = body.dot(right) - sin(lean);
     axis * back(body.dot(ahead), slack, trunk.dot(ahead) - bend.dot(axis))
         + ahead * back(side, aside, trunk.dot(right) - bend.dot(ahead))
@@ -478,55 +419,19 @@ fn steer(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
     if speed < 2.0 || spot.top < 0.8 {
         return stick;
     }
-    if t.carry[1] <= 0.0 {
-        let turn = keep(t, spot, v, stick);
-        let way = angle(spot, v);
-        let side = spot.normal.cross(spot.down).dot(spot.up);
-        if way * turn * side <= 0.0 {
-            return turn;
-        }
-        // Throwing the skis straight down the fall line while traversing
-        // hard into the next transition takes load off the inside edges.
-        // Soften the response there without changing its sign.
-        let across = smoothstep(0.60, 0.82, fabs(way)) * smoothstep(3., 8., speed);
-        let floor = 1.0 - smoothstep(0.04, 0.32, spot.height / spot.top);
-        let bank = sheer(t, spot) * smoothstep(0., t.exit[0], spot.left);
-        return turn * (1. - 0.84 * across * floor * bank);
-    }
-    // Runs recorded before manual steering store the old angles. Preserve
-    // the original path when replaying them from their saved tuning.
-    // Positive turns up the wall, toward it.
-    let left = spot.normal.cross(spot.down).dot(spot.up);
-    let toward = -left.signum();
+    let turn = keep(t, spot, v, stick);
     let way = angle(spot, v);
-    let on_wall = smoothstep(0.05, 0.3, spot.height / spot.top);
-    let deg = PI / 180.0;
-    // On the way across they go on to the other wall, whatever the stick says.
-    // Up there it counts again.
-    let going = smoothstep(t.carry[0] * deg, t.carry[1] * deg, fabs(way));
-    let low = if way > 0.0 { 1.0 - on_wall } else { 1.0 };
-    let carried = going * low * sheer(t, spot);
-    let ahead = toward * way.signum();
-    let [from, to, most] = t.exit;
-    // Whoever goes up steeply there flies once more.
-    let flat = smoothstep(55.0 * deg, 40.0 * deg, fabs(way));
-    // Turning takes some push from the snow, and there is none where it stands up.
-    let flat = flat * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
-    let ending = smoothstep(from, to, spot.left) * fmax(low, flat);
-    if ending > 0.0 {
-        let room = (most * deg - fabs(way)) * t.steer;
-        let out = ahead * fmax(fmin(stick * ahead, room), -1.0);
-        return lerp(keep(t, spot, v, stick), out, ending);
+    let side = spot.normal.cross(spot.down).dot(spot.up);
+    if way * turn * side <= 0.0 {
+        return turn;
     }
-    if stick * ahead <= 0.0 && carried > 0.0 {
-        let own = if on_wall > 0.0 || carried < 1.0 {
-            keep(t, spot, v, stick)
-        } else {
-            0.0
-        };
-        return lerp(own, keep(t, spot, v, ahead), carried);
-    }
-    keep(t, spot, v, stick)
+    // Throwing the skis straight down the fall line while traversing
+    // hard into the next transition takes load off the inside edges.
+    // Soften the response there without changing its sign.
+    let across = smoothstep(0.60, 0.82, fabs(way)) * smoothstep(3., 8., speed);
+    let floor = 1.0 - smoothstep(0.04, 0.32, spot.height / spot.top);
+    let bank = sheer(t, spot) * smoothstep(0., t.runout, spot.left);
+    turn * (1. - 0.84 * across * floor * bank)
 }
 
 /// The stick as asked for, but not farther than that way.

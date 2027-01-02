@@ -55,6 +55,7 @@ pub struct MixVolumes {
     pub ambience: f32,
     pub ui: f32,
     pub paused: bool,
+    pub spatial: bool,
 }
 
 impl Default for MixVolumes {
@@ -66,6 +67,7 @@ impl Default for MixVolumes {
             ambience: 1.0,
             ui: 1.0,
             paused: false,
+            spatial: false,
         }
     }
 }
@@ -80,6 +82,7 @@ impl MixVolumes {
             ambience: clamp_finite(self.ambience, 0.0, 2.0),
             ui: clamp_finite(self.ui, 0.0, 2.0),
             paused: self.paused,
+            spatial: self.spatial,
         }
     }
 }
@@ -140,7 +143,7 @@ impl SkiSoundState {
 /// The acoustic perspective at the skier, independent of the volume sliders.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Listener {
-    /// 1 on the helmet or chest, 0 in chase, blended as the camera pulls out.
+    /// 1 on the helmet, 0 in chase, blended as the camera pulls out.
     pub worn: f32,
     /// How far the skier is sheltering behind their hands and shoulders.
     pub tuck: f32,
@@ -154,14 +157,17 @@ pub struct Listener {
     /// and a ski scraping across the hill have different envelopes.
     pub glide: [f32; 2],
     pub scrape: [f32; 2],
+    /// Energy-weighted bearing of nearby skiers on each side, +1 in front.
+    pub ahead: [f32; 2],
     /// Moving cabins and roller banks at the towers, per ear.
     pub cable: [f32; 2],
     pub rollers: [f32; 2],
-    /// The bell is fixed at the lodge. Only an arriving car rings it.
-    pub bell: [f32; 2],
-    pub arrival: bool,
+    pub engine: [f32; 2],
     /// Predicted clearance above the slope in flight, m.
     pub clearance: f32,
+    /// Share of body slide and hardness at the largest contact in a fall.
+    pub body_contact: f32,
+    pub body_hardness: f32,
     /// The sliding contact is passing over a support beneath the rail.
     pub support: bool,
 }
@@ -177,11 +183,13 @@ impl Listener {
             sluff: self.sluff.map(unit),
             glide: self.glide.map(unit),
             scrape: self.scrape.map(unit),
+            ahead: self.ahead.map(|v| finite_or_zero(v).clamp(-1., 1.)),
             cable: self.cable.map(unit),
             rollers: self.rollers.map(unit),
-            bell: self.bell.map(unit),
-            arrival: self.arrival,
+            engine: self.engine.map(unit),
             clearance: clamp_finite(self.clearance, 0., 100.),
+            body_contact: unit(self.body_contact),
+            body_hardness: unit(self.body_hardness),
             support: self.support,
         }
     }
@@ -292,6 +300,8 @@ impl SoundState {
             head_yaw: yaw,
             listener: Listener {
                 tuck: clamp_finite(snap.control.tuck as f32, 0., 1.),
+                body_contact: if crashed { 1. } else { 0. },
+                body_hardness: 0.5 * (skis[0].hardness + skis[1].hardness),
                 ..Listener::default()
             },
             skis,
@@ -444,14 +454,28 @@ pub enum SoundEvent {
         softness: f32,
         pan: f32,
     },
+    /// A tumble onto exposed stone without snow cover.
+    BodyOnRock {
+        speed: f32,
+        pan: f32,
+    },
+    /// A fall into a lake: speed over the surface and down into it, m/s, the depth
+    /// there, m, and how flat the body lies, 0 upright to 1.
+    Splash {
+        along: f32,
+        down: f32,
+        depth: f32,
+        flat: f32,
+        pan: f32,
+    },
+    /// The skier is set down somewhere, after a fall into water on its shore.
+    Ashore,
     /// Skis or a body against a rail, or skis leaving one.
     Rail {
         matter: Matter,
         speed: f32,
         off: bool,
     },
-    /// Skiing through a run or Expedition finish portal.
-    Finish,
     Ui(UiSound),
 }
 
@@ -471,8 +495,13 @@ impl SoundEvent {
         }
     }
 
-    /// Translates a [`SimEvent`] using the surrounding [`Snapshot`] for pan and snow softness.
-    pub fn from_sim_event(event: &SimEvent, snap: &Snapshot, head_yaw: f32) -> Option<Self> {
+    /// Resolve the surface on the game thread before queuing the sound.
+    pub fn from_sim_event(
+        event: &SimEvent,
+        snap: &Snapshot,
+        head_yaw: f32,
+        hill: &dyn firn_sim::terrain::Terrain,
+    ) -> Option<Self> {
         let yaw = finite_or_zero(head_yaw);
         let (sy, cy) = yaw.sin_cos();
         let head_right_x = -cy;
@@ -552,11 +581,34 @@ impl SoundEvent {
                     load,
                 })
             }
-            SimEvent::BodyImpact { position, speed } => Some(Self::BodyImpact {
-                speed: clamp_finite(speed as f32, 0.0, 50.0),
-                softness,
+            SimEvent::BodyImpact { position, speed } => {
+                // Released skis can be hundreds of metres away.
+                let speed = clamp_finite(speed as f32, 0., 50.);
+                let pan = pan_for(position);
+                let ground = hill.appearance(position.x, position.z);
+                if ground.weight(SurfaceKind::Rock) > 0.5 && ground.depth < 0.04 {
+                    Some(Self::BodyOnRock { speed, pan })
+                } else {
+                    Some(Self::BodyImpact {
+                        speed,
+                        softness: clamp_finite(1. - ground.hardness, 0., 1.),
+                        pan,
+                    })
+                }
+            }
+            SimEvent::WaterEntry {
+                position,
+                velocity,
+                depth,
+                flat,
+            } => Some(Self::Splash {
+                along: clamp_finite(velocity.x.hypot(velocity.z) as f32, 0., 50.),
+                down: clamp_finite(-velocity.y as f32, 0., 50.),
+                depth: clamp_finite(depth as f32, 0., 50.),
+                flat: clamp_finite(flat as f32, 0., 1.),
                 pan: pan_for(position),
             }),
+            SimEvent::Restart => Some(Self::Ashore),
             SimEvent::RailOn { matter, speed } => Some(Self::Rail {
                 matter,
                 speed: clamp_finite(speed as f32, 0.0, 40.0),
@@ -568,7 +620,7 @@ impl SoundEvent {
                 speed: 0.0,
                 off: true,
             }),
-            SimEvent::Trick { .. } | SimEvent::Restart | SimEvent::BackUp => None,
+            SimEvent::Trick { .. } | SimEvent::BackUp => None,
         }
     }
 }

@@ -58,7 +58,52 @@ const PART: usize = 16;
 /// All walls of a hill.
 pub fn woven(hill: &Hill) -> Vec<Woven> {
     let shapes = hill.shapes().map_or(&[][..], |s| &s.list);
-    shapes.iter().map(|s| weave(hill, s, &net(s))).collect()
+    let mut walls: Vec<_> = shapes.iter().map(|s| weave(hill, s, &net(s))).collect();
+    if let Some(slab) = hill.world().and_then(|w| w.perch_rock()) {
+        walls.push(drift(hill, slab));
+    }
+    walls
+}
+
+/// Unmilled snow on a rock uses the same material as the shelf. Keep the
+/// overhanging rim off the height grid and smooth the normals over its roll.
+fn drift(hill: &Hill, slab: &firn_world::scenery::Thing) -> Woven {
+    let rows = firn_world::scenery::perch::drift().map(|row| row.map(|p| slab.point(p.as_dvec3())));
+    let width = rows[0].len();
+    let mut points = Vec::new();
+    let mut index = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        for (j, p) in row.iter().enumerate() {
+            let along = rows[(i + 1).min(rows.len() - 1)][j] - rows[i.saturating_sub(1)][j];
+            let across = row[(j + 1).min(width - 1)] - row[j.saturating_sub(1)];
+            let normal = across.cross(along).normalize();
+            let look = hill.appearance(p.x, p.z);
+            let weigh =
+                |k: usize| std::array::from_fn(|l| (look.weights[k + l] * 255. + 0.5) as u8);
+            points.push(Point {
+                at: p.as_vec3().extend(-1.).to_array(),
+                normal: normal.as_vec3().extend(0.).to_array(),
+                a: weigh(0),
+                b: weigh(4),
+                more: [look.grain_mm, 0., 0.],
+            });
+            if i + 1 < rows.len() && j + 1 < width {
+                let a = (i * width + j) as u32;
+                let b = a + width as u32;
+                index.extend([a, a + 1, b, b, a + 1, b + 1]);
+            }
+        }
+    }
+    Woven {
+        points,
+        index,
+        middle: DVec2::new(slab.position.x, slab.position.z),
+        reach: 1.6 * slab.size,
+        high: slab.size,
+        // Plain snow uses the terrain shadow, with no wall milling or dye.
+        places: Vec::new(),
+        hung: Vec::new(),
+    }
 }
 
 impl Woven {
@@ -98,11 +143,13 @@ struct Mesh {
     middle: DVec2,
     reach: f64,
     seen: bool,
+    near_lens: bool,
 }
 
 pub struct Pipes {
     sun: RenderPipeline,
     depth: RenderPipeline,
+    lens_depth: RenderPipeline,
     colour: RenderPipeline,
     list: Vec<Mesh>,
 }
@@ -114,7 +161,6 @@ impl Pipes {
             concat!(
                 include_str!("light.wgsl"),
                 include_str!("snow.wgsl"),
-                include_str!("dye.wgsl"),
                 include_str!("pipe.wgsl")
             ),
         );
@@ -123,15 +169,15 @@ impl Pipes {
             step_mode: VertexStepMode::Vertex,
             attributes: &vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x3],
         })];
-        let bare = |count| {
+        let bare = |count, vertex, fragment| {
             let less = Some((CompareFunction::Greater, true));
             let back = Some(Face::Back);
             pipeline_culled(
                 d,
                 &module,
                 Some(depth),
-                "wall_depth",
-                None,
+                vertex,
+                fragment,
                 &buffers,
                 less,
                 count,
@@ -139,8 +185,9 @@ impl Pipes {
             )
         };
         Self {
-            sun: bare(1),
-            depth: bare(4),
+            sun: bare(1, "wall_depth", None),
+            depth: bare(4, "wall_depth", None),
+            lens_depth: bare(4, "wall", Some(("mask_wall", crate::post::HDR.into()))),
             colour: pipeline_culled(
                 d,
                 &module,
@@ -175,6 +222,7 @@ impl Pipes {
             middle: w.middle,
             reach: w.reach,
             seen: true,
+            near_lens: false,
         };
         self.list = walls.iter().map(mesh).collect();
     }
@@ -192,20 +240,25 @@ impl Pipes {
             let to = m.middle - DVec2::new(view.eye.x, view.eye.z);
             let ahead = to.dot(DVec2::new(view.direction.x, view.direction.z).normalize_or_zero());
             // Shadows and wide lenses need a little of what is behind.
-            m.seen = to.length() < FAR + m.reach && ahead > -m.reach - 20.;
+            let distance = to.length() - m.reach;
+            m.seen = distance < FAR && ahead > -m.reach - 20.;
+            // Only a nearby wall seen through a worn lens needs per-pixel depth.
+            m.near_lens = distance < 5. && view.shot.worn > 0. && view.shot.bend > 0.;
         }
     }
 
     pub fn draw(&self, p: &mut RenderPass, pass: Pass) {
-        let mut ready = false;
+        let mut ready = None;
         for m in self.list.iter().filter(|m| m.seen) {
-            if !ready {
+            let lens = pass == Pass::Depth && m.near_lens;
+            if ready != Some(lens) {
                 p.set_pipeline(match pass {
                     Pass::Sun => &self.sun,
+                    Pass::Depth if lens => &self.lens_depth,
                     Pass::Depth => &self.depth,
                     Pass::Seen => &self.colour,
                 });
-                ready = true;
+                ready = Some(lens);
             }
             p.set_vertex_buffer(0, m.points.slice(..));
             p.set_index_buffer(m.index.slice(..), IndexFormat::Uint32);
@@ -344,6 +397,19 @@ fn finish(s: &Shape, a: f64, b: f64, u: f64) -> f64 {
     height * (left / outer.min(3.)).clamp(0., 1.)
 }
 
+/// A pipe or bowl has blue lines every 12 m. The shorter shapes need a
+/// single outline, following the two shoulders of a quarterpipe or the
+/// foot of both faces of a hip. Scale the 16 cm brush to 32 cm up a
+/// wall and 21 cm around a hip. Stay inside the central 12 m period.
+fn dye_line(form: Form, a: f64, b: f64, u: f64) -> f64 {
+    let line = match form {
+        Form::Quarter { width, .. } => 0.5 * (0.5 * width - b.abs()),
+        Form::Hip { .. } => 0.75 * u,
+        Form::Pipe { .. } | Form::Bowl { .. } => return a,
+    };
+    line.clamp(-5., 5.)
+}
+
 /// Puts the net on the snow, hangs a skirt on its edge and joins it up.
 fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
     let (down, across) = (net.len(), net[0].len());
@@ -357,7 +423,12 @@ fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
         let weigh = |k: usize| std::array::from_fn(|i| (look.weights[k + i] * 255. + 0.5) as u8);
         let point = Point {
             at: [x as f32, snow.height as f32, z as f32, to_lip as f32],
-            normal: [n.x as f32, n.y as f32, n.z as f32, a as f32],
+            normal: [
+                n.x as f32,
+                n.y as f32,
+                n.z as f32,
+                dye_line(s.plan.form, a, b, u) as f32,
+            ],
             a: weigh(0),
             b: weigh(4),
             more: [look.grain_mm, tall as f32, 0.],
@@ -439,6 +510,41 @@ fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
         places,
         hung,
         high: s.plan.wall.height,
+    }
+}
+
+#[test]
+fn short_faces_mark_both_shoulders_instead_of_repeating_cross_lines() {
+    let wall = Form::Quarter {
+        width: 17.,
+        floor: 14.,
+    };
+    let hip = Form::Hip {
+        angle: 22.,
+        length: 15.,
+        nose: 2.5,
+    };
+    for a in [-12., 0., 3., 12.] {
+        for b in [-8.5, 8.5] {
+            assert_eq!(dye_line(wall, a, b, a), 0.);
+            assert_eq!(dye_line(hip, a, b, 0.), 0.);
+        }
+        assert!(dye_line(wall, a, 0., a) > 0.);
+        assert!((-6.0..0.).contains(&dye_line(wall, a, 33., a)));
+        assert!(dye_line(hip, a, 0., 1.) > 0.);
+        assert!(dye_line(hip, a, 0., -1.) < 0.);
+        assert_eq!(
+            dye_line(
+                Form::Bowl {
+                    floor: 10.,
+                    open: (45., 46.)
+                },
+                a,
+                0.,
+                0.
+            ),
+            a
+        );
     }
 }
 

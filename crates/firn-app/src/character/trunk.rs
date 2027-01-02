@@ -15,9 +15,11 @@ mod clearance;
 mod contacts;
 mod gap;
 mod loose;
+mod palm;
 mod snow;
 
 pub(super) use arms::{FreeArm, Pole};
+pub(super) use palm::Resting;
 
 use super::{
     clear::Thick,
@@ -141,7 +143,7 @@ impl Trunk {
         self.guiding |= self.recoil.pos.length_squared() >= 1e-8;
         for (i, ski) in s.skis.iter().enumerate() {
             if !ski.attached {
-                self.dropped(i, ski.pose, s.rise, &shape, hill, dt);
+                self.dropped(i, s, &shape, hill, dt);
             }
         }
     }
@@ -176,6 +178,7 @@ impl Trunk {
             let push = self.plant(s, boots, &shape, dt);
             let push = self.correct(s, world, &shape, size, push, dt);
             let push = self.coast(s, world, &shape, push, previous, dt);
+            self.yield_skis(s, world, &shape, push);
             if push.length_squared() >= 1e-8 {
                 let hip = s.pelvis.p;
                 let to = hip + push;

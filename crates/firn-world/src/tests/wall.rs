@@ -2,7 +2,7 @@ use super::*;
 use crate::scenery::Spot;
 use firn_sim::{
     input::InputFrame,
-    sim::{Setup, Sim, TICK},
+    sim::{Setup, Sim, Spawn, TICK},
     ski::SkiPreset,
     snapshot::SkierMode,
     snow::SurfaceKind,
@@ -102,5 +102,50 @@ fn straight(w: &World, weather: &WeatherPreset, tuck: bool) {
     assert!(s.mode == SkierMode::Skiing && along(&sim) >= 380.);
     if tuck {
         assert!(peak > 40. && exit > 30.);
+    }
+}
+
+#[test]
+fn the_narrows_meets_the_hill_without_a_step() {
+    let mut w = World::build(crate::mountain(crate::HOME).unwrap()).unwrap();
+    for weather in [2, 3, 5] {
+        w.apply_conditions(&presets()[weather], &SnowTuning::default());
+        for x in [2998., 3002., 3006., 3010., 3014.] {
+            // The greatest change of slope over a metre near both ends. Only
+            // outside the pipe, as its own walls bend much more.
+            let slope = |z: i32| atan(w.surface(x, f64::from(z)).dhdz).to_degrees();
+            let bend = (4236..4282)
+                .chain(4493..4540)
+                .map(|z| (slope(z + 1) - slope(z)).abs())
+                .fold(0., f64::max);
+            println!("weather {weather}, x {x}: {bend:.2}");
+            assert!(bend < 2.2, "{bend:.2} degrees in a metre at x {x}");
+        }
+        // At speed the skis stay on the snow through both.
+        let setup = Setup::in_weather(SkiPreset::AllMountain, &presets()[weather]);
+        for (z, end) in [(4250., 4300.), (4485., 4530.)] {
+            for speed in [18., 22., 25.] {
+                let gate = Spawn {
+                    x: 3006.,
+                    z,
+                    heading: glam::DVec3::Z,
+                    speed,
+                };
+                let mut sim = Sim::new(&w, gate, setup);
+                let (mut air, mut z) = (0, z);
+                for _ in 0..5000 {
+                    sim.step(&w, &InputFrame::default());
+                    let s = sim.snapshot();
+                    assert_ne!(s.mode, SkierMode::Crashed);
+                    air += usize::from(s.mode == SkierMode::Airborne);
+                    z = s.com.z;
+                    if z > end {
+                        break;
+                    }
+                }
+                println!("weather {weather}, {speed} m/s to {end}: {air} ticks in the air");
+                assert!(z > end && f64::from(air as u32) * TICK < 0.05);
+            }
+        }
     }
 }

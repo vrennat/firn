@@ -34,20 +34,21 @@ pub(super) fn rock(kind: usize, lod: usize) -> PropMesh {
     });
     let tilt = Vec3::new(kit.range(-0.5, 0.5), 1., kit.range(-0.4, 0.4));
     let split = Vec3::new(1., kit.range(-0.58, 0.58), kit.range(-0.78, 0.78));
-    let layer = |d: Vec3| d.dot(tilt) + 0.041 * (9. * d.x + 4. * d.z).sin();
+    let layer = |d: Vec3| d.dot(tilt) + 0.016 * (9. * d.x + 4. * d.z).sin();
     let (mut points, mut faces) = subdivided_sphere([3, 2, 1, 0][lod]);
     let mesh = &mut kit.mesh;
     for &d in &points {
         let bed = layer(d);
         let cut = d.dot(split) + 0.032 * (12. * d.y + 4. * d.x).sin();
-        let grain = (bed * 27. + (cut * 4.).cos()).sin();
-        let crack = 1. - ramp(0., 0.095, (cut.abs() - 0.46).abs().min((bed - 0.26).abs()));
+        let grain = (bed * 13. + 0.28 * (cut * 4.).cos()).sin();
+        let crack = 1. - ramp(0., 0.15, (cut - 0.24).abs().min((bed - 0.26).abs()));
         let facet = planes
             .iter()
             .fold(0.977_f32, |r, &(n, h)| r.min(h / d.dot(n).max(0.1)));
-        let r = (facet + 0.012 * grain - 0.075 * crack).clamp(0.84, 0.976);
+        let r = (facet + 0.004 * grain - 0.062 * crack).clamp(0.84, 0.976);
         let base = Vec3::Y * rise * ramp(-0.43, 0.43, d.y);
-        let tint = 0.113 + 0.026 * grain - 0.067 * crack;
+        let under = 1. - ramp(0., 0.16, (bed - 0.72).abs());
+        let tint = (0.128 + 0.021 * grain - 0.085 * crack) * (1. - 0.42 * under);
         let shade = (0.89 + 0.16 * d.y - 0.31 * crack).min(1.);
         // A continuous projection over the exposed top and sides.
         let uv = 2.55 / (1. + d.y * 0.74);
@@ -85,13 +86,59 @@ pub(super) fn rock(kind: usize, lod: usize) -> PropMesh {
     let mut cover = Vec::with_capacity(points.len());
     for d in &mut points {
         let level = d.y + 0.61 * (layer(*d) - d.y) + 0.020 * (10. * d.z - 6. * d.x).cos();
-        let cap = ramp(0.77, 0.965, level);
+        let cap = if lod == 0 {
+            let lip = (d.x * 16. + d.z * 7.).sin() * (d.z * 19. - d.x * 4.).cos();
+            ramp(0.68, 0.90, level + 0.042 * lip)
+        } else {
+            ramp(0.69, 0.91, level)
+        };
         *d = Vec3::Y * rise + *d * (0.8 + 0.2 * cap);
         cover.push(cap);
     }
     faces.retain(|tri| tri.iter().any(|&i| cover[i] > 0.));
+    if lod == 0 {
+        round_rim(&mut points, &mut faces, &mut cover, Vec3::Y * rise);
+    }
     kit.snow(&points, &faces, |i| cover[i] < 0.8);
     kit.mesh
+}
+
+/// Roll the steepest part of the rim outwards, leaving the foot buried.
+/// Both halves of a split edge use one radial midpoint inside the collider.
+fn round_rim(
+    points: &mut Vec<Vec3>,
+    faces: &mut Vec<[usize; 3]>,
+    cover: &mut Vec<f32>,
+    centre: Vec3,
+) {
+    let mut seam = std::collections::BTreeMap::new();
+    for tri in std::mem::take(faces) {
+        let first = faces.len();
+        faces.push(tri);
+        for [a, b] in [[0, 1], [1, 2], [2, 0]] {
+            let (i, j) = (tri[a], tri[b]);
+            if (cover[i] - cover[j]).abs() < 0.43 {
+                continue;
+            }
+            let k = *seam.entry((i.min(j), i.max(j))).or_insert_with(|| {
+                let dir = |q: usize| (points[q] - centre).normalize();
+                let middle = (dir(i) + dir(j)).normalize();
+                let weight = ((cover[i] + cover[j]) * 0.5 + 0.105).min(1.);
+                cover.push(weight);
+                points.push(centre + middle * (0.8 + 0.2 * weight));
+                points.len() - 1
+            });
+            for f in first..faces.len() {
+                let face = faces[f];
+                if let Some(u) = (0..3).find(|&u| face[u] == i && face[(u + 1) % 3] == j) {
+                    let other = face[(u + 2) % 3];
+                    faces[f] = [i, k, other];
+                    faces.push([k, j, other]);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

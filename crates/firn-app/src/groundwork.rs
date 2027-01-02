@@ -94,9 +94,7 @@ impl Light {
             .flat_map(|w| (0..w.parts()).map(move |k| (w, k)))
             .collect();
         more(&mut self.far, far.rows(), late, |j| far.horizon(sun, j))
-            && more(&mut self.map, far.map_rows(), late, |j| {
-                far.shade(hill, sun, j)
-            })
+            && more(&mut self.map, far.map_rows(), late, |j| far.shade(sun, j))
             && more(&mut self.walls, walls.len(), late, |k| {
                 let (wall, part) = walls[k];
                 wall.clear(hill, sun, part)
@@ -156,7 +154,7 @@ mod tests {
     #[test]
     fn a_new_hour_in_slices_is_the_one_made_at_once() {
         // It has walls.
-        let world = firn_world::World::build(firn_world::mountain("halfmoon").unwrap()).unwrap();
+        let world = firn_world::World::build(firn_world::home()).unwrap();
         let hill = Hill::Mountain(Arc::new(world));
         let [morning, evening] =
             [Vec3::new(0.7, 0.4, 0.6), Vec3::new(-0.92, 0.14, 0.36)].map(Vec3::normalize);

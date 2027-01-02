@@ -128,7 +128,7 @@ impl Ragdoll {
         let feet = [0, 1].map(|side| self.stance(side));
         for i in self.order {
             // A released ski skips back to the boot during the rise.
-            if !self.linked(i) {
+            if !self.linked(i) || !self.solid(i) {
                 continue;
             }
             let b = &self.bodies[i];

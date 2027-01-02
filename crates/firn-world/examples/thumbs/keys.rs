@@ -12,17 +12,17 @@ use std::f64::consts::{PI, TAU};
 
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{Pcg32, smoothstep};
-use firn_sim::sim::{Setup, Spawn, TICK};
+use firn_sim::sim::{Setup, TICK};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::Trick;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::Habits;
 use firn_sim::walls::stunt::{Stunt, Stunter};
-use firn_world::park::trial::share;
+use firn_world::share;
 use glam::DVec3;
 
-use super::{Site, mountain, sites, start, world};
+use super::{Site, place, sites, start, world};
 
 /// How far off a key is, s.
 const LATE: f64 = 0.08;
@@ -262,7 +262,7 @@ impl Hands {
 /// One flight off a jump, told by what the skier did.
 fn fly(known: &Known, wish: Wish, knows: Knows, seed: u64, trace: bool) -> Went {
     let site = known.site;
-    let mut sim = start(&site.world, site.spawn, site.setup, site.size);
+    let mut sim = start(&site.world, site.spawn, site.setup);
     let mut hands = Hands::new(wish, knows, seed);
     let mut went = Went::default();
     let mut down: Option<f64> = None;
@@ -374,7 +374,7 @@ fn tell(s: &Snapshot, now: f64, left: f64, stick: [f64; 2], known: &Known, tick:
 
 /// The straight air first.
 fn know(site: &Site) -> Known<'_> {
-    let mut sim = start(&site.world, site.spawn, site.setup, site.size);
+    let mut sim = start(&site.world, site.spawn, site.setup);
     let hands = Hands::new(Wish::turns([0.0; 2]), Knows::none(), 0);
     let mut stands = Vec::new();
     let (mut slope, mut air) = (0.0, site.air);
@@ -486,13 +486,13 @@ pub fn run(kind: &str) {
     let stick = kind == "stick";
     let only = std::env::var("ONLY").ok();
     let mut sites = sites(&[
-        "Small table, tuck",
-        "Medium table, tuck",
-        "Large table",
-        "Large table, tuck",
-        "Big Bang, tuck",
-        "Firn, natural lip",
-        "The Cannonball, tuck",
+        ("Freight Yard", 192, 15.0),
+        ("Freight Yard", 315, 17.0),
+        ("Freight Yard", 618, 21.0),
+        ("Big Air", 359, 24.0),
+        ("Big Air", 639, 27.0),
+        ("Big Air", 113, 24.0),
+        ("Big Air", 113, 31.0),
     ]);
     // From small to big.
     sites.sort_by(|a, b| a.air.total_cmp(&b.air));
@@ -741,26 +741,19 @@ fn wall(stick: bool, only: Option<&str>) {
         ("900", [2.5, 0.0]),
         ("backflip", [0.0, -1.0]),
     ];
-    let place = mountain("halfmoon").expect("a place");
-    let world = world(place, 2);
-    let drop = world.drop_points()[0].clone();
+    let world = world(place::home(), 2);
     for (name, turns) in TURNS {
         if only.is_some_and(|only| only != name) {
             continue;
         }
         let one = |knows: Knows, seed: u64| {
             let mut rng = Pcg32::new(seed, 91);
-            let spawn = Spawn {
-                x: drop.position.x,
-                z: drop.position.z,
-                heading: drop.facing.with_y(0.0).normalize_or(DVec3::Z),
-                speed: 2.5 + rng.range(-1.0, 1.0),
-            };
+            let spawn = place::spillway(&world, 8.3 + rng.range(-0.5, 0.5));
             let setup = Setup {
                 ski: SkiPreset::Powder,
                 ..Setup::default()
             };
-            let mut sim = start(&world, spawn, setup, 87.0);
+            let mut sim = start(&world, spawn, setup);
             let stunt = Stunt {
                 wall: 2,
                 spin: turns[0].signum() * f64::from(u8::from(turns[0] != 0.0)),
@@ -846,6 +839,6 @@ fn wall(stick: bool, only: Option<&str>) {
             }
             went
         };
-        row("Halfmoon, wall 2", f64::NAN, name, turns, &one);
+        row("Spillway, wall 2", f64::NAN, name, turns, &one);
     }
 }

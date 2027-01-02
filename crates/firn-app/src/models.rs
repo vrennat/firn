@@ -1,7 +1,12 @@
 //! Faceted mountain props.
 mod boulder;
 mod built;
+mod dock;
+mod groomer;
 mod kit;
+mod lift;
+mod lodge;
+mod park_chair;
 mod plants;
 mod stone;
 use crate::mesh::*;
@@ -65,9 +70,16 @@ fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], co
         }
     }
 }
+/// Layer of the spruce snow mask in the foliage atlas (see objects.wgsl).
+const BOUGH_SNOW: f32 = 4.;
+
 /// Height of the wood of a bough that starts at `y` and is `r` long, `t` of the way out.
 fn branch(y: f32, r: f32, t: f32) -> f32 {
     y + r * (0.24 - 0.15 * t - 0.29 * t * t)
+}
+
+fn pine_drift(reach: f32, dir: Vec3) -> f32 {
+    (0.005 + 0.17 * reach) * (1. + 0.38 * (dir.x * 8. + dir.z * 3.).sin())
 }
 
 /// A bough close by: a thin branch, and on it a pillow of snow unless it is `bare`. Its
@@ -82,10 +94,21 @@ fn bough(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, pine: [f32; 4]
                 let corner = |end: usize, k: usize| {
                     let ([t, wide, high], [u, v]) = (ends[end], edge[k]);
                     let middle = dir * (r * t) + Vec3::Y * branch(y, r, t);
-                    let normal = side * u + Vec3::Y * (v + up) + dir * (0.18 * t);
                     let at = middle + side * (u * wide) + Vec3::Y * (v * high);
                     let loose = 0.12 + 0.88 * t.max(0.).powi(2);
-                    (at, normal, [0.5 + 0.5 * u, t], 0.44 + 0.56 * t, loose)
+                    let light = 0.44 + 0.56 * t;
+                    let mut normal = side * u + Vec3::Y * (v + up) + dir * (0.18 * t);
+                    if mat == PropMat::Snow {
+                        // The shoulder turns down towards the tip. Both sides
+                        // meet on the spine of the mask at each pointed end.
+                        let across = if wide > 0. { u } else { 0. };
+                        let uv = [0.5 + 0.5 * across, t.max(0.)];
+                        normal += dir * (0.68 * t.powi(3));
+                        let open = light * (1. - 0.32 * across * across - 0.22 * t.powi(6));
+                        (at, normal, uv, open, loose)
+                    } else {
+                        (at, normal, [0.5 + 0.5 * u, t], light, loose)
+                    }
                 };
                 let [a, b, c, d] = [corner(0, 0), corner(0, 1), corner(1, 0), corner(1, 1)];
                 for (tri, end) in [([a, c, b], 0), ([b, c, d], 1)] {
@@ -100,7 +123,7 @@ fn bough(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, pine: [f32; 4]
                             tri.map(|c| c.3),
                             tri.map(|c| c.4),
                             mat,
-                            0.,
+                            if mat == PropMat::Snow { BOUGH_SNOW } else { 0. },
                         );
                     }
                 }
@@ -111,10 +134,10 @@ fn bough(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, pine: [f32; 4]
     let round = [[0., -1.], [0.87, 0.5], [-0.87, 0.5], [0., -1.]];
     sweep(&round, &wood, 0., [0.075, 0.036, 0.026, 0.], PropMat::Bark);
     if !bare {
-        let high = r * 0.117 + 0.005;
-        let pillow = [[-0.09, 0.], [0.42, 1.], [0.82, 0.6], [1., 0.]]
+        let high = pine_drift(r, dir);
+        let pillow = [[-0.09, 0.], [0.42, 1.], [0.74, 0.76], [1., 0.]]
             .map(|[t, size]| [t, width * size, high * size]);
-        let top = [[-1., 0.], [-0.58, 0.76], [0.58, 0.76], [1., 0.]];
+        let top = [[-1., 0.], [-0.38, 0.92], [0.38, 0.92], [1., 0.]];
         sweep(&top, &pillow, 0., kit::SNOW, PropMat::Snow);
         sweep(&[[1., 0.], [-1., 0.]], &pillow, -1.5, pine, PropMat::Snow);
     }
@@ -215,34 +238,31 @@ fn foliage_card(
     }
 }
 
-/// The snow on a bough, as high and as wide as that of [`bough`]: a roof of four triangles,
-/// or flat with two.
-fn bough_cap(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, peaked: bool) {
+/// Follow the loaded branch with two cross sections, or one in the distance.
+/// The same mask as the close mesh supplies the scalloped edges.
+fn bough_cap(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, bent: bool) {
     let side = Vec3::Y.cross(dir);
-    let middle = dir * (r * 0.42) + Vec3::Y * (y + r * 0.126);
-    let h = Vec3::Y * (r * 0.117 + 0.005);
-    let lift = if peaked { Vec3::ZERO } else { h * 0.65 };
-    // Place, normal, place on the material, light and how loose it is.
+    let h = pine_drift(r, dir);
     let root = Vec3::Y * (y + r * 0.25) - dir * (r * 0.05);
     let root = (root, Vec3::Y, [0.5, 0.], 0.46, 0.12);
-    let top = (middle + h, Vec3::Y + dir * 0.12, [0.5, 0.42], 0.68, 0.3);
-    let edge = |k: f32| {
-        let normal = side * (0.78 * k) + Vec3::Y * 0.62 + dir * 0.08;
-        let at = middle + side * (width * k) + lift;
-        (at, normal, [0.5 + 0.5 * k, 0.42], 0.68, 0.3)
+    let section = |t: f32, span: f32, lift: f32| {
+        let middle = dir * (r * t) + Vec3::Y * (branch(y, r, t) + h * lift);
+        [-1., 1.].map(|k| {
+            let normal = side * k + Vec3::Y + dir * (0.15 + 0.58 * t);
+            let at = middle + side * (width * span * k);
+            let uv = [0.5 + 0.46 * k, t];
+            (at, normal, uv, 0.44 + 0.52 * t, 0.12 + 0.88 * t * t)
+        })
     };
-    let [left, right] = [edge(-1.), edge(1.)];
     let tip = dir * (r * 0.96) + Vec3::Y * (y - r * 0.17);
-    let tip = (tip, dir * 0.4 + Vec3::Y * 0.9, [0.5, 1.], 1., 1.);
-    let tris: &[_] = if peaked {
-        &[
-            [root, top, left],
-            [root, right, top],
-            [top, tip, left],
-            [top, right, tip],
-        ]
+    let tip = (tip, dir + Vec3::Y * 0.4, [0.5, 1.], 0.78, 1.);
+    let tris: &[_] = if bent {
+        let [a, b] = section(0.31, 1., 0.58);
+        let [c, d] = section(0.72, 0.87, 0.52);
+        &[[root, a, b], [a, c, b], [b, c, d], [c, tip, d]]
     } else {
-        &[[root, tip, left], [root, right, tip]]
+        let [a, b] = section(0.49, 1.13, 0.64);
+        &[[root, a, b], [a, tip, b]]
     };
     for tri in tris {
         tri_ext(
@@ -254,7 +274,7 @@ fn bough_cap(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, peaked: bo
             tri.map(|c| c.3),
             tri.map(|c| c.4),
             PropMat::Snow,
-            0.,
+            BOUGH_SNOW,
         );
     }
 }
@@ -349,18 +369,24 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     if shape >= 3 {
         return boulder::rock(shape - 3, lod);
     } else {
-        let width = RADII[shape];
+        // The outer sprays define the silhouette. RADII measures the
+        // denser wood that brushes a skier underneath them.
+        let width = [0.153, 0.222, 0.119][shape];
         let pine = [
             [0.013, 0.076, 0.059, 0.0],
             [0.021, 0.080, 0.046, 0.0],
             [0.011, 0.057, 0.064, 0.0],
         ][shape];
         if lod == 3 {
-            // A sheet for the picture of the tree. The shader gives it its size and turns it.
+            // Skip transparent sides of the atlas in both the shadow and
+            // colour passes. Trim the positions and UVs together so even a
+            // narrow spruce keeps its scale and the same wind exposure.
+            let left = [0.125, 0., 0.1875][shape];
+            let right = 1. - left;
             let corner = |[u, v]: [f32; 2]| Vec3::new(2. * u - 1., 2. * v - 1., 0.);
             for uv in [
-                [[0., 0.], [1., 0.], [0., 1.]],
-                [[0., 1.], [1., 0.], [1., 1.]],
+                [[left, 0.], [right, 0.], [left, 1.]],
+                [[left, 1.], [right, 0.], [right, 1.]],
             ] {
                 let at = uv.map(corner);
                 tri_ext(
@@ -377,20 +403,16 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
             }
         } else {
             smooth_trunk(&mut m, seed, [8, 6, 4][lod]);
-            // Use exactly the same whorls and broken twigs at each LOD.
-            // Simplify the cross section, never the outline of the crown.
-            let layers = [17, 15, 19][shape];
+            // The long tiers carry the outline. Shorter, recessed fans
+            // between them darken the core without filling in the notches.
+            let layers = [13, 11, 15][shape];
             let mut rng = Pcg32::new(seed, 85);
             for i in 0..layers {
-                let t = i as f32 / layers as f32;
-                // Growth slows towards the leader. The shorter upper limbs
-                // sit closer together so that the stem stays inside the crown.
-                let y = 0.05 + (t + 0.30 * t * (1. - t)) * 0.94;
-                let taper = ((y - 0.13) / 0.845).max(0.);
-                // Keep the spread around the skier as in [`branches`]. At
-                // the top young shoots fill out either side of the leader.
-                let whorl = 1. - 0.87 * taper.powf([1.18, 0.89, 1.67][shape]);
-                let r = width * (whorl + 0.13 * taper.powi(2)) * rng.range(0.85, 1.10) as f32;
+                let t = i as f32 / (layers - 1) as f32;
+                let y = 0.17 + (t + 0.28 * t * (1. - t)) * 0.795;
+                let tier = if i % 2 == 0 { 1. } else { 0.72 };
+                let taper = 1. - 0.81 * t.powf([1.35, 1.33, 1.54][shape]);
+                let r = width * taper * tier * rng.range(0.90, 1.04) as f32;
                 let outer_shade = 0.78 + 0.28 * t;
                 let bough_pine = [
                     pine[0] * outer_shade,
@@ -398,19 +420,27 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     pine[2] * outer_shade,
                     0.0,
                 ];
-                let count = 8 - i / 5;
+                // Neighbouring fans catch the same drift. The short tiers
+                // under their eaves and some exposed arms stay nearly bare.
+                let shelter = if i % 2 == 1 { 0.26 } else { 1. };
+                let count = 9 - i / 4 - 2 * (i % 2);
                 for j in 0..count {
                     let phi = j as f32 * std::f32::consts::TAU / count as f32
                         + i as f32 * 2.4
                         + rng.range(-0.18, 0.18) as f32;
                     let dir = Vec3::new(phi.cos(), 0., phi.sin());
-                    let y = y + r.max(0.052) * rng.range(-0.34, 0.34) as f32;
-                    let r = r * rng.range(0.74, 1.13) as f32;
-                    let w = r * rng.range(0.21, 0.35) as f32;
-                    let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
+                    let y = y + r * rng.range(-0.075, 0.075) as f32;
+                    let r = r * rng.range(0.83, 1.06) as f32;
+                    let w = r * rng.range(0.31, 0.41) as f32;
+                    let catch = 0.91 + 0.38 * (phi + i as f32 * 1.7).cos();
+                    let load = shelter * catch * rng.range(0.62, 1.27) as f32;
+                    let bare = load < 0.28;
                     let limb = plants::spruce::Limb {
                         dir,
-                        root: y + 0.24 * r,
+                        root: y,
+                        lowest: i == 0,
+                        load,
+                        slope: [0.29, 0.07, 0.53][shape],
                         reach: r,
                         width: w,
                         needles: bough_pine,
@@ -433,8 +463,14 @@ pub fn shapes(model: Model) -> usize {
         // Drawn with the forest.
         Fir | Sapling => 0,
         Bush => plants::ALDERS.len(),
-        Crag | Lava | Fin | Needle | Chalk | Snag | Birch | Dwarf | Lumps => 3,
-        OldPine | Icefall | Serac | Chalet => 2,
+        // An empty quad and one quad per uphill party.
+        Chair => 1 + crate::net::local::CABIN_PARTIES.len(),
+        Crag | Fin => firn_world::scenery::granite::shapes(model),
+        Needle | Chalk | Snag | Dwarf | Lumps => 3,
+        Birch => firn_world::scenery::trunk::BIRCHES,
+        Icefall => 4,
+        OldPine => firn_world::scenery::trunk::PINES,
+        Serac | Chalet | Refuge => 2,
         _ => 1,
     }
 }
@@ -443,10 +479,18 @@ pub fn edges(model: Model) -> &'static [f32] {
     use Model::*;
     match model {
         Birch => &[5., 16., 30.],
-        Crag | Lava => &[30., 90.],
+        Crag => &[30.],
         Fin => &[45.],
+        PerchRock => &[20., 70.],
+        Serac => &[74.],
         Dwarf => &[14., 45., 90.],
         Bush => &[60.],
+        Chair => &[150.],
+        GondolaTower => &[68., 215.],
+        Cabin => &[110., 260.],
+        Groomer => &[38., 112.],
+        CrowbarHut => &[55., 180.],
+        m if m.has_platforms() => &[70., 260.],
         Snag => &[14., 45., 100.],
         OldPine => &[14., 28., 75., 120.],
         _ => &[],
@@ -466,22 +510,20 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         OldPine => plants::old_pine(k, lod),
         Birch => plants::birch(k, lod),
         Log => plants::log(k),
-        Stump => plants::stump(k),
-        Crag => stone::crag(k, false, lod),
-        Lava => stone::crag(k, true, lod),
-        Fin => stone::fin(k, shape, lod),
+        Crag | Fin => stone::granite::build(k, model, shape, lod),
         Needle => stone::needle(k, false),
         Chalk => stone::needle(k, true),
+        PerchRock => stone::perch::build(k, lod),
         Icefall => stone::icefall(k),
-        Serac => stone::serac(k),
+        Serac => stone::serac(k, lod),
         Lumps => stone::lumps(k, shape),
         Hut => built::hut(k, false),
         RimeHut => built::hut(k, true),
+        Refuge if shape == 1 => lodge::build(k),
         Refuge => built::refuge(k),
         Barn => built::barn(k),
         Chalet => built::chalet(k, [kit::TIMBER, kit::PLANK][shape % 2]),
         Church => built::church(k),
-        Bell => built::bell(k),
         Mast => built::mast(k),
         Cairn => stone::cairn(k, 0.),
         Cross => built::cross(k),
@@ -490,15 +532,19 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Lantern => built::lantern(k),
         Floodlight => built::floodlight(k),
         PaperLantern => built::paper_lantern(k),
-        SnowBridge => built::snow_bridge(k),
-        SlatFence => built::slat_fence(k),
-        Footbridge => built::footbridge(k),
         Station => built::station(k),
-        Pylon => built::pylon(k),
-        Chair => built::chair(k),
-        FallenChair => built::fallen_chair(k),
+        WestDock => dock::build(k, lod),
+        EastDock => dock::folded::build(k, lod, &firn_world::scenery::head::EAST_DOCK),
+        Icehouse => dock::folded::build(k, lod, &firn_world::scenery::head::ICEHOUSE),
+        Crowbar => dock::folded::build(k, lod, &firn_world::scenery::head::CROWBAR),
+        CrowbarHut => dock::wind::build(k, lod),
+        Sugarhouse => dock::folded::build(k, lod, &firn_world::scenery::head::SUGARHOUSE),
+        Chair => park_chair::build(k, shape.checked_sub(1), lod == 0),
+        GondolaTower if lod > 0 => lift::tower(k, lod == 2),
+        Cabin if lod > 0 => lift::cabin(k, lod == 2),
         GondolaTower => built::gondola_tower(k),
         Cabin => built::cabin(k),
+        Groomer => groomer::build(k, lod),
     }
     kit.mesh
 }
@@ -511,7 +557,7 @@ pub fn cable(rope: &firn_world::scenery::Rope, line: &[glam::DVec3]) -> PropMesh
     const N: u32 = 4;
     for s in [-1., 1.] {
         let first = m.vertices.len() as u32;
-        let offset = side * (s * rope.gauge());
+        let offset = side * (s * firn_world::scenery::Rope::GAUGE);
         for &point in line {
             let p = point + offset - start;
             for i in 0..N {
@@ -614,12 +660,60 @@ mod tests {
             .collect()
     }
 
+    // The rigid decks start just above zero so that only their piers stretch
+    // down the slope. Exempt a deck only where every bearing meets a deep pier.
+    fn supported_decks(faces: &[(usize, [PropVertex; 3])]) -> Vec<usize> {
+        let mut bounds = HashMap::new();
+        for (piece, face) in faces {
+            let (lo, hi) = bounds.entry(*piece).or_insert((Vec3::MAX, Vec3::MIN));
+            for v in face {
+                let p = Vec3::from(v.position);
+                *lo = lo.min(p);
+                *hi = hi.max(p);
+            }
+        }
+        let post = firn_world::scenery::STATION_POST as f32;
+        let spans = |lo: Vec3, hi: Vec3, (x, z)| lo.x < x && x < hi.x && lo.z < z && z < hi.z;
+        let mut decks = vec![];
+        for seats in [
+            &[(-post, -2.6), (-post, 2.6)][..],
+            &[(post, -2.6), (post, 2.6)],
+            &[(3.6, -3.8)],
+        ] {
+            for (&piece, &(lo, hi)) in &bounds {
+                if (0.0..0.05).contains(&lo.y)
+                    && seats.iter().all(|&seat| {
+                        spans(lo, hi, seat)
+                            && bounds.values().any(|&(foot, top)| {
+                                foot.y < -1. && top.y >= lo.y && spans(foot, top, seat)
+                            })
+                    })
+                {
+                    assert!(!decks.contains(&piece));
+                    decks.push(piece);
+                    break;
+                }
+            }
+        }
+        decks
+    }
+
     /// Undersides of the parts that reach the ground, in units of the model: their
     /// faces that look down. Icicles, boughs and eaves may well
     /// hang over the snow, so only the lowest of them count, but of rock all that
     /// belong to a slanting underside.
-    fn soles(mesh: &PropMesh, rock: bool) -> Vec<[Vec3; 3]> {
+    fn soles(mesh: &PropMesh, model: Model) -> Vec<[Vec3; 3]> {
+        use Model::*;
+        let rock = matches!(
+            model,
+            Crag | Fin | Needle | Chalk | PerchRock | Icefall | Serac | Lumps
+        );
         let faces = parts(mesh);
+        let decks = if model == Station {
+            supported_decks(&faces)
+        } else {
+            vec![]
+        };
         let mut low = HashMap::new();
         for (piece, f) in &faces {
             let low = low.entry(*piece).or_insert(f32::MAX);
@@ -630,11 +724,51 @@ mod tests {
             let low = low[&piece];
             let face = f.map(|v| Vec3::from(v.position));
             let most = low + if rock { 0.35 } else { 0.03 };
-            if low < 0.05 && f[0].normal[1] < -0.5 && face.iter().any(|p| p.y < most) {
+            if low < 0.05
+                && f[0].normal[1] < -0.5
+                && face.iter().any(|p| p.y < most)
+                && !decks.contains(&piece)
+            {
                 soles.push(face);
             }
         }
         soles
+    }
+
+    #[test]
+    fn station_decks_need_both_platform_piers_and_the_cabin_base() {
+        let mesh = scenery(Model::Station, 0, 0);
+        let decks = supported_decks(&parts(&mesh));
+        assert_eq!(decks.len(), 3);
+        assert!(
+            soles(&mesh, Model::Station)
+                .iter()
+                .flatten()
+                .all(|p| p.y < 0.)
+        );
+
+        // Lift each foot in turn. Both it and the deck it supported
+        // must now be checked against the snow.
+        let post = firn_world::scenery::STATION_POST as f32;
+        for (x, z) in [
+            (-post, -2.6),
+            (-post, 2.6),
+            (post, -2.6),
+            (post, 2.6),
+            (3.6, -3.8),
+        ] {
+            let mut loose = scenery(Model::Station, 0, 0);
+            for v in &mut loose.vertices {
+                let [a, y, b] = v.position;
+                if (a - x).hypot(b - z) < 1.5 && y < -1. {
+                    v.position[1] = 0.03;
+                }
+            }
+            assert_eq!(supported_decks(&parts(&loose)).len(), 2);
+            let feet = soles(&loose, Model::Station);
+            assert!(feet.iter().flatten().any(|p| p.y == 0.03));
+            assert!(feet.iter().flatten().any(|p| (0.0..0.02).contains(&p.y)));
+        }
     }
 
     #[test]
@@ -663,105 +797,165 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         let mut feet = HashMap::new();
         let models = [
-            Crag, Fin, Lava, Lumps, Dwarf, Bush, Straw, Pole, Needle, Chalk, Serac,
+            Crag, Fin, Lumps, Dwarf, Bush, Straw, Pole, Needle, Chalk, Serac,
         ];
-        for id in ["firn", "cinderbank"] {
-            let mut w = firn_world::World::build(firn_world::mountain(id).unwrap()).unwrap();
-            w.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
-            w.things(0., 0., 1e4, &mut |t| {
-                // Each shape and level of detail must reach the ground on a slope.
-                if shapes(t.model) > 0 {
-                    let shape = t.variant as usize % shapes(t.model);
-                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
-                        let rock = matches!(
-                            t.model,
-                            Crag | Lava | Fin | Needle | Chalk | Icefall | Serac | Lumps
-                        );
-                        (0..=edges(t.model).len())
-                            .flat_map(|lod| soles(&scenery(t.model, shape, lod), rock))
-                            .collect::<Vec<_>>()
-                    });
-                    for face in &*soles {
-                        let gap = face
-                            .map(|p| {
-                                let at = t.point(p.as_dvec3());
-                                at.y - w.height(at.x, at.z)
-                            })
-                            .into_iter()
-                            .fold(f64::MAX, f64::min);
-                        assert!(
-                            gap <= 0.1,
-                            "{id}: {:?} at {:?} hangs {gap} m above ground",
-                            t.model,
-                            t.position
-                        );
-                    }
-                }
-                if !models.contains(&t.model) {
-                    return;
-                }
+        let mut w = firn_world::World::build(firn_world::home()).unwrap();
+        w.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+        // Look for the pieces where the ground is the most level first. What
+        // lies on a slope is skewed along it, and its contacts are not.
+        let mut things = vec![];
+        w.things(0., 0., 1e4, &mut |t| things.push(*t));
+        things.sort_by(|a, b| a.tilt.length().total_cmp(&b.tilt.length()));
+        for t in &things {
+            // Each shape and level of detail must reach the ground on a slope.
+            if shapes(t.model) > 0 {
                 let shape = t.variant as usize % shapes(t.model);
-                if !seen.insert((t.model, shape)) {
-                    return;
+                let (soles, low) = feet.entry((t.model as usize, shape)).or_insert_with(|| {
+                    let soles: Vec<_> = (0..=edges(t.model).len())
+                        .flat_map(|lod| soles(&scenery(t.model, shape, lod), t.model))
+                        .collect();
+                    let points = scenery(t.model, shape, 0).vertices;
+                    let low = points.iter().map(|v| v.position[1]).fold(0., f32::min);
+                    (soles, low)
+                });
+                // As it is drawn, with the legs of a raised tower down to the snow.
+                let t = crate::scenery::seat_tower(*t, *low);
+                for face in &*soles {
+                    let gap = face
+                        .map(|p| {
+                            let at = t.point(p.as_dvec3());
+                            at.y - w.height(at.x, at.z)
+                        })
+                        .into_iter()
+                        .fold(f64::MAX, f64::min);
+                    assert!(
+                        gap <= 0.1,
+                        "{:?} at {:?} hangs {gap} m above ground",
+                        t.model,
+                        t.position
+                    );
                 }
-                let mesh = scenery(t.model, shape, 0);
-                let mut bounds = HashMap::new();
-                // The snow on a stone is a skin of its own, and what one hits is the stone.
-                let skin = |face: &[PropVertex; 3]| {
-                    let snow = f32::from(PropMat::Snow as u8);
-                    matches!(t.model, Crag | Fin | Needle | Chalk)
-                        && face.iter().all(|v| v.meta[2] == snow)
-                };
-                for (piece, face) in parts(&mesh) {
-                    if skin(&face) {
-                        continue;
-                    }
-                    let (low, high) = bounds.entry(piece).or_insert((Vec3::MAX, Vec3::MIN));
-                    for v in face {
-                        let p = Vec3::from(v.position);
-                        *low = low.min(p);
-                        *high = high.max(p);
-                    }
+            }
+            if !models.contains(&t.model) {
+                continue;
+            }
+            let shape = t.variant as usize % shapes(t.model);
+            if !seen.insert((t.model, shape)) {
+                continue;
+            }
+            let mesh = scenery(t.model, shape, 0);
+            let mut bounds = HashMap::new();
+            // The snow on a stone is a skin of its own, and what one hits is the stone.
+            let skin = |face: &[PropVertex; 3]| {
+                let snow = f32::from(PropMat::Snow as u8);
+                matches!(t.model, Crag | Fin | Needle | Chalk)
+                    && face.iter().all(|v| v.meta[2] == snow)
+            };
+            for (piece, face) in parts(&mesh) {
+                if skin(&face) {
+                    continue;
                 }
-                let kind = match t.model {
-                    Lumps => Some(ContactKind::Crust),
-                    Pole => Some(ContactKind::Marker),
-                    Dwarf | Bush | Straw => Some(ContactKind::Foliage),
-                    _ => None,
-                };
-                let mut checked = 0;
-                for (low, high) in bounds.into_values() {
-                    if high.y < 0. {
-                        continue;
-                    }
-                    // Leave the buried roots out of the bounding box.
-                    let mid = low.with_y(low.y.max(0.)).midpoint(high);
-                    let p = t.point(mid.as_dvec3());
-                    let mut hit = false;
-                    if let Some(kind) = kind {
-                        w.contacts(p.x, p.z, 0., 0., &mut |c| {
-                            let [a, b] = c.axis;
-                            let d = b - a;
-                            let u = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0., 1.);
-                            hit |= c.kind == kind && p.distance(a + d * u) <= c.radius;
-                        });
-                    } else {
-                        w.obstacles(p.x, p.z, 0., &mut |o| {
-                            hit |= o.kind == ObstacleKind::Rock
-                                && !o.is_whole()
-                                && p.distance(o.position) <= o.radius;
-                        });
-                    }
-                    assert!(hit, "{:?} {shape} misses {mid:?}", t.model);
-                    checked += 1;
+                let (low, high) = bounds.entry(piece).or_insert((Vec3::MAX, Vec3::MIN));
+                for v in face {
+                    let p = Vec3::from(v.position);
+                    *low = low.min(p);
+                    *high = high.max(p);
                 }
-                assert!(checked > 0);
-                println!("{:?} {shape}: {checked} pieces", t.model);
-            });
+            }
+            let kind = match t.model {
+                Lumps => Some(ContactKind::Crust),
+                Pole => Some(ContactKind::Marker),
+                Dwarf | Bush | Straw => Some(ContactKind::Foliage),
+                _ => None,
+            };
+            let mut checked = 0;
+            for (low, high) in bounds.into_values() {
+                if high.y < 0. {
+                    continue;
+                }
+                // Leave the buried roots out of the bounding box.
+                let mid = low.with_y(low.y.max(0.)).midpoint(high);
+                let p = t.point(mid.as_dvec3());
+                let mut hit = false;
+                if let Some(kind) = kind {
+                    w.contacts(p.x, p.z, 0., 0., &mut |c| {
+                        let [a, b] = c.axis;
+                        let d = b - a;
+                        let u = ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0., 1.);
+                        hit |= c.kind == kind && p.distance(a + d * u) <= c.radius;
+                    });
+                } else if matches!(t.model, Crag | Fin) {
+                    w.rock_blocks(p.x, p.z, 0., &mut |block| {
+                        hit |= block
+                            .iter()
+                            .all(|plane| (p - plane.point).dot(plane.normal) <= 0.);
+                    });
+                } else {
+                    // The middle of the box around a leaning block can be just outside it.
+                    let near = 0.03 * t.size;
+                    w.obstacles(p.x, p.z, near, &mut |o| {
+                        hit |= o.kind == ObstacleKind::Rock
+                            && !o.is_whole()
+                            && p.distance(o.position) <= o.radius + near;
+                    });
+                }
+                assert!(hit, "{:?} {shape} misses {mid:?}", t.model);
+                checked += 1;
+            }
+            assert!(checked > 0);
+            println!("{:?} {shape}: {checked} pieces", t.model);
         }
         for model in models {
             for shape in 0..shapes(model) {
                 assert!(seen.contains(&(model, shape)), "untested {model:?} {shape}");
+            }
+        }
+    }
+
+    #[test]
+    fn birch_keeps_three_separate_stems_above_the_fork() {
+        for shape in 0..shapes(Model::Birch) {
+            for lod in 0..=edges(Model::Birch).len() {
+                let tree = scenery(Model::Birch, shape, lod);
+                // Intersect the stems above the common fork and below the
+                // first side branch. Count clusters in the horizontal plane.
+                let mut stems = Vec::<Vec3>::new();
+                for tri in tree.indices.as_chunks::<3>().0 {
+                    let [a, b, c] = tri.map(|i| Vec3::from(tree.vertices[i as usize].position));
+                    for (p, q) in [(a, b), (b, c), (c, a)] {
+                        if (p.y < 0.42) == (q.y < 0.42) {
+                            continue;
+                        }
+                        let at = p.lerp(q, (0.42 - p.y) / (q.y - p.y));
+                        if stems.iter().all(|s| s.distance(at) > 0.035) {
+                            stems.push(at);
+                        }
+                    }
+                }
+                assert_eq!(stems.len(), 3, "shape {shape}, lod {lod}: {stems:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stone_pine_snow_has_a_cutout_and_faces_up_at_each_distance() {
+        for shape in 0..shapes(Model::OldPine) {
+            for lod in 0..=edges(Model::OldPine).len() {
+                let mesh = scenery(Model::OldPine, shape, lod);
+                let mut caps = 0;
+                for tri in mesh.indices.as_chunks::<3>().0 {
+                    let v = tri.map(|i| mesh.vertices[i as usize]);
+                    if v[0].meta[2] != PropMat::Snow as u8 as f32 {
+                        continue;
+                    }
+                    assert!(v.iter().all(|p| p.meta[3] == BOUGH_SNOW));
+                    // The shader shades the back of a cap as dark needles.
+                    let [a, b, c] = v.map(|p| Vec3::from(p.position));
+                    let n = v.map(|p| Vec3::from(p.normal)).into_iter().sum::<Vec3>();
+                    assert!((b - a).cross(c - a).dot(n) > 0.);
+                    caps += 1;
+                }
+                assert!(caps > 0);
             }
         }
     }
@@ -811,7 +1005,6 @@ mod tests {
     }
 
     /// Places grow thousands of these, and most of them stand hundreds of metres away.
-    /// Old pines with 3304 triangles each once took 45 of 60 ms at the Sawtooth.
     #[test]
     fn plants_far_away_cost_little() {
         use Model::*;
@@ -820,9 +1013,29 @@ mod tests {
                 let count = |lod| scenery(model, shape, lod).indices.len() / 3;
                 let counts: Vec<_> = (0..=edges(model).len()).map(count).collect();
                 assert!(counts.is_sorted_by(|a, b| a > b), "{model:?} {counts:?}");
-                assert!(*counts.last().unwrap() <= 400, "{model:?} {counts:?}");
+                let budget = match model {
+                    Birch => 16,
+                    OldPine => 120,
+                    _ => 400,
+                };
+                assert!(*counts.last().unwrap() <= budget, "{model:?} {counts:?}");
             }
         }
+    }
+
+    #[test]
+    fn bell_house_snow_cap_clears_the_skiable_deck() {
+        let refuge = scenery(Model::Refuge, 0, 0);
+        // The backup cap sits above the timber coping but below the
+        // skiable snow at y = 0.23 (Scenery::deck).
+        let mut top = f32::NEG_INFINITY;
+        for vertex in &refuge.vertices {
+            let [_, y, z] = vertex.position;
+            if z > 4.35 && y < 0.5 && vertex.meta[2] == PropMat::Snow as u8 as f32 {
+                top = top.max(y);
+            }
+        }
+        assert!(top > 0.16 && top <= 0.21, "snow cap at {top}");
     }
 
     #[test]
@@ -857,13 +1070,11 @@ mod tests {
         assert_eq!(pieces.len(), 12 * 6);
     }
 
-    /// Bell House (`Refuge` & `Bell`) and sibling alpine buildings must have finite
-    /// geometry, deeply grounded foundations, a single chimney on `Refuge`, recessed
-    /// glazing well clear of wall planes (no Z-fighting/pop-in), and smooth bell casting.
+    /// Alpine buildings need grounded foundations and recessed glazing.
     #[test]
     fn bell_house_and_alpine_buildings_are_grounded_and_well_formed() {
         use Model::*;
-        for model in [Bell, Refuge, Hut, RimeHut, Barn, Chalet, Church, Station] {
+        for model in [Refuge, Hut, RimeHut, Barn, Chalet, Church, Station] {
             for shape in 0..shapes(model) {
                 let mesh = scenery(model, shape, 0);
                 assert!(!mesh.vertices.is_empty(), "{model:?} empty");
@@ -892,22 +1103,6 @@ mod tests {
                 );
             }
         }
-
-        // Bell has high-resolution smooth cast bronze lathe + hollow interior.
-        let bell = scenery(Bell, 0, 0);
-        let bronze_verts = bell
-            .vertices
-            .iter()
-            .filter(|v| {
-                v.meta[2] == PropMat::Metal as u8 as f32
-                    && v.position[1] > 2.7
-                    && v.position[1] < 4.3
-            })
-            .count();
-        assert!(
-            bronze_verts >= 800,
-            "bell casting should be high-resolution lathed bronze, got {bronze_verts} verts"
-        );
 
         // Refuge has a single sensible chimney at x ≈ +3.8 (no second chimney around x ≈ -4.6;
         // roof ridge snow cap peaks at y ≈ 9.64 m, chimney rises to y ≈ 11.4 m)
@@ -968,6 +1163,59 @@ mod tests {
                     max_e <= 2.6,
                     "wall triangle edge {max_e:.2}m is too long for curved lens projection"
                 );
+            }
+        }
+    }
+
+    /// Check both directions. The chips can move a few centimetres off
+    /// a plane but the corners must stay put through the changes of mesh.
+    #[test]
+    fn jagged_rocks_are_hit_where_they_are_drawn() {
+        use firn_world::scenery::granite;
+        for model in [Model::Crag, Model::Fin] {
+            for shape in 0..shapes(model) {
+                let mut blocks = Vec::new();
+                granite::blocks(model, shape, &mut |b| blocks.push(b.to_vec()));
+                assert!((1..=4).contains(&blocks.len()));
+                for lod in 0..=edges(model).len() {
+                    let mesh = scenery(model, shape, lod);
+                    let mut corners = vec![];
+                    for vertex in &mesh.vertices {
+                        let p = Vec3::from(vertex.position).as_dvec3();
+                        assert!(
+                            blocks.iter().any(|planes| planes
+                                .iter()
+                                .filter(|f| f.normal.y == 0.)
+                                .all(|f| (p - f.point).dot(f.normal) <= 1e-6)),
+                            "{model:?} {shape} {lod} overhangs the footprint at {p}"
+                        );
+                        if vertex.meta[2] == PropMat::Snow as u8 as f32 {
+                            continue;
+                        }
+                        assert!(
+                            blocks.iter().any(|planes| planes
+                                .iter()
+                                .all(|f| (p - f.point).dot(f.normal) <= 0.0051)),
+                            "{model:?} {shape} {lod} outside {p}"
+                        );
+                        corners.push(p);
+                    }
+                    assert!(!corners.is_empty());
+                    for planes in &blocks {
+                        for face in planes {
+                            let on_face = corners
+                                .iter()
+                                .filter(|&&v| {
+                                    (v - face.point).dot(face.normal).abs() < 0.0046
+                                        && planes
+                                            .iter()
+                                            .all(|f| (v - f.point).dot(f.normal) < 0.0046)
+                                })
+                                .count();
+                            assert!(on_face >= 3, "{model:?} {shape} {lod} missing {face:?}");
+                        }
+                    }
+                }
             }
         }
     }

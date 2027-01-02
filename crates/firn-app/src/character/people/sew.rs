@@ -6,6 +6,7 @@ use super::body::{Form, Hold};
 use super::field::{mix, step};
 use super::material::Slot;
 use super::net::{Skin, settle, slope};
+use crate::character::hair;
 use crate::character::skeleton::Bone;
 use crate::mesh::{EDGE_RANGE, SkinMesh, SkinVertex};
 use glam::{Quat, Vec2, Vec3};
@@ -545,15 +546,17 @@ impl Piece {
         for c in &self.corners {
             let (joints, weights) = c.hold.packed();
             let is = |low: Bone, high: Bone| (low as u8..=high as u8).contains(&joints[0]);
-            // What the chest camera must not see.
+            // Keep the inside of the jacket out of view.
             let under_lens = joints[0] <= Bone::ClavicleL as u8
                 || joints[0] == Bone::ClavicleR as u8
-                || is(Bone::Pack, Bone::Hair2);
-            // The open jaws fade with their own ski during retrieval.
-            let ski = if is(Bone::SkiL0, Bone::SkiL6) || joints[0] == Bone::HeelL as u8 {
+                || is(Bone::Pack, Bone::Hood)
+                || (hair::FIRST..hair::END).contains(&usize::from(joints[0]));
+            // Loose binding hardware fades with its own ski during retrieval.
+            let hardware = |heel: Bone, brake: Bone| [heel as u8, brake as u8].contains(&joints[0]);
+            let ski = if is(Bone::SkiL0, Bone::SkiL6) || hardware(Bone::HeelL, Bone::BrakeL) {
                 1
             } else {
-                2 * u8::from(is(Bone::SkiR0, Bone::SkiR6) || joints[0] == Bone::HeelR as u8)
+                2 * u8::from(is(Bone::SkiR0, Bone::SkiR6) || hardware(Bone::HeelR, Bone::BrakeR))
             };
             mesh.vertices.push(SkinVertex {
                 position: c.p.to_array(),

@@ -294,7 +294,7 @@ fn render_lane(hill: &TestHill, lane: Lane, config: &AudioConfig) -> Vec<f32> {
         let state = SoundState::from_snapshot(&snap, ambience, head_yaw);
         synth.set_state(state);
         for ev in &snap.events {
-            if let Some(sev) = SoundEvent::from_sim_event(ev, &snap, head_yaw) {
+            if let Some(sev) = SoundEvent::from_sim_event(ev, &snap, head_yaw, hill) {
                 synth.push_event(sev);
             }
         }

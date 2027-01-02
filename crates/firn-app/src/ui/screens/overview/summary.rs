@@ -3,7 +3,7 @@ use super::*;
 use crate::game::RunProfile;
 
 pub(super) fn draw(p: &egui::Painter, theme: &UiTheme, session: &GameSession, area: Rect, s: f32) {
-    let Some(info) = session.drop_infos.get(session.settings.drop_index) else {
+    let Some(info) = session.drop_infos.get(session.settings.run.drop_index) else {
         return;
     };
     let summary = &info.name;
@@ -40,6 +40,7 @@ pub(in crate::ui::screens) fn chart(
     theme: &UiTheme,
     r: Rect,
     profile: &RunProfile,
+    steep: Option<std::ops::RangeInclusive<usize>>,
     s: f32,
 ) {
     let low = profile
@@ -70,7 +71,11 @@ pub(in crate::ui::screens) fn chart(
     }
     p.add(Shape::mesh(mesh));
     let [start, end] = [points[0], points[points.len() - 1]];
+    let highlight = steep.map(|range| points[range].to_vec());
     p.add(Shape::line(points, Stroke::new(1.4 * s, theme.accent())));
-    p.circle_filled(start, 2.8 * s, theme.accent_warm());
+    if let Some(part) = highlight {
+        p.add(Shape::line(part, Stroke::new(3.5 * s, theme.accent_warm())));
+    }
+    p.circle_filled(start, 2.8 * s, theme.accent());
     p.circle_filled(end, 2. * s, theme.accent());
 }

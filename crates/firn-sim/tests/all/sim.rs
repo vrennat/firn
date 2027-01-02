@@ -157,6 +157,34 @@ fn a_recording_runs_the_same_twice() {
 }
 
 #[test]
+fn a_pin_across_a_steep_face_keeps_its_bearing() {
+    let hill = Plane::preset(54., SnowPreset::ColdPowder);
+    for side in [-1., 1.] {
+        let pin = Spawn {
+            heading: DVec3::new(0.6 * side, 0., 0.8),
+            speed: 0.,
+            ..start()
+        };
+        let mut sim = Sim::new(&hill, start(), Setup::default());
+        sim.set_pin(Some(pin));
+        for _ in 0..1000 {
+            sim.step(&hill, &hold(Buttons::RESTART));
+            if sim.snapshot().events.contains(&SimEvent::Restart) {
+                break;
+            }
+        }
+        let s = sim.snapshot();
+        assert!(s.events.contains(&SimEvent::Restart));
+        assert_eq!(sim.pin(), Some(pin));
+        assert_eq!(s.velocity, DVec3::ZERO);
+        for ski in &s.skis {
+            let aim = ski.pose.forward().with_y(0.).normalize();
+            assert!(aim.distance(pin.heading) < 1e-9, "{aim:?}");
+        }
+    }
+}
+
+#[test]
 fn restart_returns_to_the_pin_and_keeps_tracks() {
     let hill = hill();
     let mut sim = Sim::new(&hill, start(), Setup::default());
@@ -189,7 +217,6 @@ fn restart_returns_to_the_pin_and_keeps_tracks() {
 struct Lane {
     slope: Plane,
     asked_from: std::cell::Cell<f64>,
-    began: std::cell::Cell<f64>,
 }
 
 impl Lane {
@@ -210,10 +237,9 @@ impl Terrain for Lane {
         self.slope.bounds()
     }
     fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(&Obstacle)) {}
-    fn again(&self, x: f64, z: f64, from: (f64, f64)) -> Option<Spawn> {
+    fn again(&self, x: f64, z: f64) -> Option<Spawn> {
         assert!(x.abs() < 3.0, "asked from {x}, {z}");
         self.asked_from.set(z);
-        self.began.set(from.1);
         Some(Spawn {
             z: Self::TOP,
             ..start()
@@ -286,6 +312,80 @@ fn a_post_distinguishes_a_graze_from_a_direct_hit() {
             assert_eq!(sim.fall().is_some(), crash, "post at {:?}", post.position);
             assert_eq!(brushed, bump, "post at {:?}", post.position);
         }
+    }
+}
+
+/// At 27 m/s a trunk beside the middle of the skier throws them over. Nobody
+/// slides on past it standing up.
+#[test]
+fn a_hard_hit_beside_the_middle_of_a_trunk_throws_the_skier_over() {
+    for offset in [-0.4, -0.3, -0.2, 0.2, 0.3, 0.4] {
+        let slope = Plane::preset(8., SnowPreset::Crust);
+        let trunk = Obstacle {
+            kind: ObstacleKind::Tree,
+            position: DVec3::new(offset, slope.height(offset, 12.) - 1., 12.),
+            radius: 0.28,
+            height: 20.,
+            variant: Obstacle::PART,
+        };
+        let wood = Wood {
+            slope,
+            trees: vec![trunk],
+        };
+        let spawn = Spawn {
+            speed: 28.,
+            ..start()
+        };
+        let mut sim = Sim::new(&wood, spawn, Setup::default());
+        let mut fallen = 0;
+        while fallen < 300 {
+            sim.step(&wood, &InputFrame::default());
+            fallen += usize::from(sim.fall().is_some());
+            assert!(sim.snapshot().time < 2., "missed the trunk at {offset} m");
+        }
+        let body = sim.fall().unwrap().bodies();
+        let upright = (body[2].pose.p - body[0].pose.p).normalize().y;
+        assert!(
+            upright < 0.6,
+            "{offset} m: {upright:.2} upright after 0.3 s"
+        );
+    }
+}
+
+/// The same blow that throws the skier round takes the skis off.
+#[test]
+fn a_hard_hit_on_a_trunk_takes_both_skis_off() {
+    use SnowPreset::{ColdPowder, FirmGroomed};
+    for (pitch, snow, speed, radius, offset) in [
+        (8., FirmGroomed, 30., 0.28, 0.4),
+        (8., FirmGroomed, 34., 0.15, 0.),
+        (8., ColdPowder, 34., 0.28, 0.45),
+        (16., FirmGroomed, 26., 0.15, 0.35),
+        (16., FirmGroomed, 34., 0.28, 0.45),
+        (16., ColdPowder, 26., 0.15, 0.25),
+        (25., FirmGroomed, 26., 0.15, 0.),
+    ] {
+        let slope = Plane::preset(pitch, snow);
+        let trunk = Obstacle {
+            kind: ObstacleKind::Tree,
+            position: DVec3::new(offset, slope.height(offset, 12.) - 1., 12.),
+            radius,
+            height: 20.,
+            variant: Obstacle::PART,
+        };
+        let wood = Wood {
+            slope,
+            trees: vec![trunk],
+        };
+        let mut sim = Sim::new(&wood, Spawn { speed, ..start() }, Setup::default());
+        let case = format!("{pitch} degrees of {snow:?}, {speed} m/s, {offset} m off");
+        let mut fallen = 0;
+        while fallen < 300 {
+            sim.step(&wood, &InputFrame::default());
+            fallen += usize::from(sim.fall().is_some());
+            assert!(sim.snapshot().time < 2., "missed the trunk: {case}");
+        }
+        assert_eq!(sim.fall().unwrap().attached(), [false; 2], "{case}");
     }
 }
 
@@ -475,7 +575,6 @@ fn player_restart_uses_the_selected_start_after_a_hold_a_pin_and_a_crash() {
     let hill = Lane {
         slope: hill(),
         asked_from: Default::default(),
-        began: Default::default(),
     };
     let mut sim = Sim::new(&hill, start(), Setup::default());
     sim.falls.get_up = false;
@@ -521,7 +620,6 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hill = Lane {
         slope: hill(),
         asked_from: Default::default(),
-        began: Default::default(),
     };
     let ski = |sim: &mut Sim, ticks: usize, buttons| {
         for _ in 0..ticks {
@@ -534,7 +632,6 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hold_down = (sim.falls.hold * 1000.0) as usize + 100;
     let back = ski(&mut sim, hold_down, Buttons::RESTART);
     assert!((back - Lane::TOP).abs() < 2.5, "back at {back}");
-    assert_eq!(hill.began.get(), start().z);
 
     // After a fall it counts where the skier fell, not where they slid to.
     sim.falls.get_up = false;
@@ -544,7 +641,6 @@ fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let slid = ski(&mut sim, 4000, Buttons::default());
     assert_eq!(sim.snapshot().mode, SkierMode::Crashed);
     ski(&mut sim, hold_down, Buttons::RESTART);
-    assert_eq!(hill.began.get(), Lane::TOP, "where the last restart led");
     let from = hill.asked_from.get();
     assert!(from - upright < 5.0, "from {from}, fell after {upright}");
     assert!(slid - from > 3.0, "from {from}, slid to {slid}");

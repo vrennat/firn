@@ -181,7 +181,11 @@ impl Ragdoll {
         let control = self.balance(up, &w, h);
         let brace = control * (1. - smoothstep(t.brace[0], t.brace[1], self.elapsed));
         let slide = (1. - self.mind.tumble) * (1. - brace);
-        let mut joints = self.pose(n, up, face, speed).joints();
+        let chest = self.bodies[2].pose.p;
+        let snow = terrain.surface(chest.x, chest.z);
+        let under = (snow.height - chest.y) * snow.normal().y + self.tune.radii[2];
+        let sunk = smoothstep(0.06, 0.16, under);
+        let mut joints = self.pose(n, up, face, speed, sunk).joints();
         // At first the legs hold on to the turn they were in, while the arms
         // already go out to meet the snow.
         for (i, q) in joints.iter_mut().enumerate().skip(1) {
@@ -193,10 +197,15 @@ impl Ragdoll {
         self.protect(&mut joints, &w, up, height, brace);
         let before = self.work;
         let on_back = smoothstep(0.45, 0.85, face.dot(n)) * smoothstep(0.60, 0.20, up.dot(n));
-        self.pull(&joints, on_back, h);
+        // Nobody comes to rest standing on the shoulders.
+        let upended = smoothstep(0.45, 0.80, -up.dot(n))
+            * smoothstep(1.6, 0.2, self.speed)
+            * smoothstep(0.06, 0.30, self.rested);
+        self.pull(&joints, on_back, upended, h);
         if down {
             let left = (self.tune.motor_power * h - (self.work - before)).max(0.);
             self.turn(&w, up, face, slide * smoothstep(0., 2., speed), h, left);
+            self.tip(&w, up, upended, h);
         }
     }
 
@@ -206,7 +215,7 @@ impl Ragdoll {
     }
 
     /// Where the limbs want to be.
-    fn pose(&self, n: DVec3, up: DVec3, face: DVec3, speed: f64) -> Stance {
+    fn pose(&self, n: DVec3, up: DVec3, face: DVec3, speed: f64, sunk: f64) -> Stance {
         // On the back 1, on the belly 0.
         let back = smoothstep(-0.35, 0.25, face.dot(n));
         // The side that lies on the snow stretches out, the other one bends.
@@ -225,6 +234,35 @@ impl Ragdoll {
         }
         // The two sides never do quite the same.
         let (a, b) = if self.order[4] == 4 { (0, 1) } else { (1, 0) };
+        // Once both heels have released and the roll has settled,
+        // the legs no longer need to hold a pair of edges. Let the
+        // back meet the slope, with one knee still bent for the slide.
+        if self.attached == [false; 2] {
+            let glide =
+                smoothstep(0.04, 0.22, self.rested) * smoothstep(6., 16., speed) * (1. - head);
+            on_back.spine[0] = lerp(on_back.spine[0], -0.20 * (1. - sunk), glide);
+            // In deep snow the chin stays in, so the head rides above it.
+            on_back.neck[0] = lerp(on_back.neck[0], lerp(0.1, 0.45, sunk), glide);
+            for (i, leg) in on_back.legs.iter_mut().enumerate() {
+                let reach = if i == a { 1. } else { 0.35 };
+                leg[0] = lerp(leg[0], 0.17, glide * reach);
+                leg[3] = lerp(leg[3], 0.22, glide * reach);
+            }
+        }
+        // A skier sliding feet first can lean back against the pack once
+        // the roll settles. Keep more bend on the side bearing the weight
+        // so the upper ski can come down without pushing off the lower one.
+        if self.attached == [true; 2] {
+            let slide = smoothstep(0.50, 0.85, self.rested)
+                * smoothstep(4., 12., speed)
+                * smoothstep(0.03, 0.56, -up.dot(self.mind.way));
+            on_back.spine[0] -= 0.35 * slide;
+            for (leg, side) in on_back.legs.iter_mut().zip(low) {
+                let reach = slide * (1. - 0.75 * side);
+                leg[0] -= 0.34 * reach;
+                leg[3] -= 0.20 * reach;
+            }
+        }
         let mut on_belly = Stance {
             spine: [-0.15, 0., 0.],
             neck: [-0.5, 0., 0.],
@@ -262,7 +300,7 @@ impl Ragdoll {
     }
 
     /// Pulls every joint toward its place, as far as the strength goes.
-    fn pull(&mut self, joints: &[DQuat; N], on_back: f64, h: f64) {
+    fn pull(&mut self, joints: &[DQuat; N], on_back: f64, upended: f64, h: f64) {
         let t = &self.tune;
         let tone = self.mind.tone;
         let rest = smoothstep(1.6, 0.2, self.speed)
@@ -285,7 +323,7 @@ impl Ragdoll {
                 self.mind.raised = fmax(self.mind.raised, smoothstep(0., t.radii[i], gap));
             }
         }
-        let settle = settle * self.mind.raised;
+        let settle = fmax(settle * self.mind.raised, upended);
         // Scale damping with the square root of stiffness so relaxed
         // limbs can still swing down under their own weight.
         let soften = |k| (k, crate::math::sqrt(k));
@@ -336,6 +374,28 @@ impl Ragdoll {
             self.work += positive;
             a.spin -= impulse / a.inertia.x;
             b.spin += impulse / b.inertia.x;
+        }
+    }
+
+    /// Standing on the shoulders, push off with the arms and go over the way the
+    /// hips already lean, or else onto the back.
+    fn tip(&mut self, w: &Whole, up: DVec3, will: f64, h: f64) {
+        if will <= 0. {
+            return;
+        }
+        let n = self.mind.normal;
+        let back = -self.bodies[2].pose.forward();
+        let lean = up.reject_from(n) + back.reject_from(n).normalize_or_zero() * 0.1;
+        let axis = up.cross(lean.normalize_or_zero());
+        let push = axis * (2.5 * self.tune.mind.turn[2] * will * self.mind.tone * h);
+        let change = w.inertia.inverse() * push;
+        self.work += change.dot(w.inertia * (w.spin + change * 0.5)).max(0.);
+        for i in self.order {
+            if self.linked(i) {
+                let b = &mut self.bodies[i];
+                b.velocity += change.cross(b.com() - w.com);
+                b.spin += change;
+            }
         }
     }
 
@@ -403,7 +463,7 @@ mod tests {
             let hip = rag.bodies[0].pose.p;
             rag.bodies[11 + 2 * low].pose.p = hip - DVec3::Z * 0.6;
             rag.bodies[13 - 2 * low].pose.p = hip + DVec3::Z * 0.6;
-            let pose = rag.pose(DVec3::Y, DVec3::X * side, DVec3::Z, 10.);
+            let pose = rag.pose(DVec3::Y, DVec3::X * side, DVec3::Z, 10., 0.);
             assert!(pose.arms[low][3] < pose.arms[1 - low][3]);
             assert!(pose.legs[low][3] < pose.legs[1 - low][3]);
         }

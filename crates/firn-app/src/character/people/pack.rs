@@ -88,6 +88,10 @@ pub fn worn(w: &Wearer) -> bool {
     w.style(Part::Pack) != NONE
 }
 
+pub fn has_pack(look: &Look) -> bool {
+    look.part(Part::Pack).style != NONE
+}
+
 fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Pack);
     let web = shade(choice.dyes[1].linear(), 0.8);

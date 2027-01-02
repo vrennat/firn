@@ -63,7 +63,7 @@ impl Photos {
                 &mut game.ride,
                 &game.last_snapshot,
                 photo.view(),
-                game.replay_tiles.as_mut(),
+                game.replay.tiles.as_mut(),
             );
             match Job::start(gpu, image) {
                 Ok(job) => {

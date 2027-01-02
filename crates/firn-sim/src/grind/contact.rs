@@ -60,7 +60,8 @@ impl Grind {
         let mut out = Touch::default();
         let held = self.load[i];
         self.load[i] = 0.0;
-        self.beside[i] = !rail.narrow();
+        self.pressure[i] = 0.;
+        self.beside[i] = true;
         // Where the foot will be if nothing changes, as the solver assumes.
         let com = foot.com() + foot.velocity * dt;
         let q = (glam::DQuat::from_scaled_axis(foot.spin * dt) * foot.pose.q).normalize();
@@ -173,6 +174,7 @@ impl Grind {
         self.load[i] = fmax(load, 1.0e-3);
         middle /= total;
         self.at = middle;
+        self.pressure[i] = (middle - pose.point(crate::skier::ANKLE)).dot(pose.forward());
 
         // Friction, against the way the base slides.
         let slide = foot.velocity.reject_from(frame.up);
@@ -182,12 +184,15 @@ impl Grind {
         // The hold across the rail that keeps the skis on it. A skier who steps
         // off lets go of it.
         let [pull, slow, most] = t.groove;
-        let free = self.hop.is_some_and(|h| h.side != 0.0);
+        let free = self.hop.is_some_and(|h| h.side != 0.0)
+            || self.mode == Mode::Away && self.exit == super::Exit::Side;
         let mut hold = 0.0;
         if !free {
             let place = self.slot + [1.0, -1.0][i] * self.half * self.ski_axes()[1].dot(frame.left);
             let aside = foot.velocity.dot(frame.left);
-            let want = -pull * (side - place) - slow * aside;
+            let inward = if rail.narrow() { 0.64 } else { 0.13 };
+            let drift = clamp((place - side) * pull / slow, -inward, inward);
+            let want = self.corner[i] + slow * (drift - aside);
             let most = most * load * (1. - self.release);
             hold = clamp(want, -most, most);
             if want == hold {

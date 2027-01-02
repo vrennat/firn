@@ -874,8 +874,14 @@ fn cap(w: &Wearer, out: &mut Piece) {
 
 /// The outside of a raised hood: over the head and down to the shoulders.
 fn hood_away(p: Vec3) -> f32 {
-    // Narrower to the front, where a cord draws it in.
-    let q = Vec3::new(p.x * (1. + 0.16 * step(-0.02, 0.10, p.z)), p.y, p.z);
+    // A stiffened brim projects over the goggles. Ease it back into the
+    // side panels by the temples, above the strap.
+    let brim = step(1.760, 1.806, p.y) * step(0.014, 0.096, p.z);
+    let q = Vec3::new(
+        p.x * (1. + 0.16 * step(-0.02, 0.10, p.z)),
+        p.y,
+        p.z - 0.019 * brim,
+    );
     let mut d = egg(
         q,
         Vec3::new(0., 1.746, -0.010),
@@ -900,10 +906,11 @@ fn hood_away(p: Vec3) -> f32 {
     // Gathered fabric lies in curved folds between the goggle strap and
     // the shoulder seam. Keep the back continuous across the centre panel.
     let gathered = step(1.73, 1.67, p.y) * step(1.56, 1.62, p.y) * step(0.065, -0.035, p.z);
-    let slack = (p.y - 1.621) * 107.
-        + 1.9 * (1.6 * a).cos()
+    let slack = (p.y - 1.621) * 89.
+        + 2.4 * (1.6 * a).cos()
+        + 0.45 * a.sin()
         + 0.8 * noise(Vec2::new(a * 1.7 + 5., p.y * 14.));
-    d - gathered * (0.004 + 0.008 * slack.sin())
+    d - gathered * (0.003 + 0.0045 * slack.sin())
 }
 
 /// How far a place is before the opening of a hood: an arch over the forehead, whose sides
@@ -913,9 +920,9 @@ fn opening(p: Vec3) -> f32 {
         - curve(
             &[
                 (1.680, 0.066),
-                (1.740, 0.062),
-                (1.800, 0.080),
-                (1.860, 0.106),
+                (1.740, 0.064),
+                (1.780, 0.099),
+                (1.809, 0.132),
             ],
             p.y,
         );
@@ -979,10 +986,11 @@ fn hood(w: &Wearer) -> Piece {
             .lerp(form.sized(p), step(1.655, 1.590, p.y));
         c.cloth = Vec2::new(p.x + p.z * 0.4, p.y);
         // Three panels, the middle one narrower at the neck.
-        c.seam = p.x.abs() - mix(0.028, 0.044, step(1.64, 1.74, p.y));
+        let panel = mix(0.028, 0.044, step(1.64, 1.74, p.y));
+        c.seam = p.x.abs() - panel + 0.008 * step(-0.05, 0.115, p.z);
         // Carry the jacket yoke up under the chin and round the nape.
         // A bound edge separates the outer shell from the face opening.
-        let collar = 1.645 + 0.15 * p.z + 0.014 * (p.x * 28.).cos();
+        let collar = 1.633 + 0.22 * p.z + 0.015 * (p.x * 28.).cos();
         c.second = collar - p.y;
         c.trim = opening(p) + 0.009;
         c.loose = 0.45 * step(0.01, 0.05, -opening(p));

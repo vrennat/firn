@@ -6,7 +6,6 @@ third-party Python packages or dependencies beyond the installed toolchain.
 """
 import argparse
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -26,11 +25,10 @@ def command(*args):
 
 
 def crates(target):
-    # cargo tree selects the actual feature graph for firn-app alone.
-    features = ["--features", "firn-app/rhythm"] if os.environ.get("FIRN_PREVIEW") == "1" else []
+    # cargo tree selects the actual dependency graph for firn-app alone.
     tree = command("cargo", "tree", "--offline", "--locked", "-p", "firn-app",
                    "--target", target, "--edges", "normal,build",
-                   "--prefix", "none", "--format", "{p}", *features)
+                   "--prefix", "none", "--format", "{p}")
     wanted = {tuple(row.split()[:2]) for row in tree.splitlines()}
     # Build scripts run on the host. For example, cross-building AWS-LC for
     # Windows on macOS pulls in host libc and pkg-config. Include both when
@@ -40,7 +38,7 @@ def crates(target):
     if host != target:
         platforms.extend(["--filter-platform", host])
     graph = json.loads(command("cargo", "metadata", "--offline", "--locked",
-                               "--format-version", "1", *platforms, *features))
+                               "--format-version", "1", *platforms))
     for pkg in sorted(graph["packages"], key=lambda p: p["id"]):
         pair = pkg["name"], "v" + pkg["version"]
         if pair not in wanted:
@@ -98,6 +96,9 @@ def render(target, mingw):
         for name, text in texts(pkg, pins):
             index.append(f"  [{number(text)}] {name}")
         index.append("")
+    water = (LICENSES / "wobble-fx.txt").read_text(encoding="utf-8").strip()
+    index.extend(["wobble-fx  |  MIT", "  https://github.com/dxu/wobble-fx/tree/abe3211b5e9fefaa2e286e913003f81a0a2a4124/how-graphics-work/realistic-water/docs",
+                  f"  [{number(water)}] pond.mjs", ""])
     # Minimal toolchains may omit local documentation. Keep exact copies
     # from the pinned compiler's share/doc/rust/licenses in the repository.
     compiler = command("rustc", "--version")

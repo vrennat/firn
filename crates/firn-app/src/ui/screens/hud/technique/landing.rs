@@ -18,7 +18,7 @@ pub(super) fn title(words: &str) -> String {
     text
 }
 
-fn combo(trick: Trick) -> String {
+pub(crate) fn combo(trick: Trick) -> String {
     let mut moves = Vec::with_capacity(3);
     if trick.flips != 0 {
         let flip = Trick {

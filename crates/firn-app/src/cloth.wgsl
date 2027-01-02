@@ -12,7 +12,10 @@ struct Cloth {
     folds: array<array<vec4f, 3>, 5>,
     // How far jacket and trousers fill, m, and how bent each knee is.
     fill: vec4f,
-    passed: vec4f, // Hair in skier.wgsl reads y.
+    // The loose ends of a scarf in 8 rows from the knot: how far the two edges are from
+    // where the bones hold them, and how the face of the cloth has turned.
+    ribbon: array<array<vec4f, 8>, 3>,
+    passed: vec4f, // Hair in skier.wgsl reads y. z is 1 if the ribbon is a bandana's front.
     // Top and lower edge of the skirt, size of the body, pack on the jacket.
     span: vec4f,
     // The body as plain shapes, as if the hips had not moved: chest, seat, head, a spare,
@@ -55,12 +58,56 @@ fn skirtAt(u: f32, v: f32) -> vec3f {
     return mix(ringAt(r - 1u, u), low, y - f32(r));
 }
 
+// At `row` of the ribbon and `side` from one edge of it to the other.
+fn ribboned(row: f32, side: f32, free: f32, n: vec3f, out: f32) -> Moved {
+    let r = u32(row);
+    let f = row - f32(r);
+    let left = mix(skier.cloth.ribbon[0][r], skier.cloth.ribbon[0][r + 1u], f).xyz;
+    let right = mix(skier.cloth.ribbon[1][r], skier.cloth.ribbon[1][r + 1u], f).xyz;
+    let turn = mix(skier.cloth.ribbon[2][r], skier.cloth.ribbon[2][r + 1u], f).xyz;
+    let hips = skier.bones[0][0];
+    return Moved(turned(hips, mix(left, right, side)) * free, normalize(n + turned(hips, turn) * (out * free)));
+}
+
+// The corner of a bandana on the chest, held by what goes round the neck. `at` is a
+// place on the 1.80 m skier. The ends are those in `ribbon.rs`.
+fn fronted(at: vec3f, m: vec3f, n: vec3f) -> Moved {
+    let down = (1.565 - at.y) / .13;
+    return ribboned(clamp(down * 8. - 1., 0., 6.999), clamp(.5 + at.x / .12, 0., 1.), smoothstep(0., .3, down), n, m.z);
+}
+
+// `across` is the way from the middle of the ribbon, m.
+fn flapped(m: vec3f, n: vec3f, across: f32, j: vec4u, wt: vec4f) -> Moved {
+    // Links of the chain from the knot, as `tails` in `people/scarf.rs` shares them out.
+    var held = 0.;
+    var t = 0.;
+    for (var i = 0; i < 4; i++) {
+        let on = select(0., wt[i], j[i] >= 37u && j[i] <= 40u);
+        held += on;
+        t += on * (f32(j[i]) - 37.);
+    }
+    t = t / max(held, .01) + .15;
+    let row = clamp(t / .6 - 1., 0., 6.999);
+    // Sewn to the knot.
+    let free = held * smoothstep(.1, .7, t);
+    return ribboned(row, clamp(.5 + across / .09, 0., 1.), free, n, dot(m, vec3f(.249, -.797, .548)));
+}
+
 // `bind` is a place on the standing skier, `m` its way out there, `real` the turn
 // that the bones give it, `n` the way out now. Only the place counts, never the cloth's own
 // coordinates: those jump at seams, which would tear open.
-fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: vec4f) -> Moved {
+fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, across: f32, j: vec4u, wt: vec4f) -> Moved {
     var out = Moved(vec3f(0.), n);
     let size = skier.cloth.span.z;
+    if size != 0. && slot == 21u && skier.cloth.passed.z != 0. {
+        if bind.z > .02 {
+            return fronted(vec3f(bind.x, bind.y - .14, bind.z) / size + vec3f(0., .14, 0.), m, n);
+        }
+        return out;
+    }
+    if size != 0. && slot == 21u && j.x >= 37u && j.x <= 40u {
+        return flapped(m, n, across, j, wt);
+    }
     if size == 0. || !(slot == 13u || slot == 9u || slot == 11u || slot == 12u) {
         return out;
     }
@@ -131,8 +178,8 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     let lee = smoothstep(-.5, .35, dot(away, way));
     let side = u32(bind.x < 0.);
     let part = select(select(0u, 1u + side, arm), 3u + side, legs);
-    let across = select(vec3f(1., 0., .38), vec3f(0., 0., 1.), arm);
-    let at = vec2f(along, dot(off, across) / size);
+    let slant = select(vec3f(1., 0., .38), vec3f(0., 0., 1.), arm);
+    let at = vec2f(along, dot(off, slant) / size);
     let fold = crest(skier.cloth.folds[part][0], at) + crest(skier.cloth.folds[part][1], at)
         + crest(skier.cloth.folds[part][2], at);
     var loose = lee;
@@ -150,7 +197,7 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     }
     let height = fill * lee - min(press, .18 * fill) * (1. - lee) + loose * fold.x;
     out.by += away * (strength * height);
-    let slope = turned(real, axis * fold.y + across * fold.z);
+    let slope = turned(real, axis * fold.y + slant * fold.z);
     out.n = normalize(out.n - (slope - out.n * dot(slope, out.n)) * (strength * loose / size));
     return out;
 }

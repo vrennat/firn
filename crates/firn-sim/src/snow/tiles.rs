@@ -196,7 +196,6 @@ pub fn locate(x: f64, z: f64, cell: f64) -> (TileKey, usize) {
 /// Every change skiers have made to the snow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnowTiles {
-    #[serde(default)]
     pub sluff: super::Sluff,
     /// Integrated wind and snowfall, in e-folds of track relief.
     weather: f64,

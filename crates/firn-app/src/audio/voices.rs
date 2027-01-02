@@ -63,12 +63,12 @@ impl Mountain {
             self.scrape[i].set(s.listener.scrape[i] * c.edge.scrape_gain * 0.62);
         }
         let slide = if s.crashed {
-            (s.speed / c.glide.full_speed).min(1.).sqrt()
+            s.listener.body_contact * (s.speed / c.glide.full_speed).min(1.).sqrt()
         } else {
             0.
         };
-        let hard = (s.skis[0].hardness + s.skis[1].hardness) * 0.5;
-        self.slide.set(c.impacts.slide * slide);
+        let hard = s.listener.body_hardness;
+        self.slide.set(c.impacts.slide * slide * (1. - hard * 0.7));
         self.scuff.set(c.impacts.scuff * slide * hard);
     }
 
@@ -80,10 +80,16 @@ impl Mountain {
         (l * near + r * far + left, r * near + l * far + right)
     }
 
-    pub fn nearby_snow(&mut self) -> (f32, f32) {
-        let [l, r] =
-            [0, 1].map(|i| self.sluff[i].next() + self.glide[i].next() + self.scrape[i].next());
-        (l, r)
+    pub fn nearby_snow(&mut self) -> [[f32; 3]; 2] {
+        // Loose snow has its own position. Keep the original summation
+        // order in stereo and only turn the other two voices with a skier.
+        [0, 1].map(|i| {
+            [
+                self.sluff[i].next(),
+                self.glide[i].next(),
+                self.scrape[i].next(),
+            ]
+        })
     }
 
     pub fn slide(&mut self) -> f32 {

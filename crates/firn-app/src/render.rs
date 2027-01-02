@@ -1,10 +1,13 @@
 mod contact;
+mod corduroy;
 mod crystals;
 #[cfg(not(target_arch = "wasm32"))]
 mod exposure;
+mod water;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use exposure::Export;
 mod photo;
+pub(crate) mod prefs;
 
 use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{
@@ -22,6 +25,11 @@ pub struct Gpu {
     pub queue: Queue,
 }
 impl Gpu {
+    pub fn initial_tier(&self) -> GraphicsTier {
+        let info = self.adapter.get_info();
+        GraphicsTier::for_device(info.backend, info.device_type)
+    }
+
     pub async fn try_new(
         instance: &Instance,
         surface: Option<&Surface<'_>>,
@@ -74,7 +82,7 @@ pub fn no_card(why: String) -> String {
 }
 use crate::clip::Clip;
 use crate::groundwork::{self, Groundwork};
-use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
+use glam::{DVec3, Mat4, Vec2, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
     label: &str,
@@ -124,7 +132,7 @@ pub fn bind(d: &Device, layout: &BindGroupLayout, items: &[BindingResource]) -> 
     })
 }
 /// A shader as it is built. Every one can use the lens.
-fn whole(source: &str) -> String {
+pub(crate) fn whole(source: &str) -> String {
     [include_str!("lens.wgsl"), source].concat()
 }
 pub fn shader(d: &Device, source: &str) -> ShaderModule {
@@ -216,6 +224,21 @@ pub fn attachment<'a>(
         },
     })
 }
+/// Clears `target` to the night blue behind the menus that have no hill.
+pub fn blank(gpu: &Gpu, target: &TextureView) {
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    let night = Color {
+        r: 0.002,
+        g: 0.005,
+        b: 0.016,
+        a: 1.0,
+    };
+    drop(enc.begin_render_pass(&RenderPassDescriptor {
+        color_attachments: &[attachment(target, None, LoadOp::Clear(night))],
+        ..Default::default()
+    }));
+    gpu.queue.submit([enc.finish()]);
+}
 pub fn depth_view(
     view: &TextureView,
     load: LoadOp<f32>,
@@ -237,6 +260,22 @@ fn on_picture(clip: Vec4, lens: Vec4) -> Vec4 {
     let at = crate::camera::lens::place((clip.truncate().truncate() / clip.w).as_dvec2(), lens);
     (at.as_vec2() * clip.w).extend(clip.z).extend(clip.w)
 }
+/// Centre of the skier in the picture, depth and metres per picture height
+/// there. Use the same lens as the branches, even when looking off centre.
+fn rider_sight(vp: Mat4, lens: Vec4, arm: DVec3) -> Vec4 {
+    let clip = vp * arm.as_vec3().extend(1.);
+    if clip.w <= 0.5 || clip.w >= 12. {
+        return Vec4::ZERO;
+    }
+    let p = on_picture(clip, lens);
+    Vec4::new(
+        0.5 + 0.5 * p.x / p.w,
+        0.5 - 0.5 * p.y / p.w,
+        p.w,
+        2. * p.w / vp.row(1).truncate().length(),
+    )
+}
+
 /// The sun of the time of day, moved round to where the place has it.
 fn turned([x, y, z]: [f32; 3], world: Option<&firn_world::World>) -> glam::Vec3 {
     let turn = world.map_or(0., |w| w.mountain().sun.to_radians() as f32);
@@ -296,6 +335,8 @@ struct Frame {
     relief: Vec4,
     lines: [Vec4; 5],
     groom: Vec4,
+    passes: [Vec4; corduroy::CAPACITY],
+    comb: [Vec4; 6],
     previous: Mat4,
     sky: [Vec4; 32],
     viewport: Vec4,
@@ -309,18 +350,72 @@ struct Frame {
     gusts: [Vec4; WAVES],
     air: Vec4,
     weather: Vec4,
-    sea: Vec4,
+    sea: Vec2,
+    clip_centre: Vec2,
     moon_rim: [Vec4; 3],
     landing: Vec4,
+    sight: Vec4,
+    dye: [DyeLane; 4],
 }
-use crate::{light::*, post::*, settings::Settings};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct DyeLane {
+    bounds: Vec4,
+    lips: [Vec4; 3],
+    bands: [Vec4; 3],
+}
+
+// The lips follow the same survey as the flags. Cache the local axes and
+// the extent of each lane once, since lip() walks the approach.
+fn jump_dye(world: Option<&firn_world::World>) -> [DyeLane; 4] {
+    let mut dye = [DyeLane::default(); 4];
+    let Some(world) = world else { return dye };
+    let m = world.mountain();
+    if m.id != "horseshoe" {
+        return dye;
+    }
+    let lanes = [
+        ("Big Air", [(16., 96.), (18., 136.), (20., 212.)]),
+        ("Switchyard Small", [(5., 19.); 3]),
+        ("Switchyard Medium", [(7., 26.); 3]),
+        ("Switchyard Large", [(10., 44.); 3]),
+    ];
+    for (lane, (name, marks)) in dye.iter_mut().zip(lanes) {
+        let jumps = m.jumps().iter().filter(|j| m.drops[j.line].name == name);
+        let mut lo = Vec2::splat(f32::MAX);
+        let mut hi = Vec2::splat(f32::MIN);
+        for (i, (jump, (start, end))) in jumps.zip(marks).enumerate() {
+            let ((x, z), (dx, dz)) = m.lip(jump);
+            let centre = Vec2::new(x as f32, z as f32);
+            let axis = Vec2::new(dx as f32, dz as f32);
+            let width = jump.width as f32;
+            let approach = if name == "Big Air" {
+                0.
+            } else {
+                jump.ramp as f32
+            };
+            lane.lips[i] = Vec4::new(centre.x, centre.y, axis.x, axis.y);
+            lane.bands[i] = Vec4::new(width, start, end, approach);
+            let margin = axis.perp().abs() * width + Vec2::splat(2.);
+            let a = centre - axis * approach;
+            let b = centre + axis * end;
+            lo = lo.min(a.min(b) - margin);
+            hi = hi.max(a.max(b) + margin);
+        }
+        lane.bounds = Vec4::new(lo.x, lo.y, hi.x, hi.y);
+    }
+    dye
+}
+
+use crate::{light::*, post::*};
+pub use prefs::{GraphicsTier, Hour, Prefs, Resolution, Settings, TimeOfDay};
 #[cfg(not(target_arch = "wasm32"))]
 mod still;
 /// Everything that draws the snow underfoot.
 const GROUND: &str = concat!(
     include_str!("light.wgsl"),
     include_str!("snow.wgsl"),
-    include_str!("dye.wgsl"),
     include_str!("render/crystals.wgsl")
 );
 /// Seconds of a frame for lighting the ground anew at another hour. A browser has one core
@@ -344,7 +439,6 @@ struct FarMap {
 pub const SHARE: u32 = 5;
 
 pub struct Renderer {
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     pub(crate) afterglow: crate::rhythm::Show,
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
@@ -352,6 +446,8 @@ pub struct Renderer {
     exposure: Option<exposure::Projection>,
     animator: crate::character::Animator,
     poles: crate::poles::Poles,
+    /// Grips and tips from this pose, for sound after the scene is drawn.
+    pub(crate) pole_shafts: Option<[[glam::DVec3; 2]; 2]>,
     pose: crate::mesh::SkinPose,
     pose_time: Option<f64>,
     pub timer: Option<crate::timing::Timer>,
@@ -364,6 +460,9 @@ pub struct Renderer {
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
     ranges: crate::range::Range,
+    scene: BindGroupLayout,
+    water: Option<water::Water>,
+    dye: [DyeLane; 4],
     /// The hill and the sun that the far ground and the walls were made for.
     made_for: Option<(u64, glam::Vec3)>,
     /// The hour that is shown, and the light of the next one while the ground is not
@@ -377,7 +476,6 @@ pub struct Renderer {
     pipes: crate::pipes::Pipes,
     wall_tracks: crate::wall_tracks::WallTracks,
     trails: crate::trails::Trails,
-    dye: crate::dye::Dye,
     /// Which hill the snow mesh and the tracks were drawn for.
     ground: u64,
     grooves: crate::grooves::Grooves,
@@ -388,6 +486,9 @@ pub struct Renderer {
     post: Post,
     effects: Effects,
     history: Option<(Mat4, glam::DVec3, f64)>,
+    /// Keep only the timestamp across a cut, to distinguish a new
+    /// replay angle from a seek or a held frame.
+    cut_from: Option<f64>,
     prepass: RenderPipeline,
     targets: Option<Targets>,
     pub fill_ms: f64,
@@ -402,27 +503,6 @@ pub struct Renderer {
     far_blank: bool,
     /// What the far map holds otherwise.
     far_map: Option<FarMap>,
-}
-/// Plants and poles that the skier touched since the last frame: where each stands, and
-/// how hard. Leaning ones are touched far from their foot.
-fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3, f32)> {
-    use firn_sim::snapshot::SimEvent::*;
-    let hits = s.events.iter().filter_map(|e| match *e {
-        BranchBrush {
-            position,
-            intensity,
-            ..
-        } => Some((position, intensity as f32)),
-        // Poles give way like plants, without a snow shower.
-        ObstacleHit {
-            position,
-            speed,
-            rock: false,
-        } => Some((position, (speed as f32 / 4.).clamp(0., 1.))),
-        _ => None,
-    });
-    let foot = |p| world.and_then(|w| w.foot(p)).unwrap_or(p);
-    hits.map(|(p, amp)| (foot(p), amp)).collect()
 }
 
 /// So much murk hides the sun that nothing has a shadow. The end of `veiled` in light.wgsl.
@@ -457,12 +537,10 @@ impl Renderer {
         );
         let forward = stages(d, &[&scene, &light.layout]);
         let depth = stages(d, &[&scene]);
-        let dye = crate::dye::Dye::new(g);
-        let painted = stages(d, &[&scene, &light.layout, &dye.layout]);
         let terrain = pipeline_culled(
             d,
             &module,
-            Some(&painted),
+            Some(&forward),
             "land",
             Some(("snow", HDR.into())),
             &[],
@@ -495,7 +573,7 @@ impl Renderer {
             d,
             &module,
             Some(&depth),
-            "land_depth",
+            "land_cast",
             None,
             &[],
             Some((CompareFunction::Greater, true)),
@@ -507,16 +585,17 @@ impl Renderer {
         let trails = crate::trails::Trails::new(d);
         let grooves = crate::grooves::Grooves::new(d);
         let groups = std::array::from_fn(|i| clip.group(d, &scene, &frames[i], &trails, &grooves));
-        let animator = crate::character::Animator::new(&Default::default());
+        let mut animator = crate::character::Animator::new(&Default::default());
+        animator.busy = false;
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             still: None,
             #[cfg(not(target_arch = "wasm32"))]
             exposure: None,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             afterglow: Default::default(),
             animator,
             poles: Default::default(),
+            pole_shafts: None,
             pose: Default::default(),
             pose_time: None,
             timer: None,
@@ -527,17 +606,17 @@ impl Renderer {
             model: None,
             terrain,
             ranges: crate::range::Range::new(d, &forward, &depth),
+            dye: [DyeLane::default(); 4],
             made_for: None,
             hour: Settings::default().hour(),
             coming: None,
             sky,
             caster,
             clip,
-            crystals: crystals::Crystals::new(d, &module, &scene, &painted),
-            pipes: crate::pipes::Pipes::new(d, &painted, &depth),
+            crystals: crystals::Crystals::new(d, &module, &scene, &forward),
+            pipes: crate::pipes::Pipes::new(d, &forward, &depth),
             wall_tracks: crate::wall_tracks::WallTracks::new(d, &forward),
             trails,
-            dye,
             ground: 0,
             grooves,
             frames,
@@ -545,7 +624,10 @@ impl Renderer {
             cfg: Settings::default(),
             post: Post::new(d, format),
             effects: Effects::new(d, &scene, &light),
+            scene,
+            water: None,
             history: None,
+            cut_from: None,
             light,
             prepass,
             targets: None,
@@ -566,9 +648,11 @@ impl Renderer {
     pub fn new_skier(&mut self) {
         let look = self.animator.requested;
         let (air, worn) = (self.animator.air, self.animator.worn);
-        self.animator = crate::character::Animator::new(&Default::default());
+        let busy = self.animator.busy;
+        self.animator = crate::character::Animator::new(&self.animator.tuning);
         self.animator.requested = look;
         (self.animator.air, self.animator.worn) = (air, worn);
+        self.animator.busy = busy;
         self.pose_time = None;
     }
 
@@ -599,12 +683,27 @@ impl Renderer {
             .sync_state(expedition, expedition_crossed, crossed_ids);
     }
 
+    /// The same parties that ski the groomers in Mixed ride up in the cars.
+    pub fn lift_passengers(&mut self, mode: crate::net::local::LocalSkiers) {
+        self.objects.scenery.passengers = mode.has_traffic();
+    }
+
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.animator.requested != *look {
             self.animator.requested = look.sanitized();
             self.pose_time = None;
         }
+    }
+
+    /// Whether seconds count, so that the player's skier has no time for a gesture.
+    pub fn busy(&mut self, busy: bool) {
+        self.animator.busy = busy;
+    }
+
+    /// How the player's skier moves.
+    pub fn character_tuning(&mut self) -> &mut crate::character::CharacterTuning {
+        &mut self.animator.tuning
     }
 
     /// The player's skier as last posed.
@@ -633,19 +732,28 @@ impl Renderer {
     pub(crate) fn prepare_place(&mut self, g: &Gpu, ride: &mut Ride, full: [u32; 2]) {
         let start = crate::shell::now();
         self.size_targets(g, self.cfg.picture_size(full));
-        self.place(g, ride);
+        self.place(g, ride, 0.);
         crate::logbook::prepared((crate::shell::now() - start) * 1e3);
     }
 
-    /// Brings all that stands still to the chip. Returns where the sun is.
-    fn place(&mut self, g: &Gpu, ride: &mut Ride) -> glam::Vec3 {
+    /// Brings all that stands still to the chip. Returns the baked sun direction and night fraction.
+    fn place(&mut self, g: &Gpu, ride: &mut Ride, time: f64) -> (glam::Vec3, f32) {
         let ground = ride.ground();
         let known = self.made_for.is_some_and(|(last, _)| last == ground);
         if !known {
             self.clip.reset();
+            self.dye = jump_dye(ride.hill.world());
         }
-        let hour = self.cfg.hour();
+        // The public clock changes light levels at the sample time but keeps
+        // the shadow direction fixed. Never bake per-frame colour into terrain.
+        let public = self
+            .model
+            .is_none()
+            .then(|| ride.public_light(time))
+            .flatten();
+        let hour = public.map_or_else(|| self.cfg.hour(), |(hour, _)| hour);
         let sun = sun_over(hour.sun, ride.hill.world());
+        let wind = ride.air().mean;
         let work =
             (ride.groundwork).get_or_insert_with(|| Groundwork::new(&ride.hill, sun, &[]).into());
         // In play the last hour stays until the ground is ready for this one. Then all of
@@ -671,6 +779,16 @@ impl Renderer {
                 self.pipes.shine(&g.queue, &work.walls);
             } else {
                 (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
+                self.water = ride.hill.world().and_then(|world| {
+                    water::Water::new(
+                        &g.device,
+                        &self.scene,
+                        &self.light.layout,
+                        world,
+                        work.far.rows(),
+                        wind,
+                    )
+                });
                 self.pipes.take(&g.device, &work.walls);
                 self.clip.expect(work.rings.clone());
             }
@@ -682,12 +800,16 @@ impl Renderer {
         self.objects.gates.place(&g.device, ride);
         self.objects.finishes.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
-        self.dye.place(g, ride);
-        made.1
+        let night = public
+            .filter(|_| made.1 == sun)
+            .map_or(f32::from(self.hour.night), |(_, n)| n);
+        (made.1, night)
     }
 
     pub fn camera_cut(&mut self) {
-        self.history = None;
+        if let Some((_, _, time)) = self.history.take() {
+            self.cut_from = Some(time);
+        }
         self.far_map = None;
     }
 
@@ -718,13 +840,12 @@ impl Renderer {
             .emit_timed(&g.queue, hill, items.iter().copied());
     }
 
-    /// Where the drawn pole tips are in the world.
-    fn pole_tips(&self) -> [glam::DVec3; 2] {
+    fn shafts(&self) -> [[glam::DVec3; 2]; 2] {
         let bones = self.animator.skeleton();
         [Bone::PoleL, Bone::PoleR].map(|pole| {
             let grip = bones.world_bone_position(pole, self.pose.origin, &self.pose.bones);
             let q = bones.world_bone_rotation(pole, &self.pose.bones);
-            grip - q * glam::DVec3::Y * bones.pole_len
+            [grip, grip - q * glam::DVec3::Y * bones.pole_len]
         })
     }
 
@@ -740,7 +861,6 @@ impl Renderer {
         self.animator.worn = f64::from(worn);
     }
 
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     pub(crate) fn ski_ends(&self) -> [[glam::Vec3; 2]; 2] {
         [0, 1].map(|i| [0, 6].map(|seg| self.part(Bone::ski_bone(i, seg)).as_vec3()))
     }
@@ -804,14 +924,16 @@ impl Renderer {
             Some(_) => Now::default(),
             None => ride.weather(s.time),
         };
-        // The cloud in the valley hides the sun from who is in it.
+        // The cloud in the valley hides the sun from who is in it. Its top still glows with
+        // the hour, so the grey light comes on over the first two hundred metres down.
         let sea = ride.hill.world().map(|w| w.mountain().heights);
         let sea = sea.filter(|_| weather.sea > 0.);
         let sea = sea.map(|(low, high)| low + weather.sea * (high - low));
-        let under = sea.map_or(0., |top| ((top + 45. - view.eye.y) / 90.).clamp(0., 1.));
+        let under = sea.map_or(0., |top| ((top + 25. - view.eye.y) / 210.).clamp(0., 1.));
         self.cfg.storm = weather.murk.max(0.92 * under * under * (3. - 2. * under)) as f32;
         self.cfg.snowfall = weather.snow as f32;
         let picture = self.cfg.picture();
+        let moonlit = self.afterglow.moonlit();
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
         if moved {
@@ -828,12 +950,14 @@ impl Renderer {
         if self.model.is_none() || self.pose.bones.is_empty() {
             self.animate(s, &*ride.hill);
         }
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let view = view.nodded(self.animator.nod());
         if !live && let crate::ride::Hill::Descent(hill) = &ride.hill {
             self.afterglow.fit_replay(hill, s, self.ski_ends());
         }
-        let (mut dragged, sprayed) = if self.animator.has_poles() {
-            self.poles.follow(self.pole_tips(), s.time, &*ride.hill)
+        self.pole_shafts = self.animator.has_poles().then(|| self.shafts());
+        let (mut dragged, sprayed) = if let Some(shafts) = self.pole_shafts {
+            self.poles
+                .follow(shafts.map(|[_, tip]| tip), s.time, &*ride.hill)
         } else {
             // No punctures or spray. On putting them back, do not join
             // the first touch to a tip from the previous outfit.
@@ -854,27 +978,22 @@ impl Renderer {
         // Never integrate a pause, teleport or skipped stretch of a replay into one
         // shutter. Without a step the picture before does not count at all.
         let step = self.history.map(|(_, _, time)| s.time - time);
-        let passed = step.filter(|dt| (1e-4..=0.05).contains(dt));
         // The shutter is open for a time, so a screen that shows twice as many pictures
         // shows the same blur and not half of it.
         let open = f64::from(self.cfg.motion_blur) * view.shot.shutter;
-        let shutter = passed.map_or(0., |dt| (open / dt).min(4.)) as f32;
-        let tangent = ride.hill.grain(s.com.x, s.com.z);
-        // Pivot the groomer's stripes about the local piste centre. Using
-        // the map origin here sweeps them sideways as the trail bends.
-        let offset = ride
-            .hill
-            .world()
-            .and_then(|w| w.mountain().piste_x(s.com.z))
-            .map_or(0., |x| x * tangent.y - s.com.z * tangent.x);
+        let shutter = step.map_or(0., |dt| shutter_share(open, dt)) as f32;
+        let (passes, nearby) = corduroy::passes(
+            ride.hill.world().map(|w| w.mountain().as_ref()),
+            view.eye.xz(),
+        );
         let groom = Vec4::new(
-            tangent.y as f32,
-            -tangent.x as f32,
+            nearby,
+            f32::from(ride.hill.world().is_some()),
             firn_sim::snow::CORDUROY_SPACING as f32,
             // Ribs and carved lines flicker by how far they go from one picture to the next.
             shutter,
         );
-        let sun = self.place(g, ride);
+        let (sun, night) = self.place(g, ride, s.time);
         let hour = self.hour;
         let aspect = w as f32 / h as f32;
         #[cfg(not(target_arch = "wasm32"))]
@@ -896,17 +1015,20 @@ impl Renderer {
             } else {
                 air.mean
             },
-            s.pelvis.p,
             &self.cfg,
         );
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
-        let branch_hits = brushed(s, ride.hill.world());
+        self.objects.brush(s, ride.hill.world());
         let glass = ride.canopy.glass(s.time);
         let loads = ride.canopy.through(s.time);
         self.particles.falling(&g.queue, view.eye, loads, s.time);
         self.trails.fallen(loads, s.time, moved);
+        self.objects.scenery.groomer = ride
+            .hill
+            .world()
+            .and_then(|w| w.working_groomer(view.eye.x, view.eye.z, 800., s.time));
         self.objects.update(
             g,
             view.eye,
@@ -919,12 +1041,20 @@ impl Renderer {
                 .nearby_trees()
                 .map(|tree| tree.map(|o| (o, self.part(Bone::Spine3)))),
             s.velocity,
-            &branch_hits,
             &ride.canopy,
             &air,
             s.time,
         );
         self.ranges.look(view.eye, seen);
+        let mut shore = self.water.as_mut().and_then(|water| {
+            let bank = water.look(view.eye, seen);
+            // Keep the underwater view tied to an actual basin. A dry valley
+            // may sit lower than the adjacent lake.
+            ride.hill
+                .water(view.eye.x, view.eye.z)
+                .map(|w| (w.level - view.eye.y) as f32)
+                .or_else(|| bank.filter(|level| *level < -0.55))
+        });
         // From far off, the view returns to the skier. Else it may cut to
         // the marker.
         let away = view.eye.distance(s.com) > 30.;
@@ -940,10 +1070,28 @@ impl Renderer {
         self.particles
             .emit_timed(&g.queue, hill, sprayed.into_iter());
         self.particles.land(&g.queue, hill, s);
+        self.particles.splash(&g.queue, hill, s);
+        let cloud = self.objects.finishes.dive(g, hill, s, live);
+        self.particles.push(&g.queue, hill, &cloud);
+        if let Some(water) = &mut self.water {
+            let bath = (s.mode == firn_sim::snapshot::SkierMode::Crashed)
+                .then(|| hill.water(s.com.x, s.com.z))
+                .flatten()
+                .filter(|w| (s.com.y - w.level).abs() < 1.65);
+            let immersed = !picture.low && bath.is_some() && view.shot.worn == 0.;
+            if let Some(w) = bath {
+                shore = Some((w.level - view.eye.y) as f32);
+            }
+            water.ripple(
+                &g.queue,
+                self.particles.splash.rings(view.eye, s.time),
+                immersed,
+            );
+        }
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        use crate::character::draw::Pass as SkierPass;
+        self.skiers.worn = view.shot.worn > 0.;
         self.skiers.place(g, view.eye, seen, sun, shown);
         self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
@@ -961,7 +1109,7 @@ impl Renderer {
             view.eye,
             &tiles.sluff,
             hill,
-            s.time,
+            s,
             print_times.timed(&marks[..timed_marks]),
             wiped,
         );
@@ -1014,7 +1162,7 @@ impl Renderer {
                 ..m
             })
         });
-        // Identity also disables temporal corduroy filtering.
+        // Never reproject scenery from a different shot.
         let previous = self
             .history
             .filter(|_| shutter > 0.)
@@ -1037,25 +1185,24 @@ impl Renderer {
         // A low sun is orange only while nothing hangs in front of it.
         let bright = glam::Vec3::from(hour.direct);
         let pale = glam::Vec3::splat(bright.dot(glam::Vec3::new(0.3, 0.5, 0.2)));
-        let night = hour.night;
+        let day = 1. - night;
         // At low elevations blue light travels farther in the sky and
         // the direct beam warms. Cloud cover and moonlight suppress it.
-        let grazing = if night {
-            0.
-        } else {
-            (1. - smoothstep(0.12, 0.44, sun.y as f64) as f32) * sunny
-        };
+        let grazing = (1. - smoothstep(0.12, 0.44, sun.y as f64) as f32) * sunny * day;
         let beam_colour =
             bright * (glam::Vec3::ONE + glam::Vec3::new(0.20, -0.05, -0.57) * grazing);
         let direct = beam_colour.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
-        let mut ambient = glam::Vec3::from(hour.ambient);
-        let (head, beam, cloud) = if night {
+        let ambient = glam::Vec3::from(hour.ambient);
+        let mut bounce = ambient * (0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25));
+        bounce *= glam::Vec3::ONE - glam::Vec3::new(0.13, 0.26, 0.36) * grazing;
+        let ambient = bounce.lerp(ambient, night);
+        let cloud =
+            glam::Vec3::new(0.39, 0.49, 0.7).lerp(glam::Vec3::new(0.017, 0.029, 0.052), night);
+        let (head, beam) = if night > 0. {
             let (head, beam) = headlamp(s, view.eye, hill);
-            (head, beam, glam::Vec3::new(0.017, 0.029, 0.052))
+            (head.with_w(night), beam.with_w(beam.w * night))
         } else {
-            ambient *= 0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25);
-            ambient *= glam::Vec3::ONE - glam::Vec3::new(0.13, 0.26, 0.36) * grazing;
-            (Vec4::ZERO, Vec4::ZERO, glam::Vec3::new(0.39, 0.49, 0.7))
+            (Vec4::ZERO, Vec4::ZERO)
         };
         // From outside, as in the choice of a drop, one looks at a squall and not
         // through it.
@@ -1070,17 +1217,28 @@ impl Renderer {
         let frozen = self.still.is_some();
         #[cfg(target_arch = "wasm32")]
         let frozen = false;
+        let snow_previous = match self.cut_from.take() {
+            Some(time) if !live && !moved && !frozen => cut_footprint(
+                vp,
+                s.velocity,
+                view.eye.distance(s.com),
+                open,
+                s.time - time,
+            ),
+            _ => previous,
+        };
         let mut frame = Frame {
             sky,
             landing: match whole_hill {
-                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
                 crate::ride::Hill::Descent(hill) => hill.wave(),
                 _ => Vec4::ZERO,
             },
+            dye: self.dye,
+            sight: rider_sight(vp, lens, s.com - view.eye),
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
             lens,
             look: Vec4::new(
-                offset as f32,
+                self.cfg.snowfall,
                 air.mean.x as f32,
                 air.mean.z as f32,
                 self.light.trees,
@@ -1095,22 +1253,25 @@ impl Renderer {
             beam,
             moon_rim: hill
                 .shapes()
-                .filter(|_| night)
+                .filter(|_| night > 0.)
                 .and_then(|s| s.list.iter().find_map(|w| moon_rim(w, view.eye, sun)))
                 .unwrap_or_default(),
             shot: Vec4::new(
                 0.,
-                f32::from(view.shot.helmet),
-                f32::from(self.cfg.snow_layers.transmission && !self.cfg.low && !night),
+                shore.unwrap_or(-1.0e6),
+                f32::from(self.cfg.snow_layers.transmission && !self.cfg.low) * day,
                 f32::from(frozen),
             ),
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, swell as f32, fade, end),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
-            sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
+            sea: sea.map_or(Vec2::ZERO, |top| Vec2::new(top as f32, SEA as f32)),
+            clip_centre: skis.as_vec2(),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
-            previous,
+            passes,
+            comb: self.objects.scenery.comb(s.time),
+            previous: snow_previous,
             vp,
             inverse: vp.inverse(),
             eye: view.eye.as_vec3().extend(s.time as f32),
@@ -1120,14 +1281,14 @@ impl Renderer {
             grooves,
             relief,
             lines,
-            baked: self.light.place,
+            baked: self.light.place.with_w(f32::from(!picture.low)),
             effects: Vec4::new(
                 picture.ao * picture.effects,
                 picture.contact * picture.effects,
-                picture.shafts * picture.effects * f32::from(!night),
+                picture.shafts * picture.effects * f32::from(!moonlit) * day,
                 f32::from(self.cfg.medium),
             ),
-            direct: direct.extend(if night { 0. } else { self.cfg.sparkle * sunny }),
+            direct: direct.extend(self.cfg.sparkle * sunny * day),
             ambient: ambient.lerp(cloud, storm).extend(self.cfg.fog),
         };
         self.light.update_env(
@@ -1170,8 +1331,6 @@ impl Renderer {
             // Follow the drawn jacket in a tuck or a lean. The centre of
             // mass passes well outside the torso during a hard edge change.
             subject.hip = self.part(Bone::Pelvis);
-            subject.head = self.part(Bone::Head);
-            subject.clear = 0.22;
         }
         self.particles.place(
             g,
@@ -1189,12 +1348,70 @@ impl Renderer {
         if self.still.is_some() {
             self.particles.order_still(&mut enc);
         }
+        if storm < SHADOWLESS {
+            self.cast_shadows(&mut enc, picture.far_shadows(), kept.is_some());
+        }
+        let take = Take {
+            night,
+            previous,
+            sun: on_picture(vp * sun.extend(0.), lens),
+            dof: self.dof,
+            focus: view.shot.focus,
+            focus_phase: 0.,
+            lens,
+            shutter,
+            smear: view.shot.smear.map(|v| v as f32),
+            stops: view.shot.stops as f32 - 0.18 * grazing,
+            glass: (view.shot.glass as f32).max(glass),
+            optics: view.shot.optics as f32,
+            white: {
+                // Under cloud a little of the cold stays.
+                let share = self.cfg.white * (1. - 0.35 * storm) * (1. - 0.56 * grazing) * day;
+                balance(frame.direct.truncate(), frame.ambient.truncate(), share)
+            },
+            time: s.time as f32,
+            step: step.filter(|dt| (0. ..0.5).contains(dt)),
+        };
+        let picture = picture.at(hour);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(exposure) = self.exposure.take() {
+            // Finish all simulation-dependent work with the centred camera.
+            g.queue.submit([enc.finish()]);
+            self.draw_samples(g, target, frame, picture, take, crystals, &exposure);
+            return;
+        }
+        self.draw_sample(
+            g, &mut enc, target, picture, full, take, crystals, frozen, None,
+        );
+        let cmd = enc.finish();
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t3 = std::time::Instant::now();
+        g.queue.submit([cmd]);
+        if let Some(t) = &mut self.timer {
+            t.finish(g);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1e3;
+            self.stage_ms = [
+                ms(stage_t0, stage_t1),
+                ms(stage_t1, stage_t2),
+                ms(stage_t2, stage_t3),
+                ms(stage_t3, std::time::Instant::now()),
+            ];
+        }
+    }
+
+    /// Fills the shadow maps. The far one is wiped without `far` and stays as it is
+    /// when it was `kept` from an earlier picture.
+    fn cast_shadows(&mut self, enc: &mut CommandEncoder, far: bool, kept: bool) {
+        use crate::character::draw::Pass as SkierPass;
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
-        for i in (0..3).filter(|_| storm < SHADOWLESS) {
+        for i in 0..3 {
             // Wipe a disabled far map only once.
-            let blank = i == 2 && !picture.far_shadows();
-            if i == 2 && kept.is_some() || blank && self.far_blank {
+            let blank = i == 2 && !far;
+            if i == 2 && kept || blank && self.far_blank {
                 continue;
             }
             let timer = self.timer.as_ref().filter(|_| !blank);
@@ -1231,58 +1448,6 @@ impl Renderer {
                 self.particles.cast_slide(&mut pass, &self.groups[i + 1]);
             }
         }
-        let take = Take {
-            previous,
-            sun: on_picture(vp * sun.extend(0.), lens),
-            dof: self.dof,
-            focus: view.shot.focus,
-            focus_phase: 0.,
-            lens,
-            shutter,
-            smear: view.shot.smear.map(|v| v as f32),
-            stops: view.shot.stops as f32 - 0.18 * grazing,
-            glass: (view.shot.glass as f32).max(glass),
-            optics: view.shot.optics as f32,
-            white: {
-                // Under cloud a little of the cold stays.
-                let share = if night {
-                    0.
-                } else {
-                    self.cfg.white * (1. - 0.35 * storm) * (1. - 0.56 * grazing)
-                };
-                balance(frame.direct.truncate(), frame.ambient.truncate(), share)
-            },
-            time: s.time as f32,
-            step: step.filter(|dt| (0. ..0.5).contains(dt)),
-        };
-        let picture = picture.at(hour);
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(exposure) = self.exposure.take() {
-            // Finish all simulation-dependent work with the centred camera.
-            g.queue.submit([enc.finish()]);
-            self.draw_samples(g, target, frame, picture, take, crystals, &exposure);
-            return;
-        }
-        self.draw_sample(
-            g, &mut enc, target, picture, full, take, crystals, frozen, None,
-        );
-        let cmd = enc.finish();
-        #[cfg(not(target_arch = "wasm32"))]
-        let stage_t3 = std::time::Instant::now();
-        g.queue.submit([cmd]);
-        if let Some(t) = &mut self.timer {
-            t.finish(g);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1e3;
-            self.stage_ms = [
-                ms(stage_t0, stage_t1),
-                ms(stage_t1, stage_t2),
-                ms(stage_t2, stage_t3),
-                ms(stage_t3, std::time::Instant::now()),
-            ];
-        }
     }
 
     // Only passes that depend on the pixel ray belong below this point.
@@ -1306,8 +1471,11 @@ impl Renderer {
                 depth_stencil_attachment: depth_view(&t.depth, LoadOp::Clear(0.)),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.prepass);
             pass.set_bind_group(0, &self.groups[0], &[]);
+            if let Some(water) = &self.water {
+                water.draw(&mut pass, true);
+            }
+            pass.set_pipeline(&self.prepass);
             self.clip.draw(&mut pass);
             self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
             self.ranges.draw_depth(&mut pass);
@@ -1315,6 +1483,17 @@ impl Renderer {
                 .draw(&mut pass, SkierPass::Depth, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, None, &self.groups[0], &self.light);
+        }
+        if !picture.low
+            && let Some(water) = &self.water
+        {
+            water.reflect(
+                enc,
+                &self.groups[0],
+                &self.ranges,
+                &self.skiers,
+                &self.light,
+            );
         }
         self.effects.run(
             &g.device,
@@ -1325,9 +1504,6 @@ impl Renderer {
             self.timer.as_ref(),
             picture.shaded(),
         );
-        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
-        let hdr = &t.hdr;
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         let hdr = self.afterglow.resolve(g, t, &self.frames[0]);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -1336,10 +1512,12 @@ impl Renderer {
                 depth_stencil_attachment: depth_view(&t.depth, LoadOp::Load),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.terrain);
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
-            pass.set_bind_group(2, &self.dye.group, &[]);
+            if let Some(water) = &self.water {
+                water.draw(&mut pass, false);
+            }
+            pass.set_pipeline(&self.terrain);
             if !frozen {
                 self.clip.draw(&mut pass);
             }
@@ -1374,7 +1552,6 @@ impl Renderer {
         // Colour the ridge while resolved alpha still describes the skier.
         // The powder pass reuses alpha for its optical depth and belongs
         // in front of both the snow and the projected lights.
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         self.afterglow.draw(enc, t);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -1399,12 +1576,79 @@ impl Renderer {
     }
 }
 
+fn shutter_share(open: f64, dt: f64) -> f64 {
+    if (1e-4..=0.05).contains(&dt) {
+        (open / dt).min(4.)
+    } else {
+        0.
+    }
+}
+
+// On the first exposure a follow shot moves with the skier. Estimate
+// just the snow footprint in the new view. A distant trackside camera
+// can be nearly still, so fade the estimate out beyond follow distance.
+fn cut_footprint(vp: Mat4, velocity: DVec3, distance: f64, open: f64, dt: f64) -> Mat4 {
+    let share = shutter_share(open, dt) * (1. - smoothstep(16., 28., distance));
+    if share > 0. && velocity != DVec3::ZERO {
+        vp * Mat4::from_translation((velocity * (share * dt)).as_vec3()) * vp.inverse()
+    } else {
+        Mat4::IDENTITY
+    }
+}
+
 #[cfg(test)]
 mod wgsl_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chase_sight_tracks_an_off_centre_rider_through_the_lens() {
+        let view = View {
+            direction: DVec3::Z,
+            roll: 0.2,
+            shot: crate::camera::Shot {
+                bend: 0.6,
+                ..Default::default()
+            },
+            ..View::default()
+        };
+        let aspect = 16. / 9.;
+        let vp = view.matrix(aspect);
+        let lens = view.lens(aspect);
+        let sight = |arm| rider_sight(vp, lens, arm);
+        let arm = DVec3::new(0.8, -0.6, 3.);
+        let (x, y) = view.project_uv(view.eye + arm, aspect).unwrap();
+        let p = sight(arm);
+        assert!((p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6);
+        assert_eq!(p.z, 3.);
+        assert!(p.w > 0.);
+        assert_eq!(sight(arm * 2.).w, 2. * p.w);
+        for outside in [-arm, arm * 0.1, arm * 6.] {
+            assert_eq!(sight(outside), Vec4::ZERO);
+        }
+    }
+
+    #[test]
+    fn first_replay_snow_sample_tracks_only_the_new_view() {
+        let vp = View::default().matrix(16. / 9.);
+        let point = Vec4::new(0., -2., 12., 1.);
+        let velocity = DVec3::new(12., -6., 24.);
+        let cut = |distance, open, dt| cut_footprint(vp, velocity, distance, open, dt);
+        let open = 1. / 120.;
+        let shifted = vp * (point + (velocity * open).as_vec3().extend(0.));
+        for dt in [1. / 30., 1. / 60., 1. / 120.] {
+            let sample = cut(12., open, dt) * (vp * point);
+            assert!(sample.abs_diff_eq(shifted, 1e-5));
+        }
+        // Held frames, seeks, reduced motion and distant views stay sharp.
+        for dt in [0., -0.01, 0.2] {
+            assert_eq!(cut(12., open, dt), Mat4::IDENTITY);
+        }
+        assert_eq!(cut(12., 0., 0.016), Mat4::IDENTITY);
+        assert_eq!(cut(40., open, 0.016), Mat4::IDENTITY);
+    }
 
     #[test]
     fn pipe_and_prop_shaders_share_the_render_frame() {
@@ -1416,11 +1660,8 @@ mod tests {
         let light = include_str!("light.wgsl");
         for body in [
             include_str!("objects.wgsl"),
-            concat!(
-                include_str!("snow.wgsl"),
-                include_str!("dye.wgsl"),
-                include_str!("pipe.wgsl")
-            ),
+            include_str!("render/water.wgsl"),
+            concat!(include_str!("snow.wgsl"), include_str!("pipe.wgsl")),
         ] {
             let source = whole(&[light, body].concat());
             let module =
@@ -1466,11 +1707,11 @@ mod tests {
         let [mut one, mut two] = ["One", "Two"].map(ride);
         TimeOfDay::Dawn.apply(&mut renderer.cfg);
         // The first picture of a place has the right light.
-        assert_eq!(renderer.place(&gpu, &mut one), sun(TimeOfDay::Dawn));
+        assert_eq!(renderer.place(&gpu, &mut one, 0.).0, sun(TimeOfDay::Dawn));
         assert!(shown(&renderer, TimeOfDay::Dawn));
         TimeOfDay::Midday.apply(&mut renderer.cfg);
         let mut pictures = 1;
-        while renderer.place(&gpu, &mut one) == sun(TimeOfDay::Dawn) {
+        while renderer.place(&gpu, &mut one, 0.).0 == sun(TimeOfDay::Dawn) {
             assert!(shown(&renderer, TimeOfDay::Dawn) && renderer.coming.is_some());
             pictures += 1;
         }
@@ -1478,19 +1719,19 @@ mod tests {
         assert!(shown(&renderer, TimeOfDay::Midday) && renderer.coming.is_none());
         // Back before it was ready: nothing happens.
         TimeOfDay::LowSun.apply(&mut renderer.cfg);
-        renderer.place(&gpu, &mut one);
+        renderer.place(&gpu, &mut one, 0.);
         assert!(renderer.coming.is_some());
         TimeOfDay::Midday.apply(&mut renderer.cfg);
-        assert_eq!(renderer.place(&gpu, &mut one), sun(TimeOfDay::Midday));
+        assert_eq!(renderer.place(&gpu, &mut one, 0.).0, sun(TimeOfDay::Midday));
         assert!(renderer.coming.is_none());
         // Another place does not wait for the light of this one, nor take it.
         TimeOfDay::LowSun.apply(&mut renderer.cfg);
-        renderer.place(&gpu, &mut one);
-        assert_eq!(renderer.place(&gpu, &mut two), sun(TimeOfDay::LowSun));
+        renderer.place(&gpu, &mut one, 0.);
+        assert_eq!(renderer.place(&gpu, &mut two, 0.).0, sun(TimeOfDay::LowSun));
         assert!(shown(&renderer, TimeOfDay::LowSun) && renderer.coming.is_none());
         // A still waits.
         renderer.clip.live = false;
         TimeOfDay::Dawn.apply(&mut renderer.cfg);
-        assert_eq!(renderer.place(&gpu, &mut two), sun(TimeOfDay::Dawn));
+        assert_eq!(renderer.place(&gpu, &mut two, 0.).0, sun(TimeOfDay::Dawn));
     }
 }

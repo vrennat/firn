@@ -124,6 +124,21 @@ pub fn hand(p: DVec3, parts: &[Thick], side: DVec3) -> DVec3 {
     })
 }
 
+/// A knee can sweep right across the target. Start on the same side
+/// as the last frame and give the detour back at hand speed. Resolve
+/// contact after that step so the moving leg still pushes the glove aside.
+pub fn air_hand(
+    target: DVec3,
+    body: &[Thick],
+    cuffs: &[Thick],
+    side: DVec3,
+    offset: DVec3,
+    step: f64,
+) -> DVec3 {
+    let guide = offset - offset.clamp_length_max(step);
+    hand(hand(target + guide, body, side), cuffs, side)
+}
+
 /// The nearest way for a pole of a length from `grip` that goes through none of
 /// `parts`.
 pub fn pole(grip: DVec3, way: DVec3, length: f64, parts: &[Thick], side: DVec3) -> DVec3 {
@@ -149,9 +164,62 @@ pub fn pole(grip: DVec3, way: DVec3, length: f64, parts: &[Thick], side: DVec3) 
     way
 }
 
+/// The same for a pole that lies on the snow. It goes round the parts along the
+/// surface, whose normal is `up`, so that it is pushed neither into the snow nor off it.
+pub fn along_snow(
+    grip: DVec3,
+    way: DVec3,
+    length: f64,
+    parts: &[Thick],
+    side: DVec3,
+    up: DVec3,
+) -> DVec3 {
+    let mut way = way;
+    let at = 0.10 * length;
+    let side = side.reject_from(up).normalize_or(side);
+    for _ in 0..4 {
+        let mut free = true;
+        for part in parts {
+            let (s, _) = closest([grip + at * way, grip + length * way], [part.from, part.to]);
+            let along = at + (length - at) * s;
+            let push = part.push(grip + way * along, side);
+            if push.length_squared() > 1e-10 {
+                let flat = push.reject_from(up).normalize_or(side) * push.length();
+                way = (way * along + flat).normalize_or(way);
+                free = false;
+            }
+        }
+        if free {
+            break;
+        }
+    }
+    way
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rising_knee_cannot_flip_a_glove_across_the_leg() {
+        for side in [DVec3::X, DVec3::NEG_X] {
+            let mut last = DVec3::ZERO;
+            let step = 1.8 * 0.016;
+            for tick in (0..=20).chain((0..20).rev()) {
+                let centre = side * (0.016 * f64::from(tick) - 0.2);
+                let leg = [Thick {
+                    from: centre - DVec3::Y * 0.2,
+                    to: centre + DVec3::Y * 0.2,
+                    thick: 0.17,
+                }];
+                let p = air_hand(DVec3::ZERO, &[], &leg, side, last, step);
+                assert!((p - centre).dot(side) >= 0.169);
+                assert!(p.distance(last) < 0.03);
+                last = p;
+            }
+            assert_eq!(last, DVec3::ZERO);
+        }
+    }
 
     #[test]
     fn the_shovels_open_without_moving_the_ankles_or_disturbing_a_raised_ski() {

@@ -76,7 +76,18 @@ impl AttractPilot {
         self.held = if s.velocity.length() < 5. {
             InputFrame::from_axes(stick.steer(), 0., 0.7, 0., Buttons::default())
         } else {
-            stick
+            // Reach swaps edges in a single decision. Roll the demo rider
+            // across the skis over several 20 ms decisions instead, leaving
+            // some grip in reserve while braking through the next arc.
+            let steer = self.held.steer();
+            let brake = self.held.slow();
+            InputFrame::from_axes(
+                steer + 0.18 * (0.83 * stick.steer() - steer),
+                stick.stance(),
+                stick.go(),
+                brake + 0.12 * (stick.slow() - brake),
+                stick.buttons,
+            )
         };
         self.held
     }
@@ -90,7 +101,7 @@ mod tests {
     fn top_to_town_demo_stays_on_the_run_at_different_frame_rates() {
         let mut settings = UserSettings::default();
         settings.choose_place(firn_world::HOME);
-        settings.drop_index = settings
+        settings.run.drop_index = settings
             .mountain()
             .unwrap()
             .drops
@@ -98,7 +109,7 @@ mod tests {
             .position(|d| d.name == "Top to Town")
             .unwrap();
         settings.ski = SkiPreset::Powder;
-        settings.weather_index = weather_presets()
+        settings.run.weather_index = weather_presets()
             .iter()
             .position(|w| w.name == "Valley cloud")
             .unwrap();
@@ -106,6 +117,8 @@ mod tests {
         for hz in [60, 120] {
             let mut game = GameSession::new_sync(settings.clone(), true).unwrap();
             let start = game.ride.spawn();
+            let mut previous = 0.;
+            let mut turns = 0;
             // The old demo repeatedly ran into the same obstacle by the twelfth second.
             for _ in 0..hz * 22 {
                 game.step_frame(
@@ -115,7 +128,16 @@ mod tests {
                     MenuActions::default(),
                 );
                 assert_ne!(game.last_snapshot.mode, SkierMode::Crashed);
+                let steer = game.attract.held.steer();
+                if game.last_snapshot.velocity.length() >= 6. {
+                    assert!((steer - previous).abs() < 0.34);
+                    if steer * previous < 0. {
+                        turns += 1;
+                    }
+                }
+                previous = steer;
             }
+            assert!(turns >= 2);
             assert!(game.last_snapshot.com.z > start.z + 190.);
             assert_eq!(game.ride.spawn(), start);
             ends.push(game.last_snapshot.com);

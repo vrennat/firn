@@ -49,7 +49,8 @@ pub(crate) fn replay_lead_in(
 ) -> Result<(), String> {
     game.apply_command(UiCommand::EnterReplay);
     let at = game
-        .replay_player
+        .replay
+        .player
         .as_ref()
         .and_then(|p| p.clip().events.iter().rev().find(|e| matches(e.event)))
         .ok_or("expected a recorded event in the replay")?
@@ -113,7 +114,7 @@ pub(crate) fn map(
     assert_eq!(game.ride.snapshot().tick, snap.tick);
     assert_eq!(game.ride.snapshot().pelvis, snap.pelvis);
     capture("bearing", game, Gamepad)?;
-    if matches!(game.ride.place(), "nightjar" | firn_world::HOME) {
+    if game.ride.place() == firn_world::HOME {
         village(game, &mut capture)?;
     }
     Ok(())
@@ -132,11 +133,10 @@ fn village(
     };
     g.drop_in_sync()?;
     let original = g.ride.ground();
-    let home = g.ride.place() == firn_world::HOME;
-    let laps: &[usize] = if home { &[0, 1, 11] } else { &[0, 1] };
+    let laps = [0, 1, 11];
     for (lap, &run) in laps.iter().enumerate() {
         let mut pilot = Pilot::new(Plan::Glide, 2);
-        assert_eq!(g.settings.drop_index, run);
+        assert_eq!(g.settings.run.drop_index, run);
         let path: Vec<_> = g.ride.hill.world().unwrap().mountain().route(run).collect();
         let mut at = 0;
         for frame in 1..=60 * 240 {
@@ -177,7 +177,7 @@ fn village(
         capture(if lap == 0 { "apron" } else { "bell-apron" }, g, Gamepad)?;
         // Two rides from the village to the summit. On the upper lap
         // we can board directly at Bell House.
-        let transfer = home && lap == 0;
+        let transfer = lap == 0;
         step(g, toggle);
         for _ in 0..g.mapped_place().lines.len() {
             if g.map.selected == next {
@@ -245,7 +245,7 @@ fn village(
             };
             assert_eq!(g.screen, expected);
             assert_eq!(g.ride.ground(), original);
-            assert_eq!(g.settings.drop_index, drop);
+            assert_eq!(g.settings.run.drop_index, drop);
             capture(
                 match drop {
                     0 => "bell",
@@ -305,13 +305,38 @@ pub(crate) fn run(
         confirm: true,
         ..Default::default()
     };
-    step(game, choose);
-    assert_eq!(game.title_items()[game.title_focus].command, GoOverview);
+    // Run setup lives on the map. The optional online row changes how
+    // many steps it takes to get there from the solo start.
+    let title = game.title_items();
+    assert_eq!(title[game.menus.title_focus].command, DropIn);
+    let map = title
+        .iter()
+        .position(|row| row.command == EnterMountainMap)
+        .unwrap();
+    for _ in 0..map {
+        step(game, choose);
+    }
+    assert_eq!(
+        game.title_items()[game.menus.title_focus].command,
+        EnterMountainMap
+    );
     step(game, enter);
+    wait_for_place(game)?;
+    settle(game);
+    assert_eq!(game.screen, Screen::MountainMap);
+    step(
+        game,
+        MenuActions {
+            action_x: true,
+            ..Default::default()
+        },
+    );
     wait_for_place(game)?;
     settle(game);
     assert_eq!(game.screen, Screen::Overview);
     capture("02a-direct", game, KeyboardMouse)?;
+    game.apply_command(Back);
+    assert_eq!(game.screen, Screen::MountainMap);
     game.apply_command(Back);
     assert_eq!(game.screen, Screen::Title);
     game.apply_command(OpenControls);
@@ -375,7 +400,7 @@ pub(crate) fn run(
     game.apply_command(SelectOverviewTab(OverviewTab::Conditions));
     game.apply_command(OpenSettings);
     settle(game);
-    game.apply_command(Ask(Confirm::ResetOptions(game.options_tab)));
+    game.apply_command(Ask(Confirm::ResetOptions(game.menus.options_tab)));
     capture("14b-reset", game, Gamepad)?;
     game.apply_command(ChooseConfirm(0));
     game.apply_command(Back);
@@ -390,7 +415,7 @@ pub(crate) fn run(
         line: "Together".into(),
         at: Some(game.last_snapshot.com + DVec3::new(70., -20., 30.)),
     });
-    game.trick_note = Some((
+    game.segment.trick_note = Some((
         Trick {
             spins: 2,
             ..Default::default()
@@ -402,17 +427,17 @@ pub(crate) fn run(
     game.step_hints(0.25);
     capture("05b-trick-and-friend", game, KeyboardMouse)?;
     game.company = Option::None;
-    game.trick_note = Option::None;
+    game.segment.trick_note = Option::None;
     for _ in 0..315 {
         step(game, MenuActions::default());
     }
     capture("05d-downhill", game, Gamepad)?;
-    let hud = game.settings.hud;
-    game.settings.hud = crate::settings::HudMode::Off;
-    game.settings.button_hints = false;
+    let hud = game.settings.ui.hud;
+    game.settings.ui.hud = crate::settings::HudMode::Off;
+    game.settings.ui.button_hints = false;
     capture("05e-clear", game, Gamepad)?;
-    game.settings.hud = hud;
-    game.settings.button_hints = true;
+    game.settings.ui.hud = hud;
+    game.settings.ui.button_hints = true;
     game.apply_command(EnterReplay);
     game.apply_command(ReplayTogglePause);
     step(game, MenuActions::default());
@@ -420,7 +445,27 @@ pub(crate) fn run(
     game.apply_command(ReplayToggleOrbit);
     step(game, MenuActions::default());
     capture("10b-orbit", game, Gamepad)?;
+    let at = game.replay.player.as_ref().unwrap().replay_time();
+    game.apply_command(Photo(crate::game::photo::Command::Open));
+    assert!(game.photo.is_some());
+    capture("10f-photo", game, KeyboardMouse)?;
+    game.apply_command(Photo(crate::game::photo::Command::FocusTools));
+    capture("10g-focus", game, Gamepad)?;
+    game.apply_command(Back);
+    let player = game.replay.player.as_ref().unwrap();
+    assert!(player.is_paused() && player.is_free_orbit());
+    assert_eq!(player.replay_time(), at);
     game.apply_command(ReplayToggleOrbit);
+    game.apply_command(ReplayTrim);
+    game.apply_command(ReplayScrub(at + 1.));
+    game.apply_command(ReplayTrim);
+    assert_eq!(
+        game.marked_clip(),
+        Some((at, crate::clips::FPS as usize + 1))
+    );
+    capture("10h-trim", game, KeyboardMouse)?;
+    game.apply_command(ReplayTrim);
+    game.apply_command(ReplayScrub(at));
     game.apply_command(ReplayTogglePause);
     for _ in 0..180 {
         step(game, MenuActions::default());
@@ -442,7 +487,10 @@ pub(crate) fn run(
     let at = game.last_snapshot.time;
     step(game, choose);
     step(game, choose);
-    assert_eq!(game.pause_items()[game.pause_focus].command, GoOverview);
+    assert_eq!(
+        game.pause_items()[game.menus.pause_focus].command,
+        GoOverview
+    );
     step(game, enter);
     step(game, choose);
     settle(game);

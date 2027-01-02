@@ -20,6 +20,7 @@ pub(super) struct Spray {
     last: Option<f64>,
     landed: Option<f64>,
     on_box: bool,
+    knocked: Option<f64>,
 }
 
 impl Spray {
@@ -37,11 +38,15 @@ impl Spray {
             // The first contact has already thrown its spray by the
             // time a clean catch is confirmed.
             Move::Land | Move::Trick(_) => 0,
-            Move::Grind | Move::Pop | Move::Slide => 28,
+            Move::Gate | Move::Grind | Move::Pop | Move::Slide => 28,
             Move::Launch => 36,
             Move::Carve { .. } => 9,
             Move::Grab | Move::Spin => 0,
         });
+        let flag = line
+            .knock
+            .filter(|k| Some(k.at) != self.knocked && line.time - k.at < 0.09);
+        self.knocked = line.knock.map(|k| k.at);
         let mut chips = [Shard::default(); COUNT];
         if s.mode == SkierMode::Crashed || s.velocity.length_squared() < 9. {
             self.chips.clear();
@@ -99,6 +104,22 @@ impl Spray {
                     .as_vec3()
                     .extend(contact.map_or(t, |at| at as f32)),
                 velocity: velocity.as_vec3().extend(warmth as f32),
+            });
+        }
+        // A flag throws its light off the cloth, on ahead of the skier.
+        for k in flag.iter().cycle().take(60) {
+            let foot = s.skis[0].pose.p.y.min(s.skis[1].pose.p.y);
+            let out = rng.range(0., 0.9);
+            let at = DVec3::new(
+                k.pole.x + k.side * out,
+                foot + rng.range(0.7, 1.7),
+                k.pole.y,
+            );
+            let away = DVec3::new(k.side * rng.range(-6., 8.), rng.range(0.5, 5.5), 0.);
+            let velocity = s.velocity * rng.range(0.6, 1.25) + away;
+            self.chips.push_front(Shard {
+                at: at.as_vec3().extend(k.at as f32),
+                velocity: velocity.as_vec3().extend(rng.range(0., 0.58) as f32),
             });
         }
         self.chips.truncate(COUNT);

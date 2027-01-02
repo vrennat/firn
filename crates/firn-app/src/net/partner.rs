@@ -39,11 +39,8 @@ const MEND: f64 = 0.12;
 const TOLD: f64 = 3.;
 /// Poses kept, two seconds of them.
 const KEPT: usize = 40;
-/// Nothing is seen of a skier this near to the player or between them and the
-/// camera, and all of one farther off, m.
-const NEAR: [f64; 2] = [0.8, 2.0];
-/// The same for every bone, with room for what is around it.
-const LIMB: [f64; 2] = [THICK + 0.1, 1.];
+/// Clearance for an unattached ski crossing the lens, m.
+const SKI_ROOM: f64 = THICK + 0.65;
 /// Farther off, 3 cm of swinging cloth are hardly a pixel, m.
 const CLOTH: f64 = 40.;
 /// Where a lost ski goes that is so near, m. It cannot fade without its skier.
@@ -73,6 +70,11 @@ pub struct Partner {
     /// How far beyond the last pose, s.
     beyond: f64,
     slip: DVec3,
+    /// Let the picture catch up to a close pass without skipping animation.
+    approach: DVec3,
+    brush: Option<(u16, f64)>,
+    /// Estimated one-way travel on a link that acknowledges tracks.
+    pub(super) transit: Option<f64>,
     shown: Snapshot,
     /// The latest trick, and when it was landed in the picture.
     trick: Option<(Trick, Landed, f64)>,
@@ -84,6 +86,12 @@ pub struct Partner {
 
 impl Default for Partner {
     fn default() -> Self {
+        Self::with_animator(Animator::new(&Default::default()))
+    }
+}
+
+impl Partner {
+    pub(super) fn with_animator(animator: Animator) -> Self {
         Self {
             knots: VecDeque::with_capacity(KEPT),
             stretch: 0,
@@ -94,10 +102,13 @@ impl Default for Partner {
             presence: 0.,
             beyond: 0.,
             slip: DVec3::ZERO,
+            approach: DVec3::ZERO,
+            brush: None,
+            transit: None,
             shown: Snapshot::default(),
             trick: None,
             fresh: true,
-            animator: Animator::new(&Default::default()),
+            animator,
             pose: Default::default(),
         }
     }
@@ -118,7 +129,6 @@ impl Partner {
     pub fn hear(&mut self, mut moment: Moment, skis: SkiPreset, now: f64) -> bool {
         moment.fit(skis);
         let time = f64::from(moment.time) * 1e-3;
-        self.there = true;
         if let Some(last) = self.knots.back() {
             // Stretches count up and start from 0 again after the last one.
             let on = moment.stretch.wrapping_sub(last.stretch);
@@ -126,6 +136,7 @@ impl Partner {
                 return false;
             }
         }
+        self.there = true;
         if self.knots.len() >= KEPT {
             self.knots.pop_front();
         }
@@ -141,8 +152,10 @@ impl Partner {
     /// Forgets the skier at once, as after a change of mountain.
     pub fn clear(&mut self) {
         self.knots.clear();
+        self.brush = None;
         self.trick = None;
         self.head = None;
+        self.approach = DVec3::ZERO;
         self.there = false;
         self.presence = 0.;
         self.fresh = true;
@@ -158,15 +171,117 @@ impl Partner {
         (self.presence > 0.).then_some(self.shown.com)
     }
 
+    /// Where the original interpolation was at its timestamp, before
+    /// catching the picture up with an approaching skier.
+    pub(super) fn at_playhead(&self) -> DVec3 {
+        self.shown.com - self.approach
+    }
+
     /// The skier, if there and not on the way in or out.
     pub fn whole(&self) -> Option<&Snapshot> {
         (self.presence >= 1. && self.beyond <= 0.).then_some(&self.shown)
     }
 
+    /// A late pose needn't end a pass. Hold the offset for the gap, but
+    /// never carry it over to a new run or a skier who has left.
+    pub(super) fn tracking(&self) -> bool {
+        self.there
+            && self
+                .knots
+                .back()
+                .is_some_and(|k| k.stretch == self.stretch && self.now - k.came <= 0.18)
+    }
+
+    /// Drawing runs a few poses behind. Use the newest measured trajectory
+    /// for a meeting so that both riders compare the same part of a turn.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn body(&self, stamp: u32) -> Option<super::contact::Body> {
+        // The two starts may be only a few metres apart. Track a real
+        // approach during the fade, before the jackets are already touching.
+        if self.presence <= 0. || self.beyond > 0. {
+            return None;
+        }
+        let (s, lead) = self.recent(stamp)?;
+        Some(super::contact::Body::at(s, lead))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn brushed(&mut self) {
+        self.brush = Some((self.stretch, self.now));
+    }
+
+    fn recent(&self, stamp: u32) -> Option<(&Snapshot, f64)> {
+        let last = self.knots.back()?;
+        if !self.there || last.stretch != self.stretch || self.now - last.came > 0.10 {
+            return None;
+        }
+        let delays = self
+            .knots
+            .iter()
+            .rev()
+            .take_while(|k| k.stretch == self.stretch && k.came > last.came - 1.)
+            .map(|k| k.came - k.time);
+        let quick = delays.clone().fold(f64::INFINITY, f64::min);
+        let mean = delays.clone().sum::<f64>() / delays.count() as f64;
+        let age = (self.now - quick - last.time).max(0.);
+        if age > 0.10 {
+            return None;
+        }
+        // Simulation ticks give a good age across machines only if
+        // the clocks agree. Compare their offset with recent travel.
+        // The local age already includes delay above the quickest pose.
+        let jitter = (mean - quick).clamp(0., 0.06);
+        let remote = i64::from(last.moment.time);
+        let gap = (i64::from(stamp) - remote + 30_000).rem_euclid(60_000) - 30_000;
+        let gap = gap as f64 * 0.001;
+        let clock = gap - age;
+        // On a fast link, the variation can be from when a machine
+        // wakes to read a pose. Keep up to half a 60 Hz frame of
+        // measured travel even when that variation is greater.
+        let transit = self.transit.map(|t| t - jitter.min((t - 0.008).max(0.)));
+        let lead = if (-0.010..=0.110).contains(&clock)
+            && transit.is_none_or(|trip| (trip - clock).abs() < 0.03)
+        {
+            gap.clamp(0., 0.16)
+        } else {
+            (age + transit.unwrap_or_default()).min(0.16)
+        };
+        Some((&last.moment.skier, lead))
+    }
+
+    fn approach(&self, own: DVec3, stamp: u32, s: &Snapshot, hill: &dyn Terrain) -> Option<DVec3> {
+        if s.com.distance_squared(own) > 36. * 36. {
+            return None;
+        }
+        let Some((latest, lead)) = self.recent(stamp) else {
+            return self.tracking().then_some(self.approach);
+        };
+        let at = latest.com + latest.velocity * lead;
+        // The same lead as the collision test up close. Take it off
+        // gradually so that a pass does not look like an acceleration.
+        let w = ((28. - own.distance(at)) / 24.).clamp(0., 1.);
+        if w <= 0. {
+            return None;
+        }
+        let mut by = (at - s.com).clamp_length_max(8.) * (w * w * (3. - 2. * w));
+        if s.mode == SkierMode::Skiing && latest.mode == SkierMode::Skiing {
+            let to = s.com + by;
+            let rise = hill.height(to.x, to.z) - hill.height(s.com.x, s.com.z);
+            // The terrain under a bridge, box or rail isn't the support.
+            by.y += (rise - by.y).clamp(-0.15, 0.15);
+        }
+        Some(by)
+    }
+
     /// The trick they have just landed.
-    pub fn trick(&self) -> Option<(Trick, Landed)> {
+    pub fn trick(&self) -> Option<super::Landing> {
         let (trick, landed, at) = self.trick?;
-        (self.now - at < TOLD).then_some((trick, landed))
+        let age = self.now - at;
+        (0.0..TOLD).contains(&age).then_some(super::Landing {
+            trick,
+            landed,
+            phase: (age / TOLD) as f32,
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -185,8 +300,7 @@ impl Partner {
         self.shown.velocity
     }
 
-    /// Presence and the current interpolated pose, before the
-    /// close-camera fade. Sound can also come from behind the lens.
+    /// Presence and the current interpolated pose, also used for sound.
     pub fn snapshot(&self) -> (f64, &Snapshot) {
         (self.presence, &self.shown)
     }
@@ -214,12 +328,21 @@ impl Partner {
         self.pose = self.animator.on_hill(&self.shown, hill, dt);
     }
 
-    pub fn step(&mut self, now: f64, hill: &dyn Terrain) {
+    pub fn step(&mut self, now: f64, hill: &dyn Terrain, near: Option<(DVec3, u32)>) {
         let gone = (now - self.now).max(0.);
         self.now = now;
         let dt = gone.min(0.1);
-        let goal = self.follow(now, gone, dt, hill);
-        let way = if goal { dt / FADE } else { -dt / FADE };
+        let goal = self.follow(now, gone, dt, hill, near);
+        // Leave the old line sooner when a new one is waiting. The
+        // incoming skier still has to fade in and approach from clear.
+        let moved = self.there && self.knots.back().is_some_and(|k| k.stretch != self.stretch);
+        let way = if goal {
+            dt / FADE
+        } else if moved {
+            -2. * dt / FADE
+        } else {
+            -dt / FADE
+        };
         self.presence = (self.presence + way).clamp(0., 1.);
         if self.presence > 0. {
             self.pose = self.animator.on_hill(&self.shown, hill, dt.min(0.05));
@@ -227,7 +350,14 @@ impl Partner {
     }
 
     /// Moves on to the pose of `now`. Tells whether the skier is to be seen.
-    fn follow(&mut self, now: f64, gone: f64, dt: f64, hill: &dyn Terrain) -> bool {
+    fn follow(
+        &mut self,
+        now: f64,
+        gone: f64,
+        dt: f64,
+        hill: &dyn Terrain,
+        near: Option<(DVec3, u32)>,
+    ) -> bool {
         let Some(newest) = self.knots.back().map(|k| k.stretch) else {
             return false;
         };
@@ -294,10 +424,11 @@ impl Partner {
             self.fresh = false;
             self.told = head;
             self.slip = DVec3::ZERO;
+            self.approach = DVec3::ZERO;
             s.events.push(SimEvent::Restart);
         } else {
             if glided > 0. && self.presence > 0. && self.beyond < glided {
-                let expected = self.shown.com + s.velocity * dt;
+                let expected = self.at_playhead() + s.velocity * dt;
                 self.slip = (expected - s.com).clamp_length_max(3.);
             }
             self.slip *= (-dt / MEND).exp();
@@ -328,45 +459,61 @@ impl Partner {
             }
             self.told = head;
         }
+        let target = near
+            .and_then(|(own, stamp)| self.approach(own, stamp, &s, hill))
+            .unwrap_or_default();
+        // Smooth the *offset*, not the skier, so speed is preserved.
+        let weight = if self.presence <= 0. {
+            1.
+        } else {
+            1. - (-dt / 0.045).exp()
+        };
+        self.approach += ((target - self.approach) * weight).clamp_length_max(12. * dt);
+        // A real shoulder brush can arrive before the picture of the
+        // rebound. Keep the jackets apart while that picture catches up.
+        if let Some((own, _)) = near
+            && let Some((stretch, at)) = self.brush
+            && self.stretch == stretch
+            && s.mode == SkierMode::Skiing
+            && self.now - at < 0.8
+        {
+            let gap = s.com + self.approach - own;
+            let room = (0.45 - gap.length()).clamp(0., 0.16);
+            self.approach += gap.normalize_or_zero() * room.min(5. * dt);
+        }
+        if self.approach.length_squared() > 1e-10 {
+            shift(&mut s, self.approach);
+        } else {
+            self.approach = DVec3::ZERO;
+        }
         self.shown = s;
         self.there && newest == self.stretch && self.beyond < LOST
     }
 
     /// The skier for the picture from `eye`, with the player's own at `own`.
     pub fn shown(&self, eye: DVec3, own: DVec3) -> Option<Shown> {
-        // Of the body as it is drawn. The animator does not take a pose as it is.
-        let seen = |part| clear(part, eye, own, LIMB);
-        let (mut limbs, mut lost) = (1_f64, [1_f64; 2]);
-        for (bone, part) in self.animator.parts(&self.pose) {
-            let ski = (0..2).find(|&i| (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone));
-            match ski.filter(|&i| !self.shown.skis[i].attached) {
-                Some(i) => lost[i] = lost[i].min(seen(part)),
-                None => limbs = limbs.min(seen(part)),
-            }
+        if self.presence <= 0. {
+            return None;
         }
-        let fade = self.presence * limbs.min(clear([self.shown.com; 2], eye, own, NEAR));
-        (fade > 0.).then(|| {
-            let mut pose = self.pose.clone();
-            for i in (0..2).filter(|&i| lost[i] < 1.) {
-                for bone in (0..SKI_BONES).map(|j| Bone::ski_bone(i, j)) {
-                    pose.bones[bone.idx()].w_axis.y -= UNDER;
+        // Keep the jacket and all attached gear solid through a collision.
+        // Only a loose ski can be hidden independently in front of the lens.
+        let mut pose = self.pose.clone();
+        for i in (0..2).filter(|&i| !self.shown.skis[i].attached) {
+            if self.animator.parts(&self.pose).any(|(bone, part)| {
+                (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone)
+                    && gap([eye, own], part) < SKI_ROOM
+            }) {
+                for j in 0..SKI_BONES {
+                    pose.bones[Bone::ski_bone(i, j).idx()].w_axis.y -= UNDER;
                 }
             }
-            self.animator.shown(pose, fade as f32, false)
-        })
+        }
+        Some(self.animator.shown(pose, self.presence as f32, false))
     }
 
     pub(super) fn hidden(&self) -> Shown {
         self.animator.shown(self.pose.clone(), 0., false)
     }
-}
-
-/// How much is seen of something that goes from `a` to `b`: nothing at `near[0]`
-/// from the player or from the line between them and the camera, and all of it at
-/// `near[1]`.
-fn clear(part: [DVec3; 2], eye: DVec3, own: DVec3, near: [f64; 2]) -> f64 {
-    let t = ((gap([eye, own], part) - near[0]) / (near[1] - near[0])).clamp(0., 1.);
-    t * t * (3. - 2. * t)
 }
 
 /// Between two straight lines from end to end, m.
@@ -509,13 +656,7 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        character::{
-            draw::Rig,
-            people::{self, Closet, Detail},
-        },
-        net::wire::{Knocks, Message},
-    };
+    use crate::net::wire::{Knocks, Message};
     use firn_sim::{math::Pcg32, test_hill::TestHill};
 
     fn moment(stretch: u16, time: u32) -> Moment {
@@ -547,7 +688,7 @@ mod tests {
                     let time = i * 100 + j * 10 + rng.next_u32() % 9;
                     partner.hear(moment(stretch, time), SkiPreset::Carver, now);
                 }
-                partner.step(now, &hill);
+                partner.step(now, &hill, None);
                 assert!(partner.shown.com.is_finite());
             }
         }
@@ -556,13 +697,10 @@ mod tests {
     /// Poses that pass every check on their own but that no body has, and lost skis
     /// that bend towards the camera.
     #[test]
-    fn no_part_of_anybody_is_in_the_way() {
+    fn only_detached_skis_can_be_hidden_between_the_camera_and_player() {
         let hill = TestHill::default();
         let mut rng = Pcg32::new(2, 6);
-        let (mut some, mut none, mut hidden) = (0, 0, 0);
-        let mut closet = Closet::default();
-        let meshes = [Detail::Middle, Detail::Far]
-            .map(|d| people::build(&Look::default(), SkiPreset::Carver, d, &mut closet));
+        let mut hidden = 0;
         for round in 0..400 {
             let mut any = |far: f64| {
                 let mut one = || rng.range(-1., 1.);
@@ -602,38 +740,26 @@ mod tests {
                 };
                 let now = f64::from(i) * 0.05;
                 partner.hear(*read, SkiPreset::Carver, now);
-                partner.step(now, &hill);
+                partner.step(now, &hill, None);
             }
             assert!(partner.presence > 0.9);
             let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
-            let Some(shown) = partner.shown(eye, own) else {
-                none += 1;
-                continue;
-            };
-            some += 1;
-            let mesh = &meshes[round % 2];
-            let rig = Rig::new(&shown.pose);
-            let at: Vec<_> = mesh
-                .vertices
-                .iter()
-                .map(|v| {
-                    let (p, _) = rig.moved(v.joints, v.weights, v.position.into(), glam::Vec3::Y);
-                    shown.pose.origin + p.as_dvec3()
-                })
-                .collect();
-            for face in mesh.indices.chunks(3) {
-                let p = [0, 1, 2].map(|i| at[face[i] as usize]);
-                let edges = [[p[0], p[1]], [p[1], p[2]], [p[2], p[0]]];
-                let near = edges.map(|e| gap([eye, own], e));
-                let near = near.into_iter().fold(f64::INFINITY, f64::min);
-                assert!(near > 0.12, "{near} m from the line");
+            let shown = partner.shown(eye, own).unwrap();
+            assert_eq!(shown.fade, 1.);
+            for (bone, part) in partner.animator.parts(&partner.pose) {
+                let moved = shown.pose.bones[bone.idx()] != partner.pose.bones[bone.idx()];
+                if moved {
+                    assert!((0..2).any(|i| !partner.shown.skis[i].attached
+                        && (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone)));
+                    hidden += 1;
+                } else if (0..2).any(|i| {
+                    !partner.shown.skis[i].attached
+                        && (0..SKI_BONES).any(|j| Bone::ski_bone(i, j) == bone)
+                }) {
+                    assert!(gap([eye, own], part) >= SKI_ROOM);
+                }
             }
-            let ski = |i| shown.pose.bones[Bone::ski_bone(i, 3).idx()].w_axis.y;
-            hidden += usize::from(ski(0).min(ski(1)) < -100.);
         }
-        assert!(
-            some > 40 && none > 40 && hidden > 20,
-            "{some} {none} {hidden}"
-        );
+        assert!(hidden > 20);
     }
 }

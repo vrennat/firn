@@ -98,7 +98,7 @@ The run is finished when all of these hold:
 8. The same game runs in a WebGPU browser from a `wasm32` build.
 9. `cargo xtask ci` is green, and the evidence folder holds the captures and
    measurements each stage asks for.
-10. `docs/build-log.md` lists every deviation, every unverified item and the
+10. The build log (now `docs/builds/early.md`) lists every deviation, every unverified item and the
     hands-on checks left for vrennat.
 
 ## 4. Build protocol
@@ -110,7 +110,7 @@ The run is finished when all of these hold:
 | Create a local Git repository | the Firn checkout, branch `build/v1` after a first commit of the spec |
 | Commit locally at the end of each stage | Conventional commits. No push. |
 | Install build tools inside the repository | `cargo install --root .tools --locked` for `cargo-deny` and `wasm-bindgen-cli`. Nothing global. |
-| Download public data | Crates from crates.io; elevation tiles named in section 11.3 |
+| Download public data | Crates from crates.io |
 | Open a window briefly | One windowed smoke test per stage that needs it |
 
 The run does not create remote repositories, push, deploy, publish, spend
@@ -149,7 +149,9 @@ Checked on this Mac on 2026-12-23: `rustc` 1.100.1, targets
 
 ### 4.3 Build log and evidence
 
-`docs/build-log.md` is the single running record. It starts with a status
+During that run `docs/build-log.md` was the single running record. It is now
+`docs/builds/early.md`, and each later build has a file of its own in
+`docs/builds`. The log starts with a status
 table (stage, state, commit) and one "next action" line, so a resumed session
 knows where it is. Below that: deviations, unverified items, added
 dependencies, `unsafe` blocks.
@@ -165,8 +167,7 @@ summary). It is ignored by Git. `evidence/index.md` lists what is there.
 | `cargo xtask scenarios [name]` | Runs headless scenarios and writes metrics |
 | `cargo xtask capture <scenario>` | Renders chosen frames off screen to PNG |
 | `cargo xtask bench` | Runs the performance protocol in section 15 |
-| `cargo xtask terrain-fit` | Downloads elevation tiles and fits generator targets |
-| `cargo xtask world [ID]` | Builds and caches a place, and draws maps of it |
+| `cargo xtask world` | Builds and caches the mountain, and draws maps of it |
 | `cargo xtask web` | Builds the browser bundle into `dist/` |
 
 A `.github/workflows/ci.yml` calls `cargo xtask ci`, so CI runs if vrennat ever
@@ -191,7 +192,7 @@ core is small and needs custom snow contact anyway (section 8.1).
 | Crate | Job | Depends on |
 | --- | --- | --- |
 | `firn-sim` | Snow, weather, skis, skier, ragdoll, robot skiers, replay. `#![no_std]` with `alloc`, `#![forbid(unsafe_code)]`. No rendering, OS, clock or threads. | `glam`, `libm`, `serde` |
-| `firn-world` | Mountain generator, sculpt stamps, derived maps, tree and rock placement, elevation-data fitting | `firn-sim`, `serde`, `ron`; `tiff` for the fitting tool only |
+| `firn-world` | Mountain builder, sculpt stamps, derived maps, tree and rock placement | `firn-sim`, `serde`, `ron` |
 | `firn-app` | Window, renderer, character animation, camera, audio, input, haptics, menus, tuning tools | all of the above plus section 5.3 |
 | `xtask` | The commands in section 4.4 | workspace crates, `png` |
 
@@ -465,14 +466,17 @@ Rules, all **must**:
 Displaced share starts at 15% when running straight and rises to 60% when the
 ski ploughs sideways.
 
-A hard cut or an impact can also free a shallow layer of cold, loose snow
-on steep ground. For the game the agent chose a 35–51° starting band, three
-moving lobes and one active release at a time. Each follows the local fall
+A hard cut or landing can free a shallow layer of cold, loose snow. In a
+fall, the body must hit the snow. The agent chose to ease in from 4 to
+6.5 m/s into the bed so ordinary tumbles stay quiet. A solid hit frees
+about 3–7 cm across two metres. The release tapers at 35° and 51°, at
+6 cm of cover, at 190 kg/m³ and at 2% wetness. Only one release can move
+at a time. Its three lobes part around the skier. Each follows the local fall
 line, turns around obstacles, shares a sideways push with its neighbours
 and loses speed as it picks up snow. Surface variation stays in place on
 the hill. The moving snow sheds some of its load along the way. Resistance
-over distance breaks up the rest into a broad fan. Pickup stops after
-4.5 seconds at the latest. The skier feels a small pull on loaded feet.
+over distance breaks up the rest into a broad fan. The lobes settle within
+four seconds, sooner on benches. The skier feels a small pull on loaded feet.
 Replay uses the recorded cuts and deposits, including the moving part
 between them. A release cannot start another release.
 
@@ -549,11 +553,7 @@ Starting design: four bodies and two actuated legs.
 | Left foot | 14.5 kg | Lower leg, boot, binding, ski |
 | Right foot | 14.5 kg | The same |
 
-These are the masses of the 87 kg skier, the only one in the game. Runs logged
-while weight was a choice, and comparisons, may also use 72 and 102 kg
-equipped. The upper body and pelvis share the change in proportion to their
-default masses, with their moments of inertia scaled in the same proportion.
-The foot assemblies and leg reach stay fixed.
+These are the masses of the 87 kg skier, the only one in the game.
 
 Each leg is a six-axis actuator between hip and boot:
 
@@ -585,37 +585,40 @@ a deep carve.
 
 ### 8.3 Controls
 
-Playtest decision, 2026-12-28. Keep three gamepad layouts for comparison.
-Classic is the default and is shown below. Trigger Turns uses the right pull
-minus the left to steer, A to go and RB to brake. The left stick pivots
-the skis, and the right pulls down to tuck and preload, then up to pop.
-In flight the right stick rotates the skier and the left reaches to grab.
-A new trigger squeeze after both fingers release can spin the skier too.
-Two Feet uses the average of both sticks to steer, with separate ski lead
-and ankle roll, an inward wedge and Classic's speed triggers. Both advanced
-layouts use RB to brake and D-pad Up to change camera.
-The keyboard, mountain map and replay keep their bindings.
+The two gamepad layouts share the same carve. The left stick steers through
+the full range of lean and edge angle. The left trigger brakes. The right
+trigger pushes off or tucks. Classic is the default and is shown below.
 
-Playtest, 2026-12-28. Three layouts keep trigger steering separate from
-per-ski steering. Twin Edges preferences migrate to Two Feet to preserve
-both sticks and the speed controls.
-A distinct spin request at the lip travels with the recorded
-input. It still needs airtime and can end in an under- or overrotation.
+In Advanced, the right stick controls the angle of a slide independently
+of the brake. The left stick can still trim the line.
+
+- Push the right stick sideways on snow to swing the skis across the line.
+  The swing begins at 30% of stick travel, or 60% near a crouch or pop,
+  and only when the stick is further sideways than up or down.
+  After a grab or a look around it must first return to the middle.
+- Hold that angle and squeeze the left trigger to dig in the edges. Ease
+  off to slide with less drag. The edges take hold as the skis come across.
+- Hold RB or R1 for full braking. Steer across the slope for a hard stop.
+- Press D-pad Up to change the camera.
+
+Settings saved with Carve, Two Feet, Twin Edges or Trigger Turns load as
+Advanced. The keyboard, mountain map and replay have the same bindings in both.
 
 | Input | What it does |
 | --- | --- |
-| Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5). On a rail: a tap turns the skis to the next stance, held it spins them |
+| Stick left-right | Turn commitment: edge angle, lean and steering. Push sideways in the crouch, at the lip or in the air to spin (8.5). On a rail, turn the skis and let go to hold the angle. Hold hard to slide off |
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
 | Right trigger | Go. On firm, gentle snow skate with the legs and optional poles to 13.4 m/s and again below 12.1 m/s. In deep snow, on steep ground or crouched only the poles push, to 8.5 m/s and again below 7. No stroke begins in a turn above 7 m/s, and uphill a push has 700 W at most. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
 | D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
-| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it, to the side the left stick is held to. In the air: a safety grab (8.5) |
-| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down or on curved walls, and it does nothing on rails. In the air: a mute or a tail grab |
-| Right stick up | Stand tall. In the air: a truck driver grab |
+| Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it, to the side the left stick is held to. |
+| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down or on curved walls, and it does nothing on rails. |
+| Right stick up | Stand tall. |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
 | Y | Set pin |
-| LB and right stick | Camera |
+| LB and right stick | Camera on snow |
+| Left or right bumper in the air | Grab with that hand. Pick the grab with the right stick (8.5) |
 
 Playtest, 2026-12-24: "I odn't think L2 and R2 feel great on the ground. I think L2 and
 forward to bomb is weird. I also think maybe moving some stuff to the right stick
@@ -644,21 +647,16 @@ no trick. Steering stays relative to travel. Going backwards on the tails
 still allows a stop, a turn and another jump. Pipes, rail slides and landing
 recovery keep control until they finish.
 
-**On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
-"jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments the
-skier is eased sideways over it, and balance takes care of itself. The left stick turns
-the skis as in the air (Playtest, 2026-12-26: "you should be able to rotate fully during a
-grind"): a tap goes one stance on, a held stick turns on at an even rate without an end
-stop, and let go it runs out into the next stance. While the stick is held a turn goes
-on over the end and comes down about in line. A crouch flicked up is the only way off
-before that (Playtest, 2026-12-26, of stepping off with the right stick: "feels kinda
-janky"): to the side the left stick is held to, straight up and back onto the rail
-without it, and straight on where the jump would end past the rail. The left trigger
-slows. A stick held since before the rail, on the snow or in the air, lays the skis
-across and turns them on only after 0.3 s on it. Thin rails turn the skis across by
-themselves. Help acts only across the way ahead, so a rail never adds speed. Legs that
-touch the side of a rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is
-scored. `docs/rails.md` has the numbers.
+**On rails and boxes** the skier lines up in the last metres. Skis can
+stay straight even on a tube. Turn with the left stick or A and D. Release
+to check the turn and keep the angle where the skis stop. A stick held
+from the approach gets 0.3 s of contact to line up before it keeps turning.
+A light push turns the skis without taking them off the rail. Hold hard to
+slide off that side. A box leaves more room for a turn and gives less help
+with balance. A crouch flicked up pops to the side of the stick or straight
+up if centred. Near the end the skis prepare for the landing. The pull
+acts across the rail. A hard hit to the legs can bring the skier down.
+See `docs/rails.md` for the numbers.
 
 ### 8.4 Balance controller and steadying hand
 
@@ -772,21 +770,27 @@ stick anywhere, if it comes back in the air (kept over there it is a spin), and 
 A straight drop of 7 m onto the flat, 20 m onto 22°, 26 m onto 32° or 34 m onto 42°
 is a crash.
 
-**Spins and flips** (`skier/tricks.rs`). Pop and hold the left stick: to a side for a
-spin, back for a backflip, ahead for a frontflip. The pop may come up to 0.7 s before the
-lip. Without a pop, a sideways press in the first 0.10 s of flight counts as steering
-over the lip. Like a stick held over from the approach, it starts a spin only if held
-to the same side for 0.17 s in the air and a whole round still fits. A fresh sideways
-press later in flight can start a spin immediately. Such a held spin has no push
-off the snow, so the hidden throw is stronger. Back or ahead just before the lip flips only
-within half a second of a pop. A flip without a pop needs 1.1 s to the snow, or 1.25 s for a
-frontflip; pressed later, nothing starts. Nothing starts with less than 0.25 s to the snow or
-on a rail, and no flip in a flight under 0.5 s. Over curved walls the rules are stricter, see
-there.
+**Spins and flips** (`skier/tricks.rs`). On either layout push sideways at the
+lip or in the air to spin. To wind up, crouch, push sideways, then pop.
+A new hard push or a sharp increase from light steering stays fresh for
+0.18 s across the last ski contact. Ease out of a steady carve and push
+again to spin. A sideways push can start a spin even if a full turn will
+not fit. On a short unmarked hop in Afterglow the first cue can be for a
+half turn to switch. Holding past the cue keeps the skier turning.
+Press against a spin to brake. Keep pushing through the stop to spin
+the other way. In Advanced let go of the brake to wind up.
 
-Every push in the air begins as a trim, at most 23° round and 17° over. After 0.15 s it is a
-spin, of at least a half turn if there is time, and after 0.25 s a flip. Off the end of a
-rail there are no trims: the stance for the rail brings the skis into line there.
+On diagonal pushes, a sideways press without a pop in
+the first 0.10 s of flight counts as steering. A turn held for 0.17 s in
+the air can start a spin if a whole round fits. A fresh spin needs over
+0.45 s left. On both layouts, push back to backflip or ahead to frontflip.
+Without a pop a backflip needs 1.1 s to the snow and a frontflip 1.25 s.
+An early flip after a pop needs over 0.25 s left. A flip needs over half a
+second of total flight. Rails and curved walls have their own rules.
+
+A tap trims, at most 23° round and 17° over. A sustained push commits after
+0.15 s for a spin or 0.25 s for a flip, shortened to 0.07 and 0.11 s in
+Afterglow. Off the end of a rail the stance brings the skis into line.
 
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
 chest round or over against the skis on the snow, and what that gives goes on. In the
@@ -813,9 +817,16 @@ their speed and turning. "Clean" and "Sketchy" only describe it: sketchy is skis
 26° across the path, a body as far out of balance, or turning left over. The name of the
 trick shows for 1.8 s high in the picture; a turn of less than 120° has none.
 
-**Grabs** (`skier/grabs.rs`, `character/flight.rs`). In the air the right stick, once it
-was back near the middle, takes a hand to a ski for as long as it is held: down safety,
-left mute, right tail, up truck driver; on the keyboard the arrow keys. The simulated
+**Grabs** (`skier/grabs.rs`, `character/flight.rs`). In either layout
+hold LB or L1 for the left hand, RB or R1 for the right. A press in the last
+0.15 s before takeoff counts too. Centre the right stick or point it to the
+same side for Safety, across for Mute, down for Tail or up for Truck Driver
+with both hands. Roll a Safety sideways for a Shifty. Release to let go.
+Bumpers do nothing on a rail. After a grab, land and release the bumper
+before using it on snow again. A longer hold on the approach keeps its
+ground action over a bump. If the hop is too short to start a grab, a
+held brake or look resumes on landing. On the keyboard hold an arrow key in flight. Down gives Safety,
+left Mute, right Tail and up Truck Driver. The simulated
 body folds up for it: legs drawn in to about 0.6 m, chest and hips bent. That changes the
 turn. The skier in the simulation has no arms, so the arm is drawn: it reaches the ski as
 it is, and stays on it to within 5 cm while the drawn leg brings the ski the last bit.
@@ -860,7 +871,7 @@ for a backflip. A flick can start up to 0.6 s before takeoff if released.
 Holding the right stick up for over 0.3 s before the lip is a pump for
 height. The wall must give at least 0.8 s of flight for a trick. A short
 break in contact on the way up leaves the input available for the lip.
-Roll straight into a grab after the flick. A plain air turns half
+Press a bumper to grab after the flick. A plain air turns half
 round anyway and has no name. Half a round more is a 360 that lands backwards, a whole
 round more a 540. Against the turn of a plain air the long way round is a 180, then come
 360 and 540. The pace is chosen for a whole round more, against the turn for the 180,
@@ -1034,74 +1045,12 @@ Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
 Firn 0.1.0 has one playable mountain, **Alderhorn**. Its 13 starts include
 three terrain parks, two race courses and the full Top to Town descent.
-A player can reach every start with the first set of skis. The earlier
-locations below are historical design notes and offline simulation fixtures.
-[Mountain files](docs/mountains.md) describe their terrain and runs.
-
-The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,200 m of vertical:
-
-- A summit ridge with six drop points.
-- Open bowls at 30 to 40°, couloirs at 40 to 50°, cliff bands with drops of 3
-  to 10 m and ways through, a field of spines, pillows in the trees, glades.
-- One groomed piste from top to bottom with rollers, banked turns and a steep
-  pitch.
-- A cat track, aprons below the steeps, and a valley runout.
-
-Three more are built, and `docs/places.md` plans twelve:
-
-- **The Kiln**, a lone volcano in a frozen sea, skied off every side and through its
-  crater. Shaped from real elevation data of Mount Edgecumbe, Alaska.
-- **Stormglass**, two icy ravines under a bare dome, with forest below. Shaped from
-  real elevation data of Mount Washington, New Hampshire.
-- **Paperwood**, a made-up birch forest hill with stream beds and ways that split.
+A player can reach every start with the first set of skis.
+[The terrain guide](docs/mountains.md) describes its files.
 
 Each drop has a marked line. Its run keeps between a gentlest and a steepest fall
 where the file says so (`pitch`), has no tree or rock in the middle, and its jumps
-stand beside the line, never on it. A test holds every place to this.
-
-The **Terrain Park** (Playtest, 2026-12-24: "testing out different jumps") is a small
-hill of its own with nine lanes side by side: first tables, a flow line of rollers,
-berms, doubles and hips, side hits, a garden of 18 rails and boxes, a pipe, a step line, a table
-line, cliffs and wind lips in natural snow, and one big air. Every jump is shaped for
-the speed of a skier who glides from the top of its lane. Flights from 20 % too slow
-to 5 % too fast land equally softly, faster ones firmer. Lips are marked with flags
-and dye, so they can be read in flat light. Holding restart goes back to the run-in
-of the part just tried. Robots ride every part as a test. `docs/parks.md` explains
-the file.
-
-**Halfmoon** (Playtest, 2026-12-24: "jumps and grinds and half pipes") is a place of
-curved walls: a superpipe after the FIS venue requirements (6.7 m walls, a 17° floor),
-with a second start that drops in over the lip, a mini pipe, a winding riverbed, a
-bowl, a spine and a wedge. The superpipe is 330 m long at 17.5°, twice what the rules
-ask for: nine or ten airs. Playtest, 2026-12-24: "it just doesn't quite feel "fun" enough
-yet". A short steep roll-in leads to the first wall at about 55 km/h. At the end the
-walls sink, and the hill rises again so that everybody stops by themselves. The mini
-pipe comes down into the same open finish. The place
-has `laps: true`: a restart goes back to the top of the pipe one is in, or came down, and
-the way out shows that key to everybody. The walls are exact shapes laid over the grid.
-The player steers left up one wall and right up the next. Hidden help turns the body
-in the air and moves it toward or away from the wall by at most 0.25 g, never along
-the pipe. Away from curved walls the skier is unchanged, and a test holds it to that.
-
-**Clatter Hill** (Playtest, 2026-12-24: "let's also make a slalom course too") has two
-race courses side by side, a slalom and a giant slalom, each a start of its own. The
-clock runs from the wand to the finish. A missed gate adds 2 s and is shown at once;
-poles bend when they are hit and cost nothing. Time, best time and the split against
-the best run show only here, and best runs are kept with the settings. Restart goes
-back to the start gate. Gates are data (`courses` in the place's file) and never touch
-the ground or the simulation. The air is still there in every weather. The slalom falls
-105 m on 7 to 11.5° with gates 18.5 to 31 m apart, about twice as far as real ones: this
-skier gets 2.7 m across in a turn of 1.2 s. Somebody with full stick, a quarter of a
-second late and go held 60% of the time skis it at about 50 km/h and misses one of its
-28 gates. `docs/courses.md` has the measurements.
-
-**Nightjar** is the agent's first connected mountain following vrennat's
-request to revisit the maps. Lamplighter and Bell Tower start together.
-A rock tooth and a bell mark the fork. The left side is groomed with lamps
-for night skiing. The right side takes the steeper line. Quiet Fields and
-Back Alley have their own lifts. Five paths join the four lines and two
-more cross above the village. The mountain stays loaded across the ride up,
-so a skier can cross a previous track on another lap.
+stand beside the line, never on it. A test holds the mountain to this.
 
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
@@ -1110,25 +1059,21 @@ and a 3 m drop. It is used by tests from stage 1 and stays in the game.
 
 ### 11.2 Generator
 
-`firn-world` builds a place from its description file:
+`firn-world` builds the mountain from its description file:
 
-1. **Skeleton:** ridge and valley lines with heights give the large shape, or a
-   stored grid of heights does, from real elevation data or from other code.
+1. **Skeleton:** a stored grid of heights gives the large shape.
 2. **Fractal detail** with domain warping, scaled by elevation and slope.
-3. **Erosion:** water and talus erosion on a coarse grid. Drainage stays
-   continuous, so there are no closed pits.
-4. **Rock bands:** resistant layers form cliff steps.
-5. **Sculpt stamps:** an ordered list of bowl, couloir, cliff band, spines,
-   roller, wind lip, pillows, piste, cat track, flatten, raise, lower and
-   smooth. Stamps are data, applied without destroying what is under them.
-6. **Derived maps:** slope, aspect, curvature, wind exposure in eight
+3. **Sculpt stamps:** an ordered list of cliff band, spines, roller, wind lip,
+   pillows, raise and lower. Stamps are data, applied without destroying what is
+   under them.
+4. **Drainage:** hollows are filled up to where they overflow.
+5. **Derived maps:** slope, aspect, curvature, wind exposure in eight
    directions, horizon, tree density, rock exposure.
-7. **Placement:** trees and boulders by density map; drop points.
-8. **Validation:** statistics against the fitted targets, and robot skiers
-   that must complete a line from every drop point.
-9. **Cache** to disk, one file per place. It is used only while the place's files
-   and the builder are the same. The browser build downloads the prebuilt world of
-   the one place that is skied.
+6. **Placement:** trees and boulders by density map; drop points.
+7. **Validation:** robot skiers that must complete a line from every
+   drop point.
+8. **Cache** to disk. It is used only while the mountain's files and the builder
+   are the same. The browser build downloads the prebuilt world.
 
 The ground is a 2 m height grid plus deterministic fine detail. The physics
 and the renderer call the same function.
@@ -1146,43 +1091,17 @@ and the renderer call the same function.
 stamp, place it on the terrain, adjust, save. vrennat does the real sculpting
 afterwards.
 
-### 11.3 Real mountain data
-
-`cargo xtask terrain-fit` downloads a few 1 m bare-earth tiles of alpine
-terrain and measures slope distribution, roughness by scale, cliff fraction,
-gully spacing and curvature. It writes the targets, with tile ids, source and
-licence, to `data/terrain_targets.ron`. A search then fits the generator
-parameters to those targets.
-
-- Sources: USGS 3DEP 1 m (US public domain) and swisstopo swissALTI3D (open
-  with attribution). Confirm coverage and licence at download time.
-- Not Copernicus GLO-30: it is 30 m and includes treetops.
-- Tiles are cached outside Git.
-- One cropped real tile can be loaded as a test level, to sanity-check scale
-  before trusting the generator.
-- If the download fails, use built-in targets marked `unfitted`, log it, and
-  continue.
-
-### 11.4 Trees and rocks
+### 11.3 Trees and rocks
 
 Three conifer shapes and several boulders, generated in code, faceted and
 snow-capped. Trunks are collision cylinders. Rock shows where snow is thin,
 and skiing on it grinds, slows and usually crashes.
 
-### 11.5 Scenery
+### 11.4 Scenery
 
 At any moment of a run there is something to look at near, in the middle distance
 and far away. Every drop has a character of its own and a landmark that shows from
 its start and is passed on the way. `docs/scenery.md` explains the data.
-
-| Drop | Character |
-| --- | --- |
-| 1 Bellwether | A great bell at the start, a rusty lift with red chairs that crosses the run, hay barns |
-| 2 Needle Gate | Two rock needles to ski between, then more of them, blades and an ice wall |
-| 3 Kestrel Comb | Rows of leaning blades, a radio mast, birds, a hut |
-| 4 Blue Amphitheatre | Blocks and curtains of blue ice, then a refuge with lights and smoke |
-| 5 Chalk Flute | Pale pillars, avalanche barriers, a creek with a footbridge |
-| 6 Lantern Road | Lanterns down the whole piste, a summit hut, a gondola that runs |
 
 A village, a church and a frozen lake lie in the valley. Groves, dead trees, bent
 firs, brushwood and boulders follow height, steepness and shelter. They stand in
@@ -1371,18 +1290,17 @@ bent its picture is, and its shutter.
 
 - **Action cam (default):** a small wide camera on a pole behind and above.
 - **Chase** sits further back with a plain lens.
-- **Helmet** and **Chest** look along the path. Small rotations and vertical
-  movement follow pressure, chatter and landing compression. The chest mount
-  has more give than the helmet. Both step back on a fall.
+- **Helmet** looks along the path. Small rotations and vertical
+  movement follow pressure, chatter and landing compression.
 - **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
 - Scout gives free flight at a drop point.
 
-On snow, the camera button cycles through Action cam, Helmet, Ski height and
-Drone. vrennat chose these four to keep the most distinct views close at hand.
-Starting a run in Chase or Chest adds that view after Action cam or Helmet
-respectively. Replay cycles through all six mounts and the director.
+On snow, the camera button cycles through all five in the order Settings lists
+them: Action cam, Chase, Helmet, Ski height and Drone. Replay cycles
+through the same five and the director.
 
-In a fall every view steps back within half a second to one place: 5 m behind and
+In a fall Helmet stays on the head. Each outside view steps back within half
+a second to one place, 5 m behind and
 to one side, the whole body in the picture, clear of snow, trees and rocks. It
 turns slowly, never with the skier, and keeps drops off the lens. When the skier
 stands it goes back behind them.
@@ -1431,21 +1349,17 @@ output for a single identifiable DualSense or DualSense Edge and `gilrs`
 for other controllers. Linux uses `gilrs` and the web uses the Gamepad API.
 
 **Adaptive triggers** (Playtest, 2026-12-24: "can we add adaptive trigger (dualsense)
-support?"), on macOS and Windows with a DualSense. In Classic and Two Feet,
-the left trigger
+support?"), on macOS and Windows with a DualSense. The left trigger
 gets stiffer with speed and shakes when the skis scrape over hard snow. The
-right one is light until the poles push. In Trigger Turns each reports the
-outside ski for its turn, accounting for skiing backwards. The first part
-of the pull follows the transfer between boots. Harder pressure deeper
-in the pull reports compression. Skidding adds a finer vibration to the
-low rumble of an edge under load. Both release in
+right one is light until the poles push. Both release in
 the air, in a fall, in menus and when rumble is set to zero. The numbers
 are in `data/haptics.ron`.
 
 ## 14. Game shell
 
 - **Expedition** is a solo option on the title screen. Six descents share
-  three recoveries. The first five give a seeded choice of lines. Huts after
+  three recoveries. Each requires passing at least 9 of 12 gates and finishing
+  on skis. The first five give a seeded choice of lines. Huts after
   the second and fourth let the skier borrow skis. Finish the longer sixth
   descent upright to win. Results show elapsed ski time, completed vertical,
   peak speed and falls, with a fresh seed one selection away. The trip stays
@@ -1499,15 +1413,15 @@ are in `data/haptics.ron`.
   - **Interface** groups menu and HUD size, units, the on-snow HUD and button hints.
   - **Controls** groups look sensitivity, vertical and horizontal inversion,
     stick dead zone and vibration. The guide opens on Skiing and returns to the same row.
-  - **Camera** offers all six starting views, field of view offset, lens
+  - **Camera** offers all five starting views, field of view offset, lens
     curvature and reduced motion. Reduced motion suspends shake, blur and snow
     on the lens while retaining their individual strengths.
   - **Display** shows the scene and UI dimensions, render scale and a performance
     overlay. Native builds offer an FPS counter or detailed metrics and can
     limit the build label to menus and feedback. They also offer fullscreen,
-    VSync and frame limits based on
-    the display refresh rate. A fixed scale sets both dimensions of the scene to
-    50%, 67%, 75%, 85% or 100%. Auto adjusts between 50% and 100%. The UI
+    VSync and frame limits up to the display refresh rate. Render scale sets
+    both scene dimensions from 50% to 100% in steps of one percentage point.
+    Auto adjusts within that range to keep up with the frame rate. The UI
     stays at the full output resolution.
   - **Graphics** sets the base tier and individual limits in section 12.8.
   - **Audio** sets master volume, skis and snow, wind, ambience and menu sounds.
@@ -1521,12 +1435,14 @@ are in `data/haptics.ron`.
 - **Run log** (native builds): one file per run with every drawn frame's body
   and ski positions, forces and exact input. It names the place. The newest 40
   are kept.
-  `firn --review FILE` skis one again.
+  `firn --review FILE` skis one again with the physics of the build that reads
+  it, and says so if another build recorded it.
 - **Another player** (native builds, only with `--host` or `--join ADDRESS`): on
   the same local network, mountain and snow, the other person is drawn as a real
-  skier about 0.12 s late. Nobody collides, and they fade when close. Their
-  tracks change the snow under your skis. Run logs record the cuts so a replay
-  can reproduce the same run. A small line in the corner tells whether you are together,
+  skier about 0.12 s late, easing forward on close approaches. A body collision
+  can knock both skiers down. Their tracks change the snow under your skis.
+  Run logs record the cuts and bumps so a replay can reproduce the same run.
+  A small line in the corner tells whether you are together,
   and an arrow with the distance points to them when they are out of the picture
   or over 40 m away. See `docs/multiplayer.md`.
 - **Tuning tools** (native builds): force and pressure graphs for each ski,

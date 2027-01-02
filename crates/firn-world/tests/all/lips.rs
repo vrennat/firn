@@ -2,39 +2,27 @@
 //! bodies, and theirs to land. `cargo run --release -p firn-world --example lips`
 //! prints the table.
 
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
-use firn_sim::sim::{Setup, Sim, Spawn};
+use firn_sim::sim::{Setup, Sim};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::{Grab, Landed};
 use firn_sim::snapshot::SimEvent;
-use firn_sim::snow::SnowTuning;
-
 use firn_sim::walls::Habits;
 use firn_sim::walls::stunt::{Stunt, Stunter};
 use firn_sim::weather::presets;
-use firn_world::World;
+use firn_world::{World, rehearsal};
 
-/// The place in the weather and on the skis that the player rides there.
-fn halfmoon() -> &'static World {
-    static WORLD: OnceLock<World> = OnceLock::new();
-    WORLD.get_or_init(|| {
-        let mut w = World::build(firn_world::mountain("halfmoon").unwrap()).unwrap();
-        w.apply_conditions(&presets()[2], &SnowTuning::default());
-        w
-    })
+/// The mountain in the weather and on the skis that the player rides there.
+fn packed() -> &'static World {
+    static WORLD: LazyLock<World> = LazyLock::new(|| rehearsal::world(&presets()[2]));
+    &WORLD
 }
 
 /// A robot that is just over the lip of one of the first walls.
 fn at_drop(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
-    let w = halfmoon();
-    let drop = &w.drop_points()[0];
-    let spawn = Spawn {
-        x: drop.position.x,
-        z: drop.position.z,
-        heading: drop.facing.with_y(0.0),
-        speed: 2.0 + 0.1 * seed as f64,
-    };
+    let w = packed();
+    let spawn = super::spillway(8.0 + 0.1 * seed as f64);
     let setup = Setup {
         ski: SkiPreset::Powder,
         ..Setup::default()
@@ -52,7 +40,7 @@ fn at_drop(seed: u64, stunt: Stunt) -> (Stunter, Sim) {
 /// to right. Neither a late press nor a second visit to centre is needed.
 #[test]
 fn early_flick_rolled_straight_into_a_grab() {
-    let w = halfmoon();
+    let w = packed();
     let (mut skier, mut sim) = at_drop(
         3,
         Stunt {
@@ -69,13 +57,13 @@ fn early_flick_rolled_straight_into_a_grab() {
         }
         if let Some(since) = start.map(|t| tick - t) {
             input = match since {
-                0..=90 => input.with_body(-1., 0.),
-                91..=165 => input.with_body(1., 0.),
-                166..=1150 => input.with_body(0., 1.),
+                0..=60 => input.with_body(-1., 0.),
+                61..=135 => input.with_body(1., 0.),
+                136..=1120 => input.with_body(0., 1.),
                 _ => input.with_body(0., 0.),
             };
             if sim.skier.ride.flight().is_some() {
-                air.get_or_insert(since - 91);
+                air.get_or_insert(since - 61);
             }
         }
         sim.step(w, &input);

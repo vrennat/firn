@@ -361,6 +361,19 @@ impl Rail {
         (self.points.len() - 1) as f64 * STEP
     }
 
+    /// The same one in another place. The snow there has to have the same shape.
+    pub fn moved(&self, by: DVec3) -> Self {
+        let mut rail = self.clone();
+        rail.points.iter_mut().for_each(|p| *p += by);
+        rail.posts.iter_mut().for_each(|(_, p)| *p += by);
+        for (axis, _) in &mut rail.bars {
+            *axis = axis.map(|p| p + by);
+        }
+        rail.lip.top += by;
+        rail.middle += by;
+        rail
+    }
+
     pub fn half(&self) -> f64 {
         0.5 * self.plan.width
     }
@@ -462,9 +475,8 @@ impl Rail {
 
     /// Lateral clearance of a leg at a given boot height relative to the top.
     /// Above the seat or between it and the table, only the deck can hit.
-    pub(super) fn shin_room(&self, high: f64, side: f64, shin: f64, seats: bool) -> f64 {
-        if seats
-            && self.plan.style == Style::Table
+    pub(super) fn shin_room(&self, high: f64, side: f64, shin: f64) -> f64 {
+        if self.plan.style == Style::Table
             && high < -self.seat_height()
             && fabs(side) >= self.seat_offset() - Self::SEAT_WIDTH * 0.5 - shin
         {
@@ -477,16 +489,12 @@ impl Rail {
     /// A ball of the rail nearest to a point, for a body that falls against it:
     /// its middle and radius.
     pub fn near(&self, p: DVec3) -> (DVec3, f64) {
-        self.near_with_seats(p, true)
-    }
-
-    pub(crate) fn near_with_seats(&self, p: DVec3, seats: bool) -> (DVec3, f64) {
         let f = self.at(clamp(self.nearest(p, None), 0.0, self.length()));
         let r = clamp(self.half(), 0.05, 0.2);
         let room = self.half() - r;
         let side = (p - f.p).dot(f.left);
         let top = f.p + f.left * clamp(side, -room, room) - f.up * r;
-        if seats && self.plan.style == Style::Table {
+        if self.plan.style == Style::Table {
             // The closest point may lie on a bench, below and outside the deck.
             let mid = self.seat_offset().copysign(side);
             let radius = Self::SEAT_THICKNESS / 2.0;
@@ -546,6 +554,33 @@ mod tests {
     }
 
     #[test]
+    fn a_leaning_shin_reaches_the_bench_before_the_ski_under_it() {
+        let rail = picnic_table();
+        let f = rail.at(2.);
+        let shape = crate::ski::SkiShape::preset(Default::default());
+        for side in [-1., 1.] {
+            let mut s = crate::skier::Skier::new(&shape, Default::default(), &Default::default());
+            let out = f.left * side;
+            let seat = f.p + out * rail.seat_offset() - f.up * rail.seat_height();
+            s.pelvis.pose.p = f.p + f.up * 0.1 + out * 0.2;
+            s.feet[0].pose.p = seat + out * 0.30 - f.up * 0.34;
+            s.feet[1].pose.p = f.p + f.up;
+            let v = f.along * 20. - out * 4.;
+            for b in [&mut s.upper, &mut s.pelvis, &mut s.feet[0]] {
+                b.velocity = v;
+            }
+            s.feet[1].velocity = v;
+            let mut g = crate::grind::Grind::default();
+            g.bump(&mut s, core::slice::from_ref(&rail), 0..1, crate::sim::TICK);
+            assert!(g.pull.dot(out) > 0., "no resistance on side {side}");
+            let change = g.pull.dot(out) * crate::sim::TICK;
+            assert!(change <= 4. + 1e-7, "normal speed change {change}");
+            assert!(g.pull.dot(f.along).abs() < 1e-7);
+            assert!(g.blow <= g.tune.trip);
+        }
+    }
+
+    #[test]
     fn a_bench_graze_does_not_shove_the_skier_but_a_hard_strike_can_trip_them() {
         let rail = picnic_table();
         let f = rail.at(2.);
@@ -560,7 +595,12 @@ mod tests {
                 skier.feet[0].pose.p = seat - f.up * depth;
                 skier.feet[0].velocity = -out * speed;
                 let mut grind = crate::grind::Grind::default();
-                grind.bump(&mut skier, core::slice::from_ref(&rail), crate::sim::TICK);
+                grind.bump(
+                    &mut skier,
+                    core::slice::from_ref(&rail),
+                    0..1,
+                    crate::sim::TICK,
+                );
                 (grind.blow > grind.tune.trip, grind.pull.dot(out))
             };
             assert_eq!(hit(-0.01, 7.), (false, 0.));
@@ -579,23 +619,20 @@ mod tests {
             let height = -rail.seat_height();
             let deck = rail.half() + 0.08;
             let outer = rail.seat_offset() + Rail::SEAT_WIDTH / 2. + 0.08;
-            assert_eq!(rail.shin_room(height + 0.01, side, 0.08, true), deck);
-            assert_eq!(rail.shin_room(height, side, 0.08, true), deck);
-            assert_eq!(rail.shin_room(height - 0.02, side, 0.08, true), outer);
-            assert_eq!(rail.shin_room(height - 0.08, side, 0.08, true), outer);
-            assert_eq!(rail.shin_room(height - 0.08, side, 0.08, false), deck);
-            assert_eq!(
-                rail.shin_room(height - 0.08, sign * 0.485, 0.08, true),
-                deck
-            );
+            assert_eq!(rail.shin_room(height + 0.01, side, 0.08), deck);
+            assert_eq!(rail.shin_room(height, side, 0.08), deck);
+            assert_eq!(rail.shin_room(height - 0.02, side, 0.08), outer);
+            assert_eq!(rail.shin_room(height - 0.08, side, 0.08), outer);
+            assert_eq!(rail.shin_room(height - 0.08, sign * 0.485, 0.08), deck);
             let seat = f.p + f.left * side + f.up * height;
             let (near, radius) = rail.near(seat);
             assert!((near + f.up * radius).distance(seat) < 1e-6);
             assert_eq!(radius, Rail::SEAT_THICKNESS / 2.);
-            let (old, r) = rail.near_with_seats(seat, false);
-            assert!(old.distance(seat) - r > 0.2);
+            // Over the deck it is the deck that catches.
             let above = f.p + f.left * (sign * 0.15) + f.up * 0.1;
-            assert_eq!(rail.near(above), rail.near_with_seats(above, false));
+            let (near, radius) = rail.near(above);
+            assert!(near.distance(above) - radius < 0.15);
+            assert!((near - f.p).dot(f.left).abs() <= rail.half() + 1e-9);
         }
     }
 

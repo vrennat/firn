@@ -151,25 +151,13 @@ impl Site<'_> {
             bar(add, self.at(s, u, -0.5), self.at(s, u, 5.6), 0.32, color);
         }
         self.banner(add, s, half, (4.3, 5.5), 24);
-        // Net the sides past the clock. A through run leads on to the
-        // village, so neither the drawn panels nor their colliders close it.
+        // Net the sides past the clock. The run leads on to the village, so
+        // neither the drawn panels nor their colliders close it.
         let half = self.course.plan.half + 5.;
-        let end = s + super::RUNOUT;
-        let mut path: Vec<(f64, f64)> = Vec::new();
-        let steps = 14;
-        path.extend((0..=steps).map(|i| (s + 6. + (end - s - 6.) * i as f64 / 14., half)));
-        let back = steps..steps + 8;
-        path.extend((1..8).map(|i| (end, half - 2. * half * f64::from(i) / 8.)));
-        path.extend(
-            (0..=steps)
-                .rev()
-                .map(|i| (s + 6. + (end - s - 6.) * i as f64 / 14., -half)),
-        );
-        for (i, pair) in path.windows(2).enumerate() {
-            let [(s, u), (t, v)] = [pair[0], pair[1]];
-            if self.course.plan.through && back.contains(&i) {
-                continue;
-            }
+        let along = |i: usize| s + 6. + (super::RUNOUT - 6.) * i as f64 / 14.;
+        let left = (0..14).map(|i| (i, half, along(i), along(i + 1)));
+        let right = (0..14).map(|i| (i + 22, -half, along(14 - i), along(13 - i)));
+        for (i, u, s, t) in left.chain(right) {
             bar(add, self.at(s, u, -0.3), self.at(s, u, 1.15), 0.035, Post);
             let color = match i % 4 {
                 0 => Red,
@@ -180,9 +168,9 @@ impl Site<'_> {
                 add,
                 [
                     self.at(s, u, 0.12),
-                    self.at(t, v, 0.12),
+                    self.at(t, u, 0.12),
                     self.at(s, u, 1.05),
-                    self.at(t, v, 1.05),
+                    self.at(t, u, 1.05),
                 ],
                 color,
             );

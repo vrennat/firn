@@ -4,18 +4,53 @@ use std::fmt::Write as _;
 // Keep note prose, but strip account paths, endpoint addresses and control characters.
 pub fn private_text(text: &str) -> String {
     let mut s = text.replace(char::is_control, " ");
-    if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        s = s.replace(&home, "~");
+    // Windows takes either slash and any case.
+    let plain = |s: &str| s.to_ascii_lowercase().replace('\\', "/");
+    for key in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = std::env::var(key)
+            && home.len() > 3
+        {
+            let home = plain(&home);
+            let mut from = 0;
+            while let Some(at) = plain(&s)[from..].find(&home) {
+                let (start, end) = (from + at, from + at + home.len());
+                from = end;
+                // Not the start of a longer name.
+                if !s[end..].starts_with(|c: char| c.is_alphanumeric()) {
+                    s.replace_range(start..end, "~");
+                    from = start + 1;
+                }
+            }
+        }
     }
-    for prefix in ["/Users/", "/home/", "C:\\Users\\"] {
-        while let Some(start) = s.find(prefix) {
-            let rest = &s[start + prefix.len()..];
-            let n = rest
+    for prefix in ["/users/", "/home/"] {
+        while let Some(at) = plain(&s).find(prefix) {
+            let rest = &s[at + prefix.len()..];
+            let mut n = rest
                 .find(['/', '\\', ' ', ':', '"', '\''])
                 .unwrap_or(rest.len());
-            s.replace_range(start..start + prefix.len() + n, "~");
+            let windows = s.as_bytes()[at] == b'\\' || s[..at].ends_with(':');
+            // An account name on Windows often has a space in it. Prose after
+            // a path has not.
+            if windows
+                && let Some(longer) = rest.find(['/', '\\'])
+                && longer <= 40
+                && rest[..longer].matches(' ').count() <= 2
+                && !rest[..longer].contains([',', ';', ':', '!', '?', '"'])
+            {
+                n = longer;
+            }
+            let drive = s[..at].ends_with(':')
+                && (s[..at - 1].bytes().last()).is_some_and(|b| b.is_ascii_alphabetic());
+            let start = if drive {
+                at - 2
+            } else {
+                // The computer in a network path.
+                (s[..at].rfind(r"\\"))
+                    .filter(|&host| windows && !s[host + 2..at].contains(['\\', '/', ' ']))
+                    .unwrap_or(at)
+            };
+            s.replace_range(start..at + prefix.len() + n, "~");
         }
     }
     s.split(' ')
@@ -65,7 +100,6 @@ pub fn screen_name(screen: Screen) -> &'static str {
         } => "Loading(DropIn)",
         Screen::Title => "Title",
         Screen::Together => "Ski together",
-        Screen::Places => "Places",
         Screen::Expedition => "Expedition",
         Screen::Overview => "Overview",
         Screen::Skiing => "Skiing",
@@ -75,6 +109,24 @@ pub fn screen_name(screen: Screen) -> &'static str {
         Screen::Settings { .. } => "Settings",
         Screen::Controls { .. } => "Controls",
         Screen::Wardrobe { .. } => "Wardrobe",
+    }
+}
+
+/// The number of a screen in a report. A new one goes to the end.
+pub fn screen_number(screen: Screen) -> i32 {
+    match screen {
+        Screen::Loading { .. } => 0,
+        Screen::Title => 1,
+        Screen::Together => 2,
+        Screen::Expedition => 3,
+        Screen::Overview => 4,
+        Screen::Skiing => 5,
+        Screen::MountainMap => 6,
+        Screen::Replay => 7,
+        Screen::Pause => 8,
+        Screen::Settings { .. } => 9,
+        Screen::Controls { .. } => 10,
+        Screen::Wardrobe { .. } => 11,
     }
 }
 

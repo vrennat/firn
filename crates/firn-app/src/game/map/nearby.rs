@@ -9,7 +9,12 @@ pub(super) fn valid_target(hill: &dyn Terrain, at: DVec3) -> bool {
         && (-1.5..=12.).contains(&(at.y - hill.height(at.x, at.z)))
 }
 
-pub(super) fn search(hill: &dyn Terrain, at: DVec3, others: &[DVec3], time: f64) -> Option<Spawn> {
+pub(in crate::game) fn search(
+    hill: &dyn Terrain,
+    at: DVec3,
+    others: &[DVec3],
+    time: f64,
+) -> Option<Spawn> {
     if !valid_target(hill, at) {
         return None;
     }
@@ -100,4 +105,51 @@ fn clear_start(
         heading: DVec3::new(down.x, 0., down.y),
         speed: 0.,
     })
+}
+
+#[test]
+fn granite_keeps_starts_and_camera_arms_out() {
+    use crate::camera::Camera;
+    use firn_sim::test_hill::TestHill;
+    use firn_world::scenery::Model;
+
+    // The actual rocks may be on pitches that are too steep to start
+    // on anyway. Place their avoidance volumes on a clear groomed lane.
+    let clear = TestHill::with_obstacles(vec![]);
+    let target = DVec3::new(20., clear.height(20., 100.) + 1., 100.);
+    let first = search(&clear, target, &[target], 0.).unwrap();
+    let p = DVec2::new(first.x, first.z);
+    let y = clear.height(p.x, p.y);
+    let start = |hill: &TestHill| clear_start(hill, p, y, &[], 0.);
+    let camera = Camera::default();
+    let arm = |hill: &TestHill| {
+        let eye = DVec3::new(p.x, y + 1.5, p.y - 8.);
+        camera.clear_arm(hill, eye, DVec3::Z * 12., false, 0.)
+    };
+    assert!(start(&clear).is_some());
+    assert_eq!(arm(&clear), 1.);
+
+    let world = firn_world::World::build(firn_world::home()).unwrap();
+    for model in [Model::Crag, Model::Fin] {
+        let mut rock = None;
+        world.things(0., 0., 1e4, &mut |t| {
+            if rock.is_none() && t.model == model {
+                rock = Some(*t);
+            }
+        });
+        let origin = rock.unwrap().position;
+        let mut parts = vec![];
+        world.obstacles(origin.x, origin.z, 0., &mut |o| {
+            if o.has_blocks() {
+                assert!(!o.is_whole());
+                let mut part = *o;
+                part.position += DVec3::new(p.x, y, p.y) - origin;
+                parts.push(part);
+            }
+        });
+        assert!(!parts.is_empty(), "missing avoidance volumes for {model:?}");
+        let blocked = TestHill::with_obstacles(parts);
+        assert!(start(&blocked).is_none(), "{model:?}");
+        assert!(arm(&blocked) < 1., "{model:?}");
+    }
 }

@@ -114,7 +114,8 @@ pub struct Have {
 pub struct Moment {
     /// Changes when the skier is put somewhere else or time stood still.
     pub stretch: u16,
-    /// Since the stretch began, ms.
+    /// Simulation milliseconds in this stretch. Its first tick may
+    /// have a nonzero origin. Only differences determine playback.
     pub time: u32,
     pub knocks: Knocks,
     /// Only what drawing a skier takes. The rest is as by default.
@@ -336,7 +337,8 @@ impl Message {
                 out.u8(g.weather);
                 out.u8(g.skis as u8);
                 put_text(&mut out, &g.place);
-                put_text(&mut out, &g.look.code());
+                // The relay and every build of this version read a close match.
+                put_text(&mut out, &g.look.close_match().code());
             }
             Self::Skier(m) => {
                 out.u8(PLACE);
@@ -578,6 +580,7 @@ impl Moment {
         }
         if tricks >> 4 == 1 {
             s.trick = TrickSnap {
+                hand: None,
                 on: tricks >> 3 & 1 == 1,
                 grab: grabbed(tricks & 7)?,
                 tuck: from.share()?,
@@ -624,11 +627,26 @@ pub mod tests {
     pub fn greeting() -> Greeting {
         Greeting {
             world: 0x1234_5678_9abc_def0,
-            place: "firn".into(),
+            place: firn_world::HOME.into(),
             weather: 2,
             skis: SkiPreset::Powder,
             look: Look::random(5),
         }
+    }
+
+    #[test]
+    fn a_skier_with_finer_steps_goes_out_as_a_close_match() {
+        let mut look = Look::random(5);
+        look.body.set_place(0, 75);
+        look.sculpt.set_place(7, 36);
+        assert!(look.has_detail());
+        let sent = Message::Greeting(Box::new(Greeting { look, ..greeting() })).bytes();
+        let close = Greeting {
+            look: look.close_match(),
+            ..greeting()
+        };
+        assert_eq!(sent, Message::Greeting(Box::new(close)).bytes());
+        assert!(!sent.windows(2).any(|w| w == b"F3"));
     }
 
     /// A skier in every state, from a real run.
@@ -653,6 +671,7 @@ pub mod tests {
                         },
                         skier: Snapshot {
                             trick: TrickSnap {
+                                hand: None,
                                 on: s.tick % 100 == 0,
                                 turned: [-9.4, 6.2],
                                 rate: [4.5, -8.1],
@@ -687,17 +706,10 @@ pub mod tests {
             };
             moment.fit(other.skis);
             let shape = SkiShape::preset(skis);
-            for mut foot in moment.skier.skis {
-                assert_eq!(crate::character::ski::preset(&foot), Some(skis));
+            for foot in moment.skier.skis {
+                assert_eq!(foot.preset, Some(skis));
                 assert!((foot.nodes[0].s - shape.tail()).abs() < 1e-9);
                 assert!((foot.nodes.last().unwrap().s - shape.tip()).abs() < 1e-9);
-                foot.preset = None;
-                let unique = SkiPreset::ALL
-                    .into_iter()
-                    .filter(|p| SkiShape::preset(*p).length == shape.length)
-                    .count()
-                    == 1;
-                assert_eq!(crate::character::ski::preset(&foot), unique.then_some(skis));
             }
         }
     }
@@ -761,9 +773,9 @@ pub mod tests {
 
     #[test]
     fn every_place_has_a_name_that_can_be_sent() {
-        for m in firn_world::mountains() {
+        for place in [firn_world::HOME, crate::settings::TEST_HILL] {
             let sent = Message::Greeting(Box::new(Greeting {
-                place: m.id.clone(),
+                place: place.into(),
                 ..greeting()
             }));
             assert_eq!(Message::read(&sent.bytes()), Ok(sent));

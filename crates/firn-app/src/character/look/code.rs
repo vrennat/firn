@@ -1,6 +1,8 @@
 //! A look as a short text for copying, pasting and sending:
 //! An unchanged face keeps the 57 byte F1 code. F2 adds 14 three-bit
 //! landmarks before the two check letters, fitting the same 64 byte wire limit.
+//! F3 is F2 with [`Detail::LENGTH`] letters before the check, for a look that needs
+//! them. It stays on this machine: online goes the close match, which is an F2.
 //! Fractional edits use reserved bits inside F2. An earlier reader discards
 //! those bits when sanitizing the outfit and sees the nearest landmarks.
 //!
@@ -9,19 +11,22 @@
 //! an old build refuses new ones. Data bits, first bit highest: height,
 //! build, shape and skin (4 each), then for each part in the order of
 //! [`Part::ALL`] the style (4), the pattern (3) and three colours (6 each), and at
-//! the end the face (2), which was 0 before there was a choice.
+//! the end the face (2).
 
-use super::{Body, Choice, Dye, Look, PARTS, Part, Pattern, Sculpt};
+use super::{Body, Choice, Detail, Dye, Look, PARTS, Part, Pattern, Sculpt};
 
-const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+pub(super) const LETTERS: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const HEAD: &str = "F1";
 const SCULPTED: &str = "F2";
+const DETAILED: &str = "F3";
 const DATA: usize = (16 + PARTS * 25 + 2) / 6;
 /// Bytes in a code.
 pub const LENGTH: usize = HEAD.len() + DATA + 2;
 
 const EXTENDED: usize = LENGTH + 7;
 const _: () = assert!(EXTENDED <= 64);
+const LONGEST: usize = EXTENDED + Detail::LENGTH;
 
 // Fixed F2 slots: two unused third dyes (6 bits each) and six plain-only
 // patterns (3 bits each). Their order must not follow future wardrobe changes.
@@ -83,6 +88,10 @@ fn fine_slots_are_reserved_and_ignored_by_legacy_outfits() {
     }
 }
 
+pub(super) fn value(letter: u8) -> Option<u8> {
+    LETTERS.iter().position(|&l| l == letter).map(|at| at as u8)
+}
+
 /// Why a text is not a look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeError {
@@ -104,7 +113,7 @@ impl std::fmt::Display for CodeError {
     }
 }
 
-fn check(data: &[u8]) -> u32 {
+pub(super) fn check(data: &[u8]) -> u32 {
     let sum = data.iter().fold(0x811c_9dc5_u32, |h, &b| {
         (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
     });
@@ -113,11 +122,29 @@ fn check(data: &[u8]) -> u32 {
 
 impl Look {
     pub fn code(&self) -> String {
+        self.encode(self.sanitized().has_detail())
+    }
+
+    /// The F3 of anybody, for a list in which a close match could be mistaken for them.
+    pub(crate) fn full_code(&self) -> String {
+        self.encode(true)
+    }
+
+    pub(crate) fn is_full_code(text: &str) -> bool {
+        text.trim().starts_with(DETAILED)
+    }
+
+    fn encode(&self, detailed: bool) -> String {
         let mut look = self.sanitized();
         let (sculpt, fine) = look.sculpt.split();
-        let edited = sculpt != Sculpt::default();
+        let edited = detailed || sculpt != Sculpt::default();
         put_fine(&mut look.parts, fine);
-        let mut out = if edited { SCULPTED } else { HEAD }.to_owned();
+        let mut out = match (detailed, edited) {
+            (true, _) => DETAILED,
+            (_, true) => SCULPTED,
+            _ => HEAD,
+        }
+        .to_owned();
         let (mut bits, mut held) = (0_u32, 0);
         let mut put = |value: u8, count: u32| {
             for i in (0..count).rev() {
@@ -146,6 +173,9 @@ impl Look {
                 put(step, 3);
             }
         }
+        if detailed {
+            out += &look.detail_letters();
+        }
         let sum = check(out.as_bytes());
         for part in [sum >> 6, sum & 63] {
             out.push(char::from(LETTERS[part as usize]));
@@ -160,9 +190,15 @@ impl Look {
         if text.len() < 2 || text[0] != HEAD.as_bytes()[0] {
             return Err(CodeError::Shape);
         }
-        let edited = text[1] == SCULPTED.as_bytes()[1];
+        let detailed = text[1] == DETAILED.as_bytes()[1];
+        let edited = detailed || text[1] == SCULPTED.as_bytes()[1];
         let known = edited || text[1] == HEAD.as_bytes()[1];
-        if text.len() != if edited { EXTENDED } else { LENGTH } {
+        let length = match (detailed, edited) {
+            (true, _) => LONGEST,
+            (_, true) => EXTENDED,
+            _ => LENGTH,
+        };
+        if text.len() != length {
             let later = !known && text.len() > 20 && text.len() < 128;
             return Err(if later {
                 CodeError::Version
@@ -170,10 +206,9 @@ impl Look {
                 CodeError::Shape
             });
         }
-        let mut values = [0_u8; EXTENDED];
-        for (value, letter) in values.iter_mut().zip(text).skip(HEAD.len()) {
-            let at = LETTERS.iter().position(|l| l == letter);
-            *value = at.ok_or(CodeError::Shape)? as u8;
+        let mut values = [0_u8; LONGEST];
+        for (to, &letter) in values.iter_mut().zip(text).skip(HEAD.len()) {
+            *to = value(letter).ok_or(CodeError::Shape)?;
         }
         if !known {
             return Err(CodeError::Version);
@@ -194,6 +229,7 @@ impl Look {
             height: take(4),
             build: take(4),
             shape: take(4),
+            fine: [0; 3],
         };
         let skin = take(4);
         let mut parts = [Choice::default(); PARTS];
@@ -205,7 +241,7 @@ impl Look {
         debug_assert_eq!(parts.len(), Part::ALL.len());
         let face = take(2);
         let sculpt = if edited {
-            Sculpt(std::array::from_fn(|_| take(3))).with_fine(get_fine(&parts))
+            Sculpt::of(std::array::from_fn(|_| take(3))).with_fine(get_fine(&parts))
         } else {
             Sculpt::default()
         };
@@ -213,8 +249,14 @@ impl Look {
             body,
             face,
             sculpt,
+            detail: Detail::default(),
             skin,
             parts,
+        };
+        let look = if detailed {
+            look.with_detail(&values[end - Detail::LENGTH..end])
+        } else {
+            look
         };
         Ok(look.sanitized())
     }

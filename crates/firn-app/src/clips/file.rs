@@ -23,7 +23,7 @@ pub(super) fn gallery() -> Result<PathBuf, String> {
 
 /// No shell, arbitrary URL or path taken from a label. Only reveal the file
 /// the encoder successfully published, on an explicit click.
-pub(super) fn reveal(path: &Path) -> io::Result<()> {
+pub(crate) fn reveal(path: &Path) -> io::Result<()> {
     use std::process::{Command, Stdio};
     if !path.is_absolute() || !path.symlink_metadata()?.is_file() {
         return Err(io::ErrorKind::NotFound.into());

@@ -1,7 +1,7 @@
 //! The renderer only queues a couple of GPU images. A slow disk or encoder
 //! stops the replay clock rather than skipping a frame or growing the queue.
 use super::{Cues, Encoder, FPS, file::Movie};
-use crate::render::Gpu;
+use crate::{capture::readback::Pending, render::Gpu};
 use std::{
     path::PathBuf,
     sync::{
@@ -12,18 +12,19 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use wgpu::Texture;
+// One frame being read or encoded and one queued behind it. The renderer
+// reuses a slot only once the worker has finished with that frame.
+pub(super) const SLOTS: usize = 2;
 
 #[derive(Default)]
 struct Progress {
     stop: AtomicBool,
-    read: AtomicUsize,
     encoded: AtomicUsize,
 }
 
 pub(super) struct Worker {
     progress: Arc<Progress>,
-    tx: SyncSender<(Texture, Cues)>,
+    tx: SyncSender<(Pending, Cues)>,
     writer: Option<JoinHandle<Result<Movie, String>>>,
     last: (usize, Instant),
 }
@@ -33,7 +34,7 @@ impl Worker {
         let gpu = gpu.clone();
         let progress = Arc::new(Progress::default());
         let state = progress.clone();
-        let (tx, rx) = mpsc::sync_channel::<(Texture, Cues)>(1);
+        let (tx, rx) = mpsc::sync_channel::<(Pending, Cues)>(SLOTS);
         let writer = std::thread::Builder::new()
             .name("clip".into())
             .spawn(move || {
@@ -43,24 +44,22 @@ impl Worker {
                 let mut synth =
                     crate::audio::Synth::new(crate::audio::DEFAULT_SAMPLE_RATE, Default::default());
                 let stop = || state.stop.load(Ordering::Relaxed);
+                let mut pixels = Vec::new();
                 for i in 0..count {
                     let (image, _cues) = rx.recv().map_err(|_| "Clip cancelled")?;
                     if stop() {
                         return Err("Clip cancelled".into());
                     }
-                    let mut pixels =
-                        crate::capture::try_read_pixels(&gpu, &image, image.size(), stop)?;
+                    image.read(&gpu, stop, &mut pixels)?;
                     // A supersampled frame can still be in flight at Cancel.
                     if stop() {
                         return Err("Clip cancelled".into());
                     }
-                    state.read.store(i + 1, Ordering::Relaxed);
-                    crate::photos::rgba(&image, &mut pixels);
                     #[cfg(any(windows, target_os = "macos"))]
                     video.push(&pixels, &_cues.render(&mut synth, i, count))?;
                     #[cfg(not(any(windows, target_os = "macos")))]
                     video.push(&pixels)?;
-                    state.encoded.store(i + 1, Ordering::Relaxed);
+                    state.encoded.store(i + 1, Ordering::Release);
                 }
                 if stop() {
                     return Err("Clip cancelled".into());
@@ -78,12 +77,10 @@ impl Worker {
     }
 
     pub fn ready(&self, sent: usize) -> bool {
-        // Overlap rendering with encoding, but keep at most one expensive
-        // GPU frame ahead of the controls on a slow card.
-        self.progress.read.load(Ordering::Relaxed) == sent
+        sent < self.progress.encoded.load(Ordering::Acquire) + SLOTS
     }
 
-    pub fn push(&self, image: Texture, cues: Cues) -> Result<(), String> {
+    pub fn push(&self, image: Pending, cues: Cues) -> Result<(), String> {
         self.tx
             .try_send((image, cues))
             .map_err(|_| "Couldn’t send a frame to the encoder".into())

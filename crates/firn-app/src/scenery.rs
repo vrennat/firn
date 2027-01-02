@@ -10,7 +10,7 @@ use crate::{
     wisps::Wisps,
 };
 use firn_sim::{air::Air, math::Pcg32, terrain::Terrain};
-use firn_world::scenery::{LiftKind, Model, Rope, Thing};
+use firn_world::scenery::{GRIP_TURN, Model, Rope, Thing};
 use glam::{DVec2, DVec3, Vec3, Vec4};
 use std::f64::consts::TAU;
 use wgpu::*;
@@ -19,8 +19,16 @@ use wgpu::*;
 const CELL: f64 = 128.;
 /// From how many times its own size on a mesh is drawn once.
 const FAR: f32 = 28.;
-/// Beyond this nothing casts a shadow, m.
+/// Beyond this only what [`shades`] adds casts a shadow, m.
 const SHADOW: f32 = 245.;
+/// Whether the shadow of something within `round` of `p` can reach the ground that shows
+/// it, with `p` seen from the eye. Under a low sun that of a crag comes from far away.
+fn shades(sun: Vec3, p: Vec3, round: f32) -> bool {
+    let thrown = 2. * round * sun.x.hypot(sun.z) / sun.y.max(0.05);
+    let far = round > 3. && p.dot(sun) > 0.;
+    p.length() < SHADOW + round + if far { thrown } else { 0. }
+}
+#[derive(Default)]
 struct Kind {
     /// Meshes of each shape, from fine to coarse.
     shapes: Vec<Vec<usize>>,
@@ -41,9 +49,10 @@ struct Cell {
 }
 struct Cable {
     rope: Rope,
+    chairs: bool,
     line: Vec<DVec3>,
     mesh: Mesh,
-    detail: Option<Mesh>,
+    detail: Mesh,
     close: bool,
     start: DVec3,
 }
@@ -65,28 +74,6 @@ fn cable_map(line: &[DVec3], gauge: f64, eye: DVec3, sun: Vec3) -> usize {
     map
 }
 
-/// Distance over which a grip turns from one cable segment to the next.
-const GRIP_TURN: f64 = 0.9;
-
-/// The evenly spaced cable samples can skip the sharp crest of a tower.
-/// Keep every support on the line used by both meshes and the moving grips.
-fn gondola_line(posts: &[DVec3], samples: impl Iterator<Item = DVec3>) -> Vec<DVec3> {
-    let along = (posts[posts.len() - 1] - posts[0]).with_y(0.);
-    let mut line = Vec::with_capacity(posts.len() + samples.size_hint().0);
-    let mut samples = samples.peekable();
-    line.push(posts[0]);
-    for &[a, b] in posts.array_windows() {
-        while let Some(p) = samples.next_if(|p| (*p - b).dot(along) < 0.) {
-            // A sample almost on a support would make two turns overlap.
-            if p.distance_squared(a).min(p.distance_squared(b)) >= GRIP_TURN * GRIP_TURN {
-                line.push(p);
-            }
-        }
-        line.push(b);
-    }
-    line
-}
-
 /// Under a wide lens a long triangle can pass in front of a grip even when it
 /// runs through its centre. Split each chord in place.
 fn fine_line(line: &[DVec3]) -> Vec<DVec3> {
@@ -97,6 +84,18 @@ fn fine_line(line: &[DVec3]) -> Vec<DVec3> {
         points.extend([a.lerp(b, 0.25), a.midpoint(b), a.lerp(b, 0.75), b]);
     }
     points
+}
+
+/// Rise per metre of cable on each side of the tower, including the sag.
+/// The foot and cable joint share their horizontal coordinates.
+fn sheave_angles(line: &[DVec3], foot: DVec3) -> Option<DVec2> {
+    let &[a, p, b] = line
+        .array_windows()
+        .find(|[_, p, _]| p.x == foot.x && p.z == foot.z)?;
+    Some(DVec2::new(
+        (p - a).normalize_or_zero().y,
+        (b - p).normalize_or_zero().y,
+    ))
 }
 
 /// Direction of the jaws and height above the roof. Cars ride the continuous
@@ -186,12 +185,15 @@ pub struct Scenery {
     /// Whether each of them is for what stands so far off that shade in its corners does
     /// not show. It is drawn once, without a pass for its depth before.
     far: Vec<bool>,
+    /// By the number of the model. Some numbers are not in use.
     kinds: Vec<Kind>,
     birds: usize,
     cells: Vec<Cell>,
+    pub groomer: Option<Thing>,
     /// Drawn with the forest.
     saplings: Vec<Cell>,
     cables: Vec<Cable>,
+    pub passengers: bool,
     flock: Vec<Bird>,
     wisps: Wisps,
     /// Instances of each mesh.
@@ -211,11 +213,13 @@ fn reach(model: Model, tall: f32) -> f32 {
     match model {
         // Their light shows from far away.
         Lantern | PaperLantern | Floodlight => 1100.,
-        Hut | RimeHut | Refuge | Barn | Chalet | Church => 5000.,
-        Mast | GondolaTower | Pylon | Station | Bell | Cabin => 3200.,
-        Bush | Straw | Sapling | Stump => 190. * tall.max(0.5),
+        Hut | RimeHut | CrowbarHut | Refuge | Barn | Chalet | Church => 5000.,
+        Mast | GondolaTower | Station | Cabin => 3200.,
+        m if m.has_platforms() => 3200.,
+        Bush | Straw | Sapling => 190. * tall.max(0.5),
         Lumps => 95.,
-        Crag | Lava | Fin | Needle | Chalk | Icefall | Serac => 170. * tall,
+        Groomer => 760.,
+        Crag | Fin | Needle | Chalk | PerchRock | Icefall | Serac => 170. * tall,
         _ => 240. * tall,
     }
 }
@@ -224,6 +228,15 @@ fn plant(model: Model) -> bool {
         model,
         Model::Dwarf | Model::Bush | Model::Snag | Model::OldPine | Model::Birch
     )
+}
+
+/// A passed piste marker can fill a chase lens in one frame. Keep it
+/// solid until it is closer to the camera than the skier, and leave a
+/// pole under a high camera alone. Both positions are relative to the eye.
+fn marker_visibility(foot: Vec3, height: f32, arm: Vec3, recoil: f32) -> f32 {
+    let nearest = foot.with_y(foot.y + (-foot.y).clamp(0., height)).length();
+    let passed = (arm.x.hypot(arm.z) - nearest).clamp(0., 1.);
+    1. - passed * ((2.35 + height * recoil - nearest) / 1.75).clamp(0., 1.)
 }
 
 /// Leave a visible tuft at each brush contact. The open bowls extend well
@@ -252,8 +265,8 @@ fn brush_visibility(t: &Thing, rider: DVec3) -> f32 {
 
 // Cable clearance can raise the tower by more than the buried part of its
 // shaft. Extend only the vertices below the origin, leaving the sheaves fixed.
-fn seat_tower(mut t: Thing, low: f32) -> Thing {
-    if matches!(t.model, Model::GondolaTower | Model::Pylon) {
+pub(crate) fn seat_tower(mut t: Thing, low: f32) -> Thing {
+    if t.model == Model::GondolaTower {
         let bottom = f64::from(low) * t.size - t.sink;
         t.root = t.root.max(bottom + 1.);
     }
@@ -266,11 +279,63 @@ fn slope(tilt: DVec2) -> f32 {
     step(tilt.x) * 2048. + step(tilt.y)
 }
 
+// The two detail levels share coverage across the changeover.
+fn fine_share(dist: f32, edge: f32) -> f32 {
+    ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.)
+}
+
+// Use open chairs only when every gate in walking range of the upper
+// terminal serves the park. Check the whole 105 m walk radius in plan so a
+// change in snow height cannot switch the carriers on a shared line.
+fn park_service(m: &firn_world::Mountain, top: DVec2) -> bool {
+    let mut gates = m
+        .drops
+        .iter()
+        .filter(|d| DVec2::from(d.at).distance_squared(top) <= 105. * 105.)
+        .peekable();
+    gates.peek().is_some() && gates.all(|d| d.freestyle)
+}
+
+// Rope::carriers alternates uphill and return slots.
+fn uphill_party(lift: usize, carrier: usize, passengers: bool) -> Option<usize> {
+    (passengers && carrier.is_multiple_of(2)).then(|| crate::net::local::aboard(lift, carrier / 2))
+}
+
+// The glass shader reserves -2 for an empty cabin and -4 down for parties.
+fn cabin_tag(party: Option<usize>) -> f32 {
+    party.map_or(-2., |i| -4. - i as f32)
+}
+
+// Floodlights only follow the clock. Lanterns also glow in a daytime storm.
+fn lamp_glow(strength: f32, storm: f32, night: f32) -> f32 {
+    if strength < 0. {
+        night
+    } else {
+        storm.max(night)
+    }
+}
+
+#[test]
+fn dusk_lighting_does_not_switch_at_half_light() {
+    for strength in [-1., 1.] {
+        for storm in [0., 0.7, 1.] {
+            let glow = |n| lamp_glow(strength, storm, n);
+            assert_eq!(glow(0.), if strength < 0. { 0. } else { storm });
+            assert_eq!(glow(1.), 1.);
+            for i in 0..100 {
+                let delta = glow((i + 1) as f32 / 100.) - glow(i as f32 / 100.);
+                assert!((0. ..=0.01001).contains(&delta));
+            }
+        }
+    }
+}
+
 impl Scenery {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let mut meshes = vec![];
         let mut far = vec![];
-        let kinds = Model::ALL.map(|model| {
+        let mut kinds: Vec<Kind> = vec![];
+        for model in Model::ALL {
             let (mut low, mut high, mut wide) = (0f32, 0f32, 0f32);
             let shapes = (0..models::shapes(model))
                 .map(|shape| {
@@ -289,13 +354,14 @@ impl Scenery {
                     .collect()
                 })
                 .collect();
-            Kind {
+            kinds.resize_with(model as usize, Kind::default);
+            kinds.push(Kind {
                 shapes,
                 low,
                 middle: (low + high) * 0.5,
                 radius: wide.hypot((high - low) * 0.5),
-            }
-        });
+            });
+        }
         let birds = meshes.len();
         for pose in 0..3 {
             let m = models::bird(pose);
@@ -305,11 +371,13 @@ impl Scenery {
             lists: meshes.iter().map(|_| Copies::default()).collect(),
             meshes,
             far,
-            kinds: kinds.into(),
+            kinds,
             birds,
             cells: vec![],
+            groomer: None,
             saplings: vec![],
             cables: vec![],
+            passengers: !cfg!(target_arch = "wasm32"),
             flock: vec![],
             wisps: Wisps::new(d, scene, light),
             data: vec![],
@@ -339,27 +407,36 @@ impl Scenery {
             let p = t.position;
             all.push(undergrowth(*t, || world.land(p.x, p.z).tree_density));
         });
-        self.show(&all);
         for rope in world.ropes() {
             let start = rope.posts[0];
-            let samples = rope.cable(0.);
-            let line = match rope.kind {
-                LiftKind::Gondola => gondola_line(&rope.posts, samples),
-                LiftKind::Disused => samples.collect(),
-            };
+            let line: Vec<_> = rope.cable(0.).collect();
             let mesh = |points: &[DVec3]| {
                 let m = models::cable(rope, points);
                 Mesh::new(d, &m.vertices, &m.indices)
             };
             self.cables.push(Cable {
                 rope: rope.clone(),
+                chairs: rope
+                    .posts
+                    .last()
+                    .is_some_and(|p| park_service(world.mountain(), DVec2::new(p.x, p.z))),
                 mesh: mesh(&line),
-                detail: (rope.kind == LiftKind::Gondola).then(|| mesh(&fine_line(&line))),
+                detail: mesh(&fine_line(&line)),
                 close: false,
                 line,
                 start,
             });
         }
+        // Only the rendering copy needs the two pitches. Compute them once
+        // when placing the lift, never as each cabin passes.
+        for tower in all.iter_mut().filter(|t| t.model == Model::GondolaTower) {
+            tower.tilt = self
+                .cables
+                .iter()
+                .find_map(|c| sheave_angles(&c.line, tower.position))
+                .unwrap_or_default();
+        }
+        self.show(&all);
         let mut rng = Pcg32::new(7, 3);
         for (flock, foot) in world.flocks() {
             for _ in 0..flock.birds {
@@ -387,6 +464,7 @@ impl Scenery {
                     t.position + DVec3::new(right.x * 0.55, 1.80, right.y * 0.55) * s,
                     0.78 * s as f32,
                 )),
+                Model::CrowbarHut => Some((t.point(DVec3::new(1.08, 1.34, 1.78)), 0.46 * s as f32)),
                 Model::Hut => Some((t.position + DVec3::Y * (1.75 * s), 1.45 * s as f32)),
                 Model::Chalet => Some((t.position + DVec3::Y * (2.3 * s), 1.85 * s as f32)),
                 Model::Refuge => Some((
@@ -438,26 +516,46 @@ impl Scenery {
         };
         unit * t.size as f32
     }
+    /// Short spans of fresh corduroy from the moving tiller, in world space.
+    pub fn comb(&self, time: f64) -> [Vec4; 6] {
+        if self.groomer.is_none() {
+            return [Vec4::ZERO; 6];
+        }
+        let path = firn_world::scenery::tiller_path(time);
+        std::array::from_fn(|i| {
+            let a = path[i].as_vec2();
+            let b = path[i + 1].as_vec2();
+            Vec4::new(a.x, a.y, b.x, b.y)
+        })
+    }
+
     /// Closest lights in camera space. Negative strength marks the downward
     /// floods along the pistes. Only the lanterns are on in a daytime storm.
     pub fn nearest_lamps(
         &self,
         eye: DVec3,
         storm: f32,
-        night: bool,
+        night: f32,
         extra: &[(DVec3, f32)],
     ) -> [Vec4; 16] {
-        if !night && storm <= 0. {
+        if night <= 0. && storm <= 0. {
             return [Vec4::ZERO; 16];
         }
-        let glow = if night { 1. } else { storm };
         const MAX_DIST_SQ: f64 = 145.0 * 145.0;
+        let work = self.groomer.map(|t| {
+            [
+                (t.point(DVec3::new(0., 2.71, 2.35)), 1.35),
+                (t.point(DVec3::new(0., 2.25, -2.6)), 0.76),
+            ]
+        });
         let mut candidates: Vec<(f32, Vec4)> = self
             .lamps
             .iter()
             .chain(extra.iter())
+            .chain(work.iter().flatten())
             .filter_map(|&(pos, strength)| {
-                if !night && strength < 0. {
+                let glow = lamp_glow(strength, storm, night);
+                if glow <= 0. {
                     return None;
                 }
                 let rel = pos - eye;
@@ -497,6 +595,7 @@ impl Scenery {
         planes: &[Vec4; 5],
         sun: Vec3,
         skier: DVec3,
+        branches: &crate::branches::Branches,
         air: &Air,
         time: f64,
     ) {
@@ -504,14 +603,15 @@ impl Scenery {
         self.lists.iter_mut().for_each(Copies::clear);
         let hidden = |c: Vec3, r: f32| planes.iter().any(|p| p.truncate().dot(c) + p.w < -r);
         let arm = (skier - eye).as_vec3();
-        for cell in &self.cells {
+        let visible = self.cells.iter().filter_map(|cell| {
             let middle = cell.middle - eye.as_vec3();
             let dist = middle.length();
-            let shades = dist < SHADOW + cell.radius;
-            if dist > cell.reach || !shades && hidden(middle, cell.radius) {
-                continue;
-            }
-            for t in &cell.things {
+            let shades = shades(sun, middle, cell.radius);
+            (dist <= cell.reach && (shades || !hidden(middle, cell.radius)))
+                .then_some(cell.things.as_slice())
+        });
+        for group in visible.chain([self.groomer.as_slice()]) {
+            for t in group {
                 let kind = &self.kinds[t.model as usize];
                 if kind.shapes.is_empty() {
                     continue;
@@ -527,7 +627,7 @@ impl Scenery {
                     continue;
                 }
                 let middle = p + Vec3::Y * kind.middle * scale;
-                let map = if dist < SHADOW + round {
+                let map = if shades(sun, middle, round) {
                     first_map(sun, middle, round)
                 } else {
                     MAPS.len()
@@ -544,6 +644,14 @@ impl Scenery {
                     // Nothing hides the skier from the camera behind them. A narrow
                     // edge, or a bush beside a camera at rest hangs there half faded.
                     fade *= crate::objects::clear_of(p, arm, 0.3 * scale + 0.3, 0.15);
+                } else if t.model == Model::Pole {
+                    let h = 1.9 * scale;
+                    let recoil = if dist < 2.35 + 1.4 * h {
+                        branches.recoil_at(t.position)
+                    } else {
+                        0.
+                    };
+                    fade *= marker_visibility(p, h, arm, recoil);
                 }
                 let shape = &kind.shapes[t.variant as usize % kind.shapes.len()];
                 let turn = [t.front.y as f32, -t.front.x as f32];
@@ -556,6 +664,15 @@ impl Scenery {
                     Vec4::new(-1., 0., -t.root as f32, 0.)
                 };
                 match t.model {
+                    Model::Groomer if t.variant == 1 => {
+                        // A positive third component powers the lamps on the
+                        // working machine. Two slow amber sweeps per second.
+                        let sweep = (time * std::f64::consts::TAU * 2.).cos() as f32;
+                        laid.z = 0.1 + 0.9 * sweep.max(0.).powi(4);
+                    }
+                    Model::GondolaTower => {
+                        laid = Vec4::new(t.tilt.x as f32, -3., -t.root as f32, t.tilt.y as f32);
+                    }
                     Model::Dwarf | Model::Straw => laid.x = springy(1.),
                     Model::Pole => laid.x = springy(1.9),
                     _ => {}
@@ -565,10 +682,16 @@ impl Scenery {
                     .copied()
                     .chain([f32::INFINITY]);
                 let mut low = 0.;
-                for (lod, edge) in edges.enumerate() {
+                // The scattered 3–9 m blocks are frost-split rock. Only
+                // the large springs carry the close mesh with ice.
+                let rock = t.model == Model::Serac && scale < 10.;
+                for (lod, edge) in edges.enumerate().skip(usize::from(rock)) {
                     let edge = edge * scale;
-                    let part = ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
-                    let high = if edge.is_finite() { fade * part } else { fade };
+                    let high = if edge.is_finite() {
+                        fade * fine_share(dist, edge)
+                    } else {
+                        fade
+                    };
                     if high > low {
                         self.lists[shape[lod]].of(!hidden, map).push([
                             p.extend(scale),
@@ -594,18 +717,15 @@ impl Scenery {
             // Only pay for short chords on nearby lifts. Use the stationary
             // line, so a passing car cannot change the detail on the whole rope.
             let range = if cable.close { 240. } else { 200. };
-            cable.close = cable.detail.is_some()
-                && cable
-                    .line
-                    .iter()
-                    .any(|p| p.distance_squared(eye) < range * range);
+            let near = |p: &DVec3| p.distance_squared(eye) < range * range;
+            cable.close = cable.line.iter().any(near);
             let mut copies = Copies::default();
-            let map = cable_map(&cable.line, cable.rope.gauge(), eye, sun);
+            let map = cable_map(&cable.line, Rope::GAUGE, eye, sun);
             copies.of(true, map).push([
                 (cable.start - eye).as_vec3().extend(1.),
                 Vec4::new(1., 0., 0., 1.),
-                // A thin line keeps its width on the screen.
-                Vec4::new(-1., -1., 0., 0.),
+                // Each span recedes with its towers, even on a long lift.
+                Vec4::new(-1., -1., 0., reach(Model::GondolaTower, 1.)),
             ]);
             let batch = Batch::new(&copies, &mut self.data);
             self.draws.push((self.meshes.len() + k, batch));
@@ -621,9 +741,15 @@ impl Scenery {
     }
     /// Chairs and cabins on their ropes.
     fn hang(&mut self, eye: DVec3, hidden: &dyn Fn(Vec3, f32) -> bool, time: f64) {
-        for Cable { rope, line, .. } in &self.cables {
+        for (
+            lift,
+            Cable {
+                rope, line, chairs, ..
+            },
+        ) in self.cables.iter().enumerate()
+        {
             let up = rope.along();
-            for t in rope.carriers(time) {
+            for (k, t) in rope.carriers(time).enumerate() {
                 let kind = &self.kinds[t.model as usize];
                 let far = reach(t.model, 4.);
                 let p = (t.position - eye).as_vec3();
@@ -634,21 +760,41 @@ impl Scenery {
                 let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 let turn = t.front;
                 let map = if dist > SHADOW { MAPS.len() } else { 0 };
+                let party = uphill_party(lift, k, self.passengers);
                 let (placement, height) = if t.model == Model::Cabin {
                     // Only the grip follows the rope. The cabin can still swing.
                     let (d, height) = grip_pose(line, up, &t);
                     (
-                        Vec4::new(d.x as f32, -2., d.y as f32, d.z as f32),
+                        Vec4::new(d.x as f32, cabin_tag(party), d.y as f32, d.z as f32),
                         height as f32,
                     )
                 } else {
                     (Vec4::new(-1., 0., 0., 0.), 1.)
                 };
-                self.lists[kind.shapes[0][0]].of(true, map).push([
-                    p.extend(height),
-                    Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),
-                    placement,
-                ]);
+                let mut draw = |mesh: usize, low, high| {
+                    if high > low {
+                        self.lists[mesh].of(true, map).push([
+                            p.extend(height),
+                            Vec4::new(turn.y as f32, -turn.x as f32, low, high),
+                            placement,
+                        ]);
+                    }
+                };
+                if *chairs {
+                    let shape = party.map_or(0, |i| 1 + i);
+                    let levels = &self.kinds[Model::Chair as usize].shapes[shape];
+                    let split = fade * fine_share(dist, models::edges(Model::Chair)[0]);
+                    draw(levels[0], 0., split);
+                    draw(levels[1], split, fade);
+                } else {
+                    let levels = &kind.shapes[0];
+                    let edges = models::edges(Model::Cabin);
+                    let near = fade * fine_share(dist, edges[0]);
+                    let middle = fade * fine_share(dist, edges[1]);
+                    draw(levels[0], 0., near);
+                    draw(levels[1], near, middle);
+                    draw(levels[2], middle, fade);
+                }
             }
         }
     }
@@ -699,12 +845,12 @@ impl Scenery {
             let mesh = match mesh.checked_sub(self.meshes.len()) {
                 Some(k) => {
                     let cable = &self.cables[k];
-                    cable
-                        .detail
-                        .as_ref()
-                        // Orthographic shadows need no lens subdivisions.
-                        .filter(|_| cable.close && map.is_none())
-                        .unwrap_or(&cable.mesh)
+                    // Orthographic shadows need no lens subdivisions.
+                    if cable.close && map.is_none() {
+                        &cable.detail
+                    } else {
+                        &cable.mesh
+                    }
                 }
                 None => &self.meshes[*mesh],
             };
@@ -719,6 +865,112 @@ impl Scenery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use firn_world::scenery::gondola_line;
+
+    #[test]
+    fn a_crag_shades_from_afar_only_toward_a_low_sun() {
+        let low = Vec3::new(0.98, 0.17, 0.).normalize();
+        let high = Vec3::new(0.5, 0.86, 0.).normalize();
+        let (near, far) = (Vec3::X * 300., Vec3::X * 2000.);
+        assert!(shades(low, near, 15.));
+        assert!(!shades(low, -near, 15.), "its shadow falls away");
+        assert!(!shades(high, near, 15.), "its shadow is short");
+        assert!(!shades(low, far, 15.), "its shadow ends before");
+        assert!(!shades(low, near, 1.), "too small to show");
+    }
+
+    #[test]
+    fn a_piste_marker_sweeps_aside_once_then_clears_the_chase_lens() {
+        let mut poles = crate::branches::Branches::default();
+        let foot = DVec3::ZERO;
+        let mut s = firn_sim::snapshot::Snapshot {
+            velocity: DVec3::Z * 19.,
+            com: DVec3::new(-0.23, 1., -0.71),
+            ..Default::default()
+        };
+        poles.slap(foot, 1., &s);
+        let lean = |p: &mut crate::branches::Branches, time| {
+            p.step(DVec3::X, DVec3::Z, [None; 2], time);
+            let (way, angle) = p.lean_at(foot).unwrap_or_default();
+            way * angle
+        };
+        let peak = lean(&mut poles, 0.054);
+        assert!(peak.x > 0.7 && peak.y > 1.7 && peak.length() < 2.1);
+        assert_eq!(peak, lean(&mut poles, 0.054));
+        s.time = 0.087;
+        poles.slap(foot, 1., &s);
+        // At 179 ms the 3.04 m marker swings back within centimetres
+        // of the eye. The upright foot alone would leave it visible.
+        let rebound = lean(&mut poles, 0.179);
+        assert!(rebound.y < -0.6 && rebound.length() < 0.85);
+        let at = Vec3::new(-0.2, -2.66, 0.90);
+        let arm = Vec3::new(-0.1, -3.3, 3.3);
+        assert!(marker_visibility(at, 3.04, arm, 0.) > 0.15);
+        assert_eq!(marker_visibility(at, 3.04, arm, poles.recoil_at(foot)), 0.);
+        assert_eq!(poles.recoil_at(DVec3::X), 0.);
+        assert!(lean(&mut poles, 1.).length() < 0.005);
+        assert_eq!(lean(&mut poles, 0.), glam::Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_piste_marker_stays_visible_until_passed_then_clears_the_lens() {
+        let arm = Vec3::new(0., -2.6, 2.85);
+        let visible = |z| marker_visibility(Vec3::new(0., -1.7, z), 1.9, arm, 0.);
+        let mut last = 1.;
+        // Chase closing on the marker at 22.6 m/s, 16 ms per frame.
+        for frame in 0..=10 {
+            let z = 3.62 - frame as f32 * 0.362;
+            let now = visible(z);
+            assert!(now <= last && last - now < 0.3);
+            last = now;
+        }
+        assert_eq!(last, 0.);
+        assert_eq!(visible(2.85), 1.);
+        let foot = Vec3::new(0., -1.9, 0.1);
+        for recoil in [0., 0.4] {
+            assert_eq!(marker_visibility(foot, 1.9, Vec3::ZERO, recoil), 1.);
+            assert_eq!(marker_visibility(foot, 1.9, Vec3::Z * 0.1, recoil), 1.);
+            assert_eq!(marker_visibility(foot - Vec3::Y * 4., 1.9, arm, recoil), 1.);
+        }
+    }
+
+    #[test]
+    fn park_chair_lines_match_their_destination_labels() {
+        let check = |m: &firn_world::Mountain| {
+            let mut lines = Vec::new();
+            for (i, lift) in m.scenery.lifts.iter().enumerate() {
+                let top = DVec2::from(lift.to);
+                let chairs = park_service(m, top);
+                if chairs {
+                    lines.push(i);
+                }
+                for gate in &m.drops {
+                    if DVec2::from(gate.at).distance(top) <= 105. {
+                        assert_eq!(chairs, gate.freestyle, "{} line {i}", m.id);
+                    }
+                }
+            }
+            lines
+        };
+        assert_eq!(check(firn_world::home()), [2, 6, 19]);
+    }
+
+    #[test]
+    fn only_uphill_cabins_take_the_scheduled_parties() {
+        let order = [0, 1, 2, 3, 4, 5];
+        assert_eq!(
+            order.map(|k| cabin_tag(uphill_party(0, k, true))),
+            [-4., -2., -5., -2., -4., -2.]
+        );
+        assert_eq!(
+            order.map(|k| cabin_tag(uphill_party(0, k, false))),
+            [-2.; 6]
+        );
+        assert_eq!(
+            order.map(|k| uphill_party(0, k, true)),
+            [Some(0), None, Some(1), None, Some(0), None]
+        );
+    }
 
     #[test]
     fn both_ropes_cast_even_with_the_towers_out_of_view() {
@@ -825,6 +1077,21 @@ mod tests {
     }
 
     #[test]
+    fn gondola_rollers_follow_the_cable_on_each_side_of_the_tower() {
+        let post = DVec3::new(18., 125., 30.);
+        let foot = post - DVec3::Y * 48.;
+        let before = DVec3::new(-2.4, 3., 3.2);
+        let after = DVec3::new(-3., 6., 4.);
+        let line = [post - before, post, post + after];
+        for wire in [line.to_vec(), fine_line(&line)] {
+            let pitch = sheave_angles(&wire, foot).unwrap();
+            assert!((pitch.x - 0.6).abs() < 1e-9);
+            assert!((pitch.y - after.normalize().y).abs() < 1e-9);
+            assert_eq!(sheave_angles(&wire, foot + DVec3::X), None);
+        }
+    }
+
+    #[test]
     fn gondola_grip_tracks_the_span_in_both_directions() {
         let line = [DVec3::new(0., 1., -2.), DVec3::ZERO, DVec3::new(0., 1., 2.)];
         for sign in [-1., 1.] {
@@ -848,17 +1115,15 @@ mod tests {
 
     #[test]
     fn raised_towers_reach_the_snow_without_moving_the_cable() {
-        for (model, size, rise) in [
-            (Model::GondolaTower, 1., 23.601608), // Freight Yard
-            (Model::Pylon, 0.8, 9.),
-        ] {
-            let mesh = models::scenery(model, 0, 0);
+        // Above the rock face and in the Freight Yard.
+        for rise in [30., 23.601608] {
+            let mesh = models::scenery(Model::GondolaTower, 0, 0);
             let low = mesh
                 .vertices
                 .iter()
                 .map(|v| v.position[1])
                 .fold(0., f32::min);
-            let mut t = Thing::new(model, DVec3::ZERO, DVec2::Y, size, 0);
+            let mut t = Thing::new(Model::GondolaTower, DVec3::ZERO, DVec2::Y, 1., 0);
             assert_eq!(seat_tower(t, low), t);
             t.sink = -rise;
             let foot = DVec3::Y * f64::from(low);
@@ -869,6 +1134,12 @@ mod tests {
                 let p = Vec3::from(v.position).as_dvec3();
                 if p.y >= 0. {
                     assert_eq!(placed.point(p), t.point(p));
+                } else {
+                    // A loose ski can slide along the 75 cm contact post.
+                    // Even on a raised tower there must be room for the
+                    // shovel on the exposed part of the shaft.
+                    let r = placed.point(p).with_y(0.).length();
+                    assert!(r + 0.09 <= 0.75, "raised shaft radius {r:.3} m");
                 }
             }
         }

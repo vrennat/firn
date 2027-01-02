@@ -43,9 +43,7 @@ pub struct Spray {
     /// Parcels thrown since the last [`Spray::drain_new`], for drawing.
     new: Vec<Thrown>,
     /// End of the tick that produced each throw, relative to the last drain.
-    #[serde(default)]
     released: Vec<f64>,
-    #[serde(default)]
     elapsed: f64,
 }
 

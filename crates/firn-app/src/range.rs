@@ -25,7 +25,7 @@ fn noise(p: Vec2) -> f32 {
 
 // Let the crest continue off both shoulders. Warp the boundary coordinate
 // as it recedes to avoid stretching one row of the tile into a plateau.
-// The heights below fit the first mountain. Other places move them by `lift`.
+// The heights below fit a valley at `firn_world::VALLEY`. `lift` moves them.
 pub(crate) fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let size = h.bounds().max_x as f32;
     let lift = lift(h);
@@ -57,25 +57,56 @@ pub(crate) fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
         + foothills
         + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)
         + ease(d / 620.) * ribs;
-    // Let the spurs descend towards the lake beyond the last fringe trees.
-    // The whole first kilometre outside the ski area keeps its profile.
+    // Let the spurs descend beyond the last fringe trees.
     let land = land + (1598. - land) * 0.56 * ease((d - 1100.) / 1100.);
-    if p.y < size {
-        return land as f64 + lift;
-    }
-    let bank = shore(p, size);
-    let amount = ease((p.y - size) / 128.) * ease((520. - bank) / 460.);
-    let bed = 1598. + bank.max(0.) * 0.12;
-    (land + (bed - land) * amount) as f64 + lift
+    lake_floor(p, size, land) as f64 + lift
 }
 
-/// How much higher this place lies than the first mountain, m.
+fn lake_floor(p: Vec2, size: f32, land: f32) -> f32 {
+    let distance = if p.y >= size {
+        p.y - size
+    } else if p.y < 0. && size == 5376. {
+        -p.y
+    } else {
+        return land;
+    };
+    let bank = shore(p, size);
+    let amount = ease(distance / 128.) * ease((520. - bank) / 460.);
+    let bed = 1598. + bank.max(0.) * 0.12;
+    village_bank(p, size, land + (bed - land) * amount)
+}
+
+/// Carry the existing fringe forest over two low shoulders between
+/// Alderhorn's village and the lake. Both are outside the skiable square.
+fn village_bank(p: Vec2, size: f32, floor: f32) -> f32 {
+    let south = p.y - size;
+    let run = (south - 12.).min(320. - south);
+    if size != 5376. || run <= 0. {
+        return floor;
+    }
+    // Broad crests keep the tree roots under even the 25.6 m clip mesh.
+    let west = 1667. - ((p.x - 2240.) / 44.).powi(2) - ((south - 82.) / 14.).powi(2);
+    let east = 1666. - ((p.x - 2640.) / 33.).powi(2) - ((south - 115.) / 19.).powi(2);
+    // Taper at either edge even on a low floor. Allow the full crest
+    // a half mesh cell before its peak so the taper cannot cut into it.
+    let rise = (west.max(east) - floor).clamp(0., run * 1.25);
+    floor + rise * rise / (rise + 3.)
+}
+
+/// How much higher the valley lies than `firn_world::VALLEY`, m.
 fn lift(h: &dyn Terrain) -> f64 {
     h.valley().map_or(0., |y| y - firn_world::VALLEY)
 }
 
-/// Distance from the lake in the valley south of a square of `size` metres.
+/// Signed distance across the glacial troughs. Keep the shelves and
+/// fringe trees on the same banks as the water in `rangeAir`.
 fn shore(p: Vec2, size: f32) -> f32 {
+    if p.y < 0. && size == 5376. {
+        // Taper both ends below White Arrow, before the outer divide rises.
+        let x = p.x - 3330.;
+        let channel = p.y + 865. - 62. * (x * 0.0042).sin() - 25. * (x * 0.0097).sin();
+        return channel.abs() + x * x / 3130. - 424.;
+    }
     let x = p.x - (size * 0.5 - 120.);
     let river = p.y - (size + 610.) - 148. * (x * 0.003).sin() - 54. * (x * 0.0067).sin();
     let radius = 33. + 230. * ease(1. - (x / 1720.).abs());
@@ -392,10 +423,9 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
     let layout = Grid::new(center.x);
     let axis = layout.axis();
     let n = axis.len();
-    let divide = Divide::new(match hill {
-        Hill::Mountain(world) => world.mountain().seed,
-        _ => 0,
-    });
+    let divide = hill
+        .world()
+        .map_or_else(|| Divide::new(0), |w| Divide::new(w.mountain().seed));
     let row = |j: usize| -> Vec<f32> {
         let height = |&x: &f32| {
             let p = Vec2::new(x, axis[j]);
@@ -452,8 +482,8 @@ fn piste_coverage(inside: impl Fn(f64, f64) -> bool) -> u8 {
 }
 
 /// A map of the whole mountain: how much of the sun is hidden, which is left open here,
-/// trees, pistes, and how much sky there is.
-fn baked(w: &firn_world::World) -> (u32, Vec<[u8; 4]>) {
+/// trees, pistes, and how much sky there is. Then the height of every texel, m.
+fn baked(w: &firn_world::World) -> ((u32, Vec<[u8; 4]>), Vec<f32>) {
     let size = w.size();
     let n = (size / STEP) as u32 + 1;
     let row = |j: usize| -> Vec<f32> {
@@ -505,7 +535,72 @@ fn baked(w: &firn_world::World) -> (u32, Vec<[u8; 4]>) {
         let from = j as u32 * n;
         (from..from + n).map(texel).collect::<Vec<_>>()
     };
-    (n, each(0..n as usize, row).concat())
+    ((n, each(0..n as usize, row).concat()), heights)
+}
+
+/// How much of the sun the land hides from every texel of row `j` of a square map of
+/// `heights`, `n` along each side. Follows the ray towards the sun and looks at every row
+/// or column of texels that it crosses: longer steps would miss a ridge from one texel and
+/// meet it from the next, and leave teeth along the edge of its shadow.
+fn hidden(heights: &[f32], n: usize, top: f32, sun: Vec3, j: usize) -> Vec<u8> {
+    // Half the width of the edge, rad. The sun itself is 0.0047 to either side.
+    const EDGE: f32 = 0.009;
+    let key = Vec2::new(sun.x, sun.z);
+    let key = key / key.abs().max_element().max(1e-6);
+    let step = key.length() * STEP as f32;
+    let elevation = sun.y.asin();
+    let (low, high) = ((elevation - EDGE).tan(), (elevation + EDGE).tan());
+    let end = (n - 1) as f32;
+    let texel = |i: usize| {
+        let own = heights[j * n + i];
+        let mut rise = f32::NEG_INFINITY;
+        let mut k = 1.;
+        // Straight up nothing is in the way.
+        while key != Vec2::ZERO && rise < high {
+            let q = Vec2::new(i as f32, j as f32) + key * k;
+            let d = k * step;
+            if q.min_element() < 0. || q.max_element() > end || own + low * d > top {
+                break;
+            }
+            let at = q.floor().min(Vec2::splat(end - 1.));
+            let t = q - at;
+            let a = at.y as usize * n + at.x as usize;
+            let row = |a: usize| heights[a] * (1. - t.x) + heights[a + 1] * t.x;
+            rise = rise.max((row(a) * (1. - t.y) + row(a + n) * t.y - own) / d);
+            k += 1.;
+        }
+        let dark = ((rise.atan() - elevation) / (2. * EDGE) + 0.5).clamp(0., 1.);
+        (255. * dark * dark * (3. - 2. * dark)).round() as u8
+    };
+    (0..n).map(texel).collect()
+}
+
+// A shadow sample stands for ground on both sides of the post. Integrate
+// the linear ramps between neighbours along each axis, with the edges
+// extended. This leaves the angular penumbra of distant blockers intact.
+fn shade_map(map: &mut [[u8; 4]], shade: &mut [Vec<u8>]) {
+    let n = shade.len();
+    if n == 0 {
+        return;
+    }
+    let tent = |lo: u8, mid: u8, hi: u8| {
+        ((u16::from(lo) + 2 * u16::from(mid) + u16::from(hi) + 2) >> 2) as u8
+    };
+    for row in shade.iter_mut() {
+        let mut left = row[0];
+        for x in 0..n {
+            let centre = row[x];
+            row[x] = tent(left, centre, row[(x + 1).min(n - 1)]);
+            left = centre;
+        }
+    }
+    for (z, row) in map.chunks_exact_mut(n).enumerate() {
+        let prev = &shade[z.saturating_sub(1)];
+        let next = &shade[(z + 1).min(n - 1)];
+        for (x, texel) in row.iter_mut().enumerate() {
+            texel[0] = tent(prev[x], shade[z][x], next[x]);
+        }
+    }
 }
 
 /// Where trees stop on a mountain, in steps of 10 m from 500 m below the tree
@@ -525,6 +620,9 @@ pub struct Far {
     tiles: Vec<Tile>,
     /// Where the rows and columns of `vertices` are, m from its middle.
     axis: Vec<f32>,
+    /// The heights under `map` and the highest of them, m.
+    heights: Vec<f32>,
+    top: f32,
     /// Shade and forest for all of a mountain, see [`baked`].
     map: Option<(u32, Vec<[u8; 4]>)>,
 }
@@ -533,13 +631,17 @@ impl Far {
     pub fn new(hill: &Hill) -> Self {
         let (vertices, axis) = grid(hill);
         let (indices, tiles) = tiles(&vertices, axis.len());
+        let (map, heights) = hill.world().map(baked).unzip();
+        let heights = heights.unwrap_or_default();
         Self {
+            top: heights.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+            heights,
             horizon: vec![0.; vertices.len()],
             vertices,
             indices,
             tiles,
             axis,
-            map: hill.world().map(baked),
+            map,
         }
     }
 
@@ -577,17 +679,8 @@ impl Far {
     }
 
     /// How much of the sun is hidden, for a row of the map.
-    pub fn shade(&self, hill: &Hill, sun: Vec3, j: usize) -> Vec<u8> {
-        let Some(w) = hill.world() else {
-            return vec![];
-        };
-        let azimuth = sun.x.atan2(-sun.z) as f64;
-        let elevation = sun.y.asin() as f64;
-        let texel = |i: usize| {
-            let (x, z) = (i as f64 * STEP, j as f64 * STEP);
-            ((1. - w.sun_visibility(x, z, azimuth, elevation)) * 255.) as u8
-        };
-        (0..self.map_rows()).map(texel).collect()
+    pub fn shade(&self, sun: Vec3, j: usize) -> Vec<u8> {
+        hidden(&self.heights, self.map_rows(), self.top, sun, j)
     }
 
     #[cfg(test)]
@@ -597,11 +690,10 @@ impl Far {
     }
 
     /// Takes over all rows of both.
-    pub fn light(&mut self, horizon: Vec<Vec<f32>>, shade: Vec<Vec<u8>>) {
+    pub fn light(&mut self, horizon: Vec<Vec<f32>>, mut shade: Vec<Vec<u8>>) {
         self.horizon = horizon.concat();
-        let map = self.map.iter_mut().flat_map(|(_, map)| map);
-        for (texel, shade) in map.zip(shade.iter().flatten()) {
-            texel[0] = *shade;
+        if let Some((_, map)) = &mut self.map {
+            shade_map(map, &mut shade);
         }
     }
 }
@@ -707,7 +799,7 @@ impl Range {
         self.forest = None;
         if let (Hill::Mountain(w), Some((n, _))) = (hill, &far.map) {
             // How high trees grow, for the forest painted far away, in steps of
-            // 10 m. 50 is the first mountain's own line, 255 no tree at all.
+            // 10 m. 50 is the line for that valley, 255 no tree at all.
             let trees = match w.trees().is_empty() {
                 true => 255,
                 false => tree_line(w.mountain()),
@@ -889,6 +981,112 @@ pub fn fringe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagonal_shade_covers_partial_texels_without_changing_the_other_channels() {
+        let n = 12;
+        let mut rows: Vec<Vec<u8>> = (0..n)
+            .map(|j| (0..n).map(|i| if i <= j { 255 } else { 0 }).collect())
+            .collect();
+        let mut map = vec![[0, 13, 27, 39]; n * n];
+        let step = |v: &[u8]| v.windows(2).map(|p| p[0].abs_diff(p[1])).max().unwrap();
+        assert_eq!(step(&rows[5]), 255);
+        shade_map(&mut map, &mut rows);
+        let line: Vec<_> = map[5 * n..6 * n].iter().map(|cell| cell[0]).collect();
+        assert!(step(&line) < 100);
+        assert_eq!((line[0], line[n - 1]), (255, 0));
+        assert!(line.windows(2).all(|p| p[0] >= p[1]));
+        assert!(map.iter().all(|cell| cell[1..] == [13, 27, 39]));
+    }
+
+    #[test]
+    fn the_edge_of_a_ridges_shadow_is_as_straight_as_the_ridge() {
+        // A ridge 80 m high along z on flat ground, with the sun 20 degrees up behind it
+        // and off to one side, where no row of texels leads straight to it.
+        let n = 129;
+        let ridge = |i: usize| (80. - (i as f32 - 90.).abs() * 40.).max(0.);
+        let heights: Vec<_> = (0..n * n).map(|k| ridge(k % n)).collect();
+        let (side, up) = (0.3f32, 20f32.to_radians());
+        let sun = Vec3::new(side.cos() * up.cos(), up.sin(), side.sin() * up.cos());
+        // How far the shadow reaches from the ridge, m: whole texels and the part of one.
+        let reach = |j: usize| {
+            let row = hidden(&heights, n, 80., sun, j);
+            row[40..90]
+                .iter()
+                .map(|&s| f32::from(s) / 255.)
+                .sum::<f32>()
+                * STEP as f32
+        };
+        let (first, expected) = (reach(20), 80. / up.tan() * side.cos());
+        assert!((first - expected).abs() < 8., "{first} m, not {expected}");
+        for j in 20..80 {
+            assert!((reach(j) - first).abs() < 0.5, "row {j}: {} m", reach(j));
+        }
+        // On the sunny side there is none.
+        assert!(
+            hidden(&heights, n, 80., sun, 40)[95..]
+                .iter()
+                .all(|&s| s == 0)
+        );
+    }
+
+    #[test]
+    fn north_lake_fits_between_the_ski_area_and_the_divide() {
+        let size = firn_world::mountain(firn_world::HOME).unwrap().size as f32;
+        let basin = Vec2::new(3330., -865.);
+        assert!(shore(basin, size) < -400.);
+        let grid = Grid::new(size * 0.5);
+        for x in (0..=size as i32).step_by(12) {
+            let p = Vec2::new(x as f32, basin.y);
+            assert_eq!(lake_floor(p.with_y(0.), size, 1870.), 1870.);
+            assert!((lake_floor(p.with_y(-0.125), size, 1870.) - 1870.).abs() < 0.01);
+            // Leave room for the trees and one whole coarse cell at either shore.
+            assert!(shore(p.with_y(-300.), size) > 60.);
+            for z in (-1600..0).step_by(12) {
+                let q = p.with_y(z as f32);
+                if shore(q, size) <= 0. {
+                    assert_eq!(lake_floor(q, size, 1870.), 1598.);
+                }
+                if shore(q, size) < 32. {
+                    assert_eq!(grid.backdrop(q - size * 0.5), 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn village_bank_joins_even_a_low_floor_without_a_step() {
+        let size = 5376.;
+        for x in [2240., 2640.] {
+            let at = |south| village_bank(Vec2::new(x, size + south), size, 1598.);
+            for (end, step) in [(12., 0.125), (320., -0.125)] {
+                assert_eq!(at(end), at(end - step));
+                assert!((at(end + step) - at(end)).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn village_bank_stays_between_the_runs_and_lake_and_carries_the_trees() {
+        let size = firn_world::mountain(firn_world::HOME).unwrap().size as f32;
+        let lake = 1598.;
+        let height = |p| village_bank(p, size, lake);
+        for x in (1800..3000).step_by(4) {
+            let edge = Vec2::new(x as f32, size);
+            assert_eq!(height(edge), lake);
+            assert_eq!(height(edge + Vec2::Y * shore(edge, size)), lake);
+        }
+        for (x, z) in [(2240., 82.), (2640., 115.)] {
+            let peak = Vec2::new(x, size + z);
+            assert!(height(peak) > firn_world::VALLEY as f32 + 15.);
+            // At the middle of a coarse triangle's diagonal the surface
+            // can miss the peak. The fringe buries each trunk one metre.
+            let half = Vec2::new(12.8, -12.8);
+            let chord = (height(peak - half) + height(peak + half)) * 0.5;
+            assert!(height(peak) - chord < 1.);
+        }
+    }
+
     #[test]
     fn divide_has_a_steeper_valley_face_and_distinct_shoulders() {
         for peak in Divide::new(27).peaks {

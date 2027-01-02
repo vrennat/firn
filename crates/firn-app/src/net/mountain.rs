@@ -147,6 +147,14 @@ impl Mountain {
             .filter_map(|s| s.skier.partner.at())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn meet(&mut self, ride: &mut Ride, world: Option<u64>, stamp: u32) {
+        for seat in &mut self.visitors {
+            seat.skier
+                .meet(ride, world.filter(|_| seat.number != 0), stamp);
+        }
+    }
+
     pub(super) fn shown(&self, eye: DVec3, own: DVec3) -> Vec<Shown> {
         self.visitors
             .iter()
@@ -157,11 +165,11 @@ impl Mountain {
             .collect()
     }
 
-    pub(super) fn nearby(&self) -> impl Iterator<Item = (f64, &Snapshot)> {
+    pub(super) fn nearby(&self) -> impl Iterator<Item = (u8, (f64, &Snapshot))> {
         self.visitors
             .iter()
             .filter(|s| s.number != 0)
-            .map(|s| s.skier.partner.snapshot())
+            .map(|s| (s.number, s.skier.partner.snapshot()))
     }
 
     pub(super) fn spray(&mut self, game: &GameSession, world: u64) -> Vec<(f64, Thrown)> {
@@ -243,6 +251,15 @@ impl Net {
             })
     }
 
+    /// Count occupied seats, including our own. A skier in the menus
+    /// keeps their seat even when there is no live pose on the map.
+    pub(crate) fn public_skiers(&self) -> Option<usize> {
+        if !self.open || self.grounds.is_none() || self.trouble.is_some() {
+            return None;
+        }
+        Some(self.mountain.as_ref()?.count() + 1)
+    }
+
     pub(super) fn shared_frame(
         &mut self,
         game: &GameSession,
@@ -261,7 +278,7 @@ impl Net {
         let playback = game.ride.is_playing_back();
         let ready = game.lobby.seat.is_some()
             && game.ride.place() == firn_world::HOME
-            && game.settings.weather_index == 0
+            && game.settings.run.weather_index == 0
             && !playback;
         if ready
             && self.seen
@@ -293,7 +310,7 @@ impl Net {
         for _ in 0..BATCH * 2 {
             let Some(event) = self.link.next() else { break };
             match event {
-                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 Event::Rejoining => {
                     mountain.clear();
                     self.open = false;
@@ -376,7 +393,7 @@ impl Net {
                 } else {
                     fit(i + 1)
                 };
-                seat.skier.step(game, now, outfit)
+                seat.skier.step(game, now, outfit, self.voice.stamp())
             } else {
                 seat.skier.partner.clear();
             }
@@ -399,15 +416,15 @@ impl Net {
             None if self.open && playback => {
                 "Private playback · Choose a run to share again".into()
             }
-            None if !self.open || self.grounds.is_none() => self.alone.clone(),
-            None => match mountain.count() {
-                0 => "Online  ·  First on Alderhorn".into(),
-                n => format!("Online  ·  {} skiers on Alderhorn", n + 1),
+            None => match self.public_skiers() {
+                None => self.alone.clone(),
+                Some(1) => "Online  ·  Only you here".into(),
+                Some(n) => format!("Online  ·  {n} skiers on Alderhorn"),
             },
         };
         Company { line, at }
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32"), feature = "grpc"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

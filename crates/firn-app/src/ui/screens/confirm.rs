@@ -46,7 +46,12 @@ pub(super) fn draw_confirm(
                 body,
                 theme.text_muted(),
             );
-            let choices = [("Cancel", theme.accent()), (action, theme.accent_alert())];
+            let cancel = match (confirm, session.screen) {
+                (Confirm::LeaveGroup, Screen::Pause) => "Resume",
+                (Confirm::LeaveGroup, _) => "Stay",
+                _ => "Cancel",
+            };
+            let choices = [(cancel, theme.accent()), (action, theme.accent_alert())];
             let gap = 10.0 * scale;
             let w = (card.width() - 52.0 * scale - gap) * 0.5;
             let moved = pointer_moved(ui);
@@ -56,7 +61,7 @@ pub(super) fn draw_confirm(
                     vec2(w, 44.0 * scale),
                 );
                 let resp = ui.interact(button, ui.scope_id().with(label), egui::Sense::click());
-                let (fill, ink) = if session.confirm_choice == i {
+                let (fill, ink) = if session.menus.confirm_choice == i {
                     (accent, theme.text_dark())
                 } else {
                     (theme.well(), theme.text_primary())
@@ -70,7 +75,7 @@ pub(super) fn draw_confirm(
                     ink,
                 );
                 if moved && resp.hovered() {
-                    session.confirm_choice = i;
+                    session.menus.confirm_choice = i;
                 }
                 if resp.clicked() {
                     cmd = UiCommand::ChooseConfirm(i);
@@ -85,7 +90,7 @@ pub(super) fn draw_confirm(
                 &[
                     (PromptGlyph::Navigate, "Choose"),
                     (PromptGlyph::Confirm, "Select"),
-                    (PromptGlyph::Back, "Cancel"),
+                    (PromptGlyph::Back, cancel),
                 ],
                 scale,
             );

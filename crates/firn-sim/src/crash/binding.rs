@@ -56,7 +56,11 @@ impl Ragdoll {
         }
         // Nobody walks out of a binding in a slow slip.
         let slow = 1. - crate::math::smoothstep(2., 7., self.speed);
-        let hold = 1. + self.tune.slow_hold * slow;
+        let mut hold = 1. + self.tune.slow_hold * slow;
+        // A trunk that throws the body round tears at the skis as well.
+        if self.trunk_roll > self.tune.roll_speed {
+            hold *= self.tune.trunk_release;
+        }
         let over = |v: DVec3| {
             v.y.abs() > self.tune.twist_release * hold || v.x.abs() > self.tune.lean_release * hold
         };

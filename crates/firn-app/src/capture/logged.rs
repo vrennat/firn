@@ -9,7 +9,7 @@
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
 //! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
-//! | `NOW` | Set: with the gains of this build in place of those of the day |
+//! | `NOW` | Set: with the stock gains in place of those in the log |
 //! | `LOOK` | Who skis, as for `--capture skier` |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 //! | `HZ` | `recorded` uses the actual ticks per frame in the log for pictures or timings. With `TIMES`, a number paces frames at that rate instead |

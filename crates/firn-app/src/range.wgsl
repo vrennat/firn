@@ -12,7 +12,7 @@ struct Summit {
 fn rangeVertex(world:vec3f,n:vec3f,slope:f32)->Summit{
     var p=world-frame.eye.xyz;
     // Overlapping skirts enclose the valley even when the clipmap scrolls.
-    let r=max(abs(p.x),abs(p.z));
+    let r=rangeRadius(world.xz);
     p.y-=mix(180.,4.,smoothstep(830.,1320.,r));
     return Summit(onScreen(p),p,n,slope);
 }
@@ -31,17 +31,18 @@ fn bankColumn(h:f32)->f32{
 // silver linings in the sky so a ridge in fog fades into the deck below them.
 fn bankLight(dir:vec3f)->vec3f{
     let up=saturate(dir.y);
+    var night = vec3f(0.);
     if frame.head.w>0. {
         let haze=exp(-6.*up);
         let clear=mix(vec3f(.0009,.0028,.011),vec3f(.031,.061,.123),haze);
         let cloud=vec3f(.010,.018,.036)*(.60+.40*haze);
-        return mix(clear,cloud,frame.sun.w);
+        night = mix(clear,cloud,frame.sun.w);
     }
     let mu=saturate(dot(dir,frame.sun.xyz));
     let horizon=mix(vec3f(.58,.81,1.06),vec3f(1.18,.66,.17),rakingLight()*(.27+.73*mu*mu));
     let clear=mix(vec3f(.022,.087,.219),horizon,exp(-8.4*up));
     let cloud=overcastDeck(dir)*(1.-.13*smoothstep(.02,.26,up));
-    return mix(.84*clear,cloud,frame.sun.w);
+    return mix(mix(.84*clear,cloud,frame.sun.w),night,frame.head.w);
 }
 
 fn stormBank(p:vec3f,c:vec3f,d:f32)->vec3f{
@@ -60,7 +61,8 @@ fn stormBank(p:vec3f,c:vec3f,d:f32)->vec3f{
     let bank=saturate((bankColumn(low+rise)-bankColumn(low))/rise);
     let extinction=.00010+.00020*squall+bank*(.00024+.00036*squall)*(.55+.72*roll.x);
     let mist=bankLight(p/d)*(.90+.09*roll.x);
-    return mix(mist,c,exp(-d*extinction));
+    // Falling snow hides the far peaks as it hides the slope in front of them.
+    return mix(mist,c,exp(-d*(extinction+curtain(p))));
 }
 
 fn rangeColor(s:Summit,geom:vec3f)->vec4f{
@@ -79,13 +81,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let grade=vec3f(s.n.x,1.,s.n.z);
     let n=normalize(mix(normalize(grade),geom*sign(geom.y),.29*(1.-inside)));
     var land=terrainMap4(s.p);
-    if outside>0. && inside>0. {
-        // Extend the last shadow and sky samples across the fade. Leave
-        // trees and pistes on their own side of the boundary.
-        let at=clamp(w.xz,vec2f(.01),vec2f(frame.baked.y-.01));
-        let rim=terrainMap4(vec3f(at.x,w.y,at.y)-frame.eye.xyz);
-        land=vec4f(rim.x,land.yz,rim.w);
-    }
+    if outside>0. && inside>0. {land=rimLand(w);}
     let cloud=cloudShade(s.p);
     var sun=0.;
     var snow=vec3f(0.);
@@ -97,7 +93,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
         let elevation=key.y/max(.05,length(key.xz));
         sun=(1.-smoothstep(elevation-.12,elevation+.13,s.horizon))*cloud;
         let diffuse=saturate(dot(n,key)*1.13);
-        let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y-.30*max(0.,sheltered));
+        let bounce=mix(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w)*(.70+.49*n.y-.30*max(0.,sheltered));
         snow=bounce+vec3f(1.03,1.,.97)*sun*(.09+.91*diffuse)*frame.direct.rgb;
     }
     if inside>0. {
@@ -107,7 +103,11 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
         sun=mix(sun,ray,inside);
         snow=mix(snow,(sky+light)*vec3f(.89,.972,1.),inside);
     }
-    let c=alpineFace(w,n,sun,snow,1.,.045-.18*sheltered,dpdx(s.p),dpdy(s.p));
+    // Where the ground near the skier takes over, both have to agree on what is
+    // rock, or snow appears there at once. Further off more and more rock shows.
+    let afar=smoothstep(1400.,2700.,rangeRadius(w.xz));
+    let rock=mix(steep(n.y),1.,afar);
+    let c=alpineFace(w,n,sun,snow,rock,afar*(.045-.18*sheltered),dpdx(s.p),dpdy(s.p));
     // Fog and snow form banks over the outer divide. Blend out the
     // skier's local visibility as the ray enters that part of the range.
     var bank=0.;
@@ -135,6 +135,8 @@ struct Crown {
     // coverage mask even when the camera and the tree are still.
     @location(1) branch:vec3f,
     @location(2) fades:vec3f,
+    // The light of the air in front of it, which its needles do not break up.
+    @location(3) air:vec3f,
 }
 @vertex fn crown(@location(0) tree:vec4f,@builtin(vertex_index) vertex:u32)->Crown {
     let i=vertex%3u;
@@ -145,7 +147,7 @@ struct Crown {
     let pixels=h*scale*.5*frame.viewport.y/max(d,1.);
     let near=saturate((850.-d)/100.);
     let far=(1.-smoothstep(2650.,3650.,d))*smoothstep(1.4,5.,pixels);
-    if near>=.999 || far<=0. {return Crown(vec4f(2.,2.,2.,1.),vec3f(0.),vec3f(0.),vec3f(0.));}
+    if near>=.999 || far<=0. {return Crown(vec4f(2.,2.,2.,1.),vec3f(0.),vec3f(0.),vec3f(0.),vec3f(0.));}
 
     // Upright even on a steep slope. Sink the foot into the coarse ground
     // and follow the 4 m drop to rangeVertex at the outer clip ring.
@@ -158,7 +160,7 @@ struct Crown {
     let pt=p+h*(across*side*wide+vec3f(0.,y,0.))-vec3f(0.,4.*smoothstep(1270.,1660.,r),0.);
     // One fixed lighting sample at the root. Even a two-pixel crown
     // follows the hill into shade and takes the colour of the time of day.
-    let uv=saturate(tree.xz*frame.baked.zw);
+    let uv=saturate(tree.xz*frame.baked.zz);
     let cell=vec2i(round(uv*vec2f(textureDimensions(horizon)-1u)));
     let land=textureLoad(horizon,cell,0);
     let sky=frame.ambient.rgb*skyPast(land)*(.72+.42*y);
@@ -168,10 +170,12 @@ struct Crown {
     let sun=frame.sun.xyz;
     let rim=side*dot(across,sun);
     let facing=saturate(.24+.59*rim-.36*dot(p/d,sun)+.35*y*sun.y);
-    let needles=mix(vec3f(.019,.045,.044),vec3f(.048,.104,.075),seed);
-    let snow=(.045+.18*seed)*(.4+.59*y);
+    let needles=mix(vec3f(.017,.043,.038),vec3f(.037,.083,.057),seed);
+    // At a few pixels across only the windward edge of the crown reads.
+    let wind=dot(-frame.look.yz,side*across.xz-.54*p.xz/d);
+    let snow=(.094+.115*seed)*(.54+.46*y)+(.12+.13*seed)*smoothstep(3.,10.,wind);
     let col=needles*(1.42*sky+direct*facing)+snow*(sky+direct*saturate(sun.y+.31*rim));
-    return Crown(onScreen(pt),farAir(p,col),vec3f(side,y,seed),vec3f(near,far,smoothstep(7.,24.,pixels)));
+    return Crown(onScreen(pt),farAir(p,col),vec3f(side,y,seed),vec3f(near,far,smoothstep(7.,24.,pixels)),farAir(p,vec3f(0.)));
 }
 struct Needles {
     @location(0) colour:vec4f,
@@ -194,5 +198,6 @@ struct Needles {
     let prefix=array<u32,5>(0u,4u,5u,13u,15u);
     let ends=vec2u(floor(4.*vec2f(v.fades.x,mix(v.fades.x,1.,opacity*v.fades.y))+ign(floor(v.pos.xy))));
     let mask=prefix[min(ends.x,4u)]^prefix[min(ends.y,4u)];
-    return Needles(vec4f(v.shade*(1.+(.16*tuft+.31*(sprays.y-.5))*detail),1.),mask);
+    let uneven=(.16*tuft+.31*(sprays.y-.5))*detail;
+    return Needles(vec4f(v.shade+(v.shade-v.air)*uneven,1.),mask);
 }

@@ -25,7 +25,6 @@ enum Location {
     },
     // Both players decode the same verified bytes. Eviction, a read-only
     // cache, or a later disk edit cannot change the title selection.
-    #[cfg(any(feature = "grpc", test))]
     Recording(std::sync::Arc<Vec<u8>>),
 }
 
@@ -81,7 +80,6 @@ impl Source {
 }
 
 impl Choice {
-    #[cfg(any(feature = "grpc", test))]
     pub(super) fn recording(credit: Credit, bytes: std::sync::Arc<Vec<u8>>) -> Self {
         Self {
             credit,
@@ -93,7 +91,6 @@ impl Choice {
         cancel.check()?;
         let directory = match &self.location {
             Location::Pair { directory, .. } => directory,
-            #[cfg(any(feature = "grpc", test))]
             Location::Recording(bytes) => return decode::mp3(bytes, cancel),
         };
         let mut source = discover(directory)

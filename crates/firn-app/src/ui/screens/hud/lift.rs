@@ -11,11 +11,20 @@ pub(super) fn draw(
     s: f32,
     drop: usize,
 ) -> UiCommand {
-    if !game.settings.button_hints {
+    if !game.settings.ui.button_hints {
         return UiCommand::None;
     }
     let name = &game.mapped_place().lines[drop].0;
-    let label = format!("Gondola to {name}");
+    let park = game
+        .ride
+        .hill
+        .world()
+        .is_some_and(|w| w.mountain().drops.get(drop).is_some_and(|d| d.freestyle));
+    let label = if park {
+        format!("Chairlift to {name}")
+    } else {
+        format!("Gondola to {name}")
+    };
     let items = [
         (PromptGlyph::Gondola, label.as_str(), UiCommand::Gondola),
         (PromptGlyph::MountainMap, "Map", UiCommand::EnterMountainMap),

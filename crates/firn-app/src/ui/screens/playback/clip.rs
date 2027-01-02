@@ -1,17 +1,53 @@
 //! Saving a clip: the button, the wait and the result. Native only.
 use super::*;
-use crate::{
-    game::playback::{ClipState, HIGHLIGHT_SECONDS},
-    ui::prompts::paint_badge,
-};
+use crate::{game::playback::ClipState, ui::prompts::paint_badge};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+pub(super) enum Highlight {
+    Run,
+    Jump,
+    Mark,
+    Trim(f64),
+}
+
+impl Highlight {
+    pub(super) fn for_session(session: &GameSession) -> Self {
+        use crate::game::playback::Trim;
+        match session.replay.playback.trim {
+            Trim::From(_) => Self::Mark,
+            Trim::Selected { start, end } => Self::Trim(end - start),
+            Trim::Off if session.jump_clip().is_some() => Self::Jump,
+            Trim::Off => Self::Run,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Run => "Save run",
+            Self::Jump => "Save jump",
+            Self::Mark => "Mark end",
+            Self::Trim(_) => "Save trim",
+        }
+    }
+
+    fn span(self, short: bool) -> String {
+        match self {
+            Self::Mark => "Scrub to end".into(),
+            Self::Trim(seconds) => format!("{seconds:.2} s at 1×"),
+            Self::Jump if short => "Jump at 1×".into(),
+            Self::Jump => "Takeoff to landing at 1×".into(),
+            Self::Run => "At replay speed".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 enum Save {
-    Highlight,
+    Highlight(Highlight),
     Full,
 }
 
-/// The key and label share a click target. The shorter clip is the primary action.
+/// The key and label share a click target. The current run or marked section is the primary action.
 fn button(
     ui: &Ui,
     theme: &UiTheme,
@@ -23,10 +59,10 @@ fn button(
     let s = at.s;
     let p = ui.painter();
     let (id, text, glyph, ink) = match save {
-        Save::Highlight => (
+        Save::Highlight(kind) => (
             "save_clip",
-            "Save clip",
-            PromptGlyph::MapStart,
+            kind.label(),
+            PromptGlyph::ActionG,
             theme.text_dark(),
         ),
         Save::Full => (
@@ -51,8 +87,8 @@ fn button(
         .interact(target, ui.scope_id().with(id), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = match (save, response.hovered()) {
-        (Save::Highlight, true) => theme.text_primary(),
-        (Save::Highlight, false) => theme.accent(),
+        (Save::Highlight(_), true) => theme.text_primary(),
+        (Save::Highlight(_), false) => theme.accent(),
         (Save::Full, true) => theme.outline(),
         (Save::Full, false) => theme.panel_solid(),
     };
@@ -76,6 +112,8 @@ pub(super) fn save_button(
     at: &Layout,
     device: InputDevice,
     pad: PadStyle,
+    kind: Highlight,
+    file: &str,
 ) -> (f32, bool) {
     let s = at.s;
     let p = ui.painter();
@@ -85,37 +123,43 @@ pub(super) fn save_button(
         at,
         (device, pad),
         pos2(at.header.right(), at.header.center().y + s),
-        Save::Highlight,
+        Save::Highlight(kind),
     );
     let right = target.left() - 10. * s;
     let description = p.text(
         pos2(right, at.header_y()),
         Align2::RIGHT_CENTER,
-        format!("Up to {HIGHLIGHT_SECONDS} s centered on this frame"),
+        kind.span(false),
         FontId::proportional(14. * s),
         theme.text_primary(),
     );
     let destination = p.text(
         pos2(right, at.header_y() + 18. * s),
         Align2::RIGHT_CENTER,
-        "Silent MP4   ·   Pictures/Firn",
+        file,
         FontId::proportional(13. * s),
         theme.text_muted(),
     );
     (description.left().min(destination.left()), clicked)
 }
 
-/// The replay gets a second save action only when it exceeds a highlight.
+/// Offer the full replay at 1× when it differs from the primary action.
 pub(super) fn save_buttons(
     ui: &Ui,
     theme: &UiTheme,
     at: &Layout,
     device: InputDevice,
-    pad: PadStyle,
-    full_duration: Option<f64>,
+    session: &GameSession,
 ) -> (f32, bool, bool) {
-    let Some(duration) = full_duration else {
-        let (left, clicked) = save_button(ui, theme, at, device, pad);
+    let kind = Highlight::for_session(session);
+    let pad = session.pad_style();
+    let file = if session.friend_status().is_some() {
+        "MP4   ·   Your skier only"
+    } else {
+        "MP4   ·   Pictures/Firn"
+    };
+    let Some(duration) = session.full_replay_duration() else {
+        let (left, clicked) = save_button(ui, theme, at, device, pad, kind, file);
         return (left, clicked, false);
     };
     let s = at.s;
@@ -127,7 +171,7 @@ pub(super) fn save_buttons(
         at,
         input,
         pos2(at.header.right(), y),
-        Save::Highlight,
+        Save::Highlight(kind),
     );
     let (full, save_full) = button(
         ui,
@@ -141,9 +185,9 @@ pub(super) fn save_buttons(
     let below = y + 18. * s;
     let end = full.left() - 10. * s;
     for (right, label) in [
-        (highlight.right(), format!("Up to {HIGHLIGHT_SECONDS} s")),
+        (highlight.right(), kind.span(true)),
         (full.right(), format!("{duration:.1} s at 1×")),
-        (end, "Silent MP4   ·   Pictures/Firn".into()),
+        (end, file.into()),
     ] {
         p.text(
             pos2(right, below),
@@ -166,14 +210,17 @@ pub(super) fn draw_export(
     at: &Layout,
 ) -> UiCommand {
     let s = at.s;
-    let (label, progress) = match &session.playback.clip {
+    let (label, progress) = match &session.replay.playback.clip {
         ClipState::Saving(p) if p.is_finite() => ("Saving clip", Some(p.clamp(0., 1.))),
         ClipState::Saving(_) => ("Saving clip", None),
         ClipState::Cancel => ("Cancelling", None),
         _ => ("Preparing clip", None),
     };
-    let cancel = [(PromptGlyph::Back, "Cancel", UiCommand::ReplayCancelClip)];
-    let row = ActionRow::new(ctx, theme, device, session.pad_style(), &cancel, s);
+    let actions = [
+        (PromptGlyph::Feedback, "Note", UiCommand::ReplayNote),
+        (PromptGlyph::Back, "Cancel", UiCommand::ReplayCancelClip),
+    ];
+    let row = ActionRow::new(ctx, theme, device, session.pad_style(), &actions, s);
     egui::Area::new(egui::Id::unique("replay_transport"))
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -206,7 +253,7 @@ pub(super) fn draw_export(
                     Rect::from_min_size(track.min, vec2(track.width() * done, track.height()));
                 p.rect_filled(bar, 2.5 * s, theme.accent());
             }
-            if session.playback.clip == ClipState::Cancel {
+            if session.replay.playback.clip == ClipState::Cancel {
                 return UiCommand::None;
             }
             let area = Rect::from_min_max(
@@ -227,8 +274,8 @@ pub(super) fn draw_notice(
     at: &Layout,
     seeking: bool,
 ) -> bool {
-    let reduced = session.settings.reduced_motion;
-    let Some((text, failed, opacity)) = session.playback.notice(reduced) else {
+    let reduced = session.settings.ui.reduced_motion;
+    let Some((text, failed, opacity)) = session.replay.playback.notice(reduced) else {
         return false;
     };
     let s = at.s;

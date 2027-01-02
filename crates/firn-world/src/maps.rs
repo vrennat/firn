@@ -3,16 +3,11 @@ use crate::{
     generate::{CLEAR, noise},
 };
 use firn_sim::{
-    math::{Pcg32, TAU, atan, atan2, cos, hypot, lerp, sin, smoothstep},
+    math::{Pcg32, TAU, atan, atan2, cos, hypot, sin, smoothstep},
     terrain::{Obstacle, ObstacleKind},
 };
 use glam::DVec3;
 
-/// Posts of the horizon map along each side of a square of `size` metres.
-pub(crate) fn horizon_posts(size: usize) -> usize {
-    size / 8 + 1
-}
-pub(crate) type Horizon = [u8; 16];
 /// 4 m grid. Radians, compass bearings from north, positive Laplacian
 /// for hollows. Exposure starts at north.
 #[derive(Default, Clone, Copy)]
@@ -23,40 +18,6 @@ pub struct Land {
     pub exposure: [i8; 8],
     pub tree_density: f32,
     pub rock: f32,
-}
-pub(crate) fn skyline(side: &Mountainside) -> Vec<Horizon> {
-    let (n, h) = (side.n(), horizon_posts(side.mountain.size));
-    // Just past the far corner.
-    let reach = side.mountain.size as f64 * 4540. / 3200.;
-    let rays: [Vec<_>; 16] = std::array::from_fn(|i| {
-        let a = i as f64 * TAU / 16.;
-        let mut ray = vec![];
-        let mut d = 4.;
-        while d < reach {
-            let x = (d * sin(a) * 0.5).round() as i32;
-            let z = (-d * cos(a) * 0.5).round() as i32;
-            ray.push((x, z, 0.5 / ((x * x + z * z) as f32).sqrt()));
-            d += 2. + 0.105 * d;
-        }
-        ray
-    });
-    let mut horizon = vec![[0; 16]; h * h];
-    for (k, node) in horizon.iter_mut().enumerate() {
-        let (i, j) = ((k % h * 4) as i32, (k / h * 4) as i32);
-        let y = side.ground[j as usize * n + i as usize];
-        for (b, r) in rays.iter().enumerate() {
-            let mut slope = 0f32;
-            for &(dx, dz, inv) in r {
-                let (x, z) = ((i + dx) as usize, (j + dz) as usize);
-                if x >= n || z >= n {
-                    break;
-                }
-                slope = slope.max((side.ground[z * n + x] - y) * inv);
-            }
-            node[b] = (atan(slope as f64) * 1020. / TAU).round() as u8;
-        }
-    }
-    horizon
 }
 pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
     let (n, m) = (side.n(), side.m());
@@ -108,6 +69,10 @@ pub(crate) fn derive(side: &Mountainside) -> Vec<Land> {
             rock: smoothstep(BARE.0, BARE.1, slope.to_degrees()) as f32,
         })
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if side.mountain.id == crate::horseshoe::ID {
+        crate::horseshoe::groves(side, &mut land);
+    }
     land
 }
 
@@ -126,8 +91,7 @@ pub(crate) struct Placement {
     bins: Vec<Vec<(ObstacleKind, usize)>>,
 }
 /// Slopes from which snow no longer covers the ground, and where none holds, degrees.
-/// Playtest, 2026-12-24: "too much rocky and bare mountain surface". `steep` in
-/// `light.wgsl` draws rock where hardly any snow is left.
+/// `steep` in `light.wgsl` draws rock where hardly any snow is left.
 const BARE: (f64, f64) = (55., 66.);
 
 /// Where a loose rock still lies, as a slope in radians: 43 degrees.
@@ -191,7 +155,7 @@ impl Placement {
             let position = DVec3::new(x, y + if tree { 0. } else { 0.42 * radius }, z);
             let variant = rng.next_u32();
             // Only now, so that one tree less leaves all others where they are.
-            if world.rails.need(x, z, radius) {
+            if world.rails.need(x, z, radius) || world.lakes.exit_lane(x, z, radius) {
                 continue;
             }
             p.bins[cell(z, side) * side + cell(x, side)].push((kind, list.len()));
@@ -223,27 +187,5 @@ impl Placement {
                 }
             }
         }
-    }
-}
-impl World {
-    /// Approximate terrain horizon above horizontal, radians. Solar azimuth
-    /// is a clockwise compass bearing in radians. Bilinear in space and
-    /// periodic linear interpolation between 16 rays at 8 m posts.
-    pub fn horizon(&self, x: f64, z: f64, azimuth: f64) -> f32 {
-        let q = azimuth.rem_euclid(TAU) * 16. / TAU;
-        let b = q as usize % 16;
-        let mut sum = 0.;
-        for (k, w) in crate::weights(x, z, 8., horizon_posts(self.mountain().size)) {
-            let h = self.horizon[k];
-            sum += w * lerp(h[b] as f64, h[(b + 1) % 16] as f64, q.fract());
-        }
-        (sum * TAU / 1020.) as f32
-    }
-    pub fn sun_visibility(&self, x: f64, z: f64, azimuth: f64, elevation: f64) -> f32 {
-        smoothstep(
-            -0.009,
-            0.009,
-            elevation - self.horizon(x, z, azimuth) as f64,
-        ) as f32
     }
 }

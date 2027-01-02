@@ -191,14 +191,14 @@ impl Map {
         let rel = (mid - self.centre()).as_vec2();
         let axis = Vec2::from(band.path);
         let width = band.half_width.max(0.009);
-        if rel.abs().max_element() > side * 0.5 + axis.length() * 0.5 + width + 0.4 {
+        if rel.abs().max_element() > side * 0.5 + axis.length() * 0.5 + width + 0.7 {
             return;
         }
         let normal = Vec2::new(axis.y, -axis.x).try_normalize();
         let normal = normal.unwrap_or(Vec2::X);
         let uv = (mid / f64::from(side)).as_vec2();
         let uv = uv - uv.floor();
-        let span = (axis.length() * 0.5 + width + 0.35) / side;
+        let span = (axis.length() * 0.5 + width + 0.65) / side;
         let offsets = |u: f32| {
             if u < span {
                 1.

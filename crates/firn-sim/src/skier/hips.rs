@@ -22,13 +22,7 @@ pub struct HipTuning {
 
 impl Default for HipTuning {
     fn default() -> Self {
-        // Every run logged on 24 December stays within -17 to 26 and -37 to 78
-        // degrees for 99.9 % of the time on the snow.
-        Self {
-            side: [-0.5, 0.75],
-            fore: [-0.85, 1.75],
-            stop: [900.0, 60.0],
-        }
+        super::SkierTuning::default().hips
     }
 }
 

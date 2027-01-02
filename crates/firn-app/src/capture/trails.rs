@@ -46,7 +46,7 @@ pub(super) fn run(
     let runs = env("RUNS", 5.) as usize;
     let seconds = env("SECONDS", 40.);
     let preset = &presets()[env("WEATHER", 0.) as usize];
-    let world = load_or_build(&firn_world::mountains()[0], preset, &Default::default())?;
+    let world = load_or_build(firn_world::home(), preset, &Default::default())?;
     let drop = &world.drop_points()[env("DROP", 3.) as usize];
     let (x, z) = (env("X", drop.position.x), env("Z", drop.position.z));
     let start = Spawn {

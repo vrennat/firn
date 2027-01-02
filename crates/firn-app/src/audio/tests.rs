@@ -15,6 +15,33 @@ use crate::audio::synth::{DEFAULT_SAMPLE_RATE, Synth};
 
 const SR: f32 = DEFAULT_SAMPLE_RATE;
 
+#[test]
+fn a_bounce_fades_the_slide_without_a_speed_change() {
+    let config = AudioConfig::default();
+    let mut mountain = super::voices::Mountain::new(SR, &config);
+    let mut s = SoundState {
+        crashed: true,
+        speed: 33.,
+        ..Default::default()
+    };
+    let mut power = |contact| {
+        s.listener.body_contact = contact;
+        s.listener.body_hardness = 0.8;
+        let heard = StateTripleBuffer::new(s).fetch(&mut 1).unwrap();
+        assert_eq!(heard.listener, s.listener);
+        mountain.update(&heard, &config);
+        // Let the gain ramps settle, then sample the last 50 ms.
+        (0..24000)
+            .map(|_| mountain.slide().powi(2))
+            .skip(21600)
+            .sum::<f32>()
+    };
+    assert_eq!(power(0.), 0.);
+    let rubbing = power(1.);
+    assert!(rubbing > 0.);
+    assert!(power(0.) < rubbing * 0.0001);
+}
+
 /// Computes power spectrum via direct DFT over `mono` (power-of-two FFT for speed).
 fn radix2_fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
@@ -111,6 +138,7 @@ fn make_carve_state(
             wind: 0.0,
             ambience: 0.0,
             ui: 1.0,
+            spatial: false,
             paused: false,
         },
     }
@@ -236,6 +264,7 @@ fn random_parameters_no_nan_denormal_or_clip() {
                 ambience: rng.range(0.5, 1.4) as f32,
                 ui: 1.0,
                 paused: rng.unit() < 0.03,
+                spatial: false,
             },
         };
         if block % 500 == 123 {
@@ -325,7 +354,13 @@ fn a_groove_sounds_on_the_side_of_the_ski_even_when_riding_switch() {
             let mut data = vec![0.; 14400];
             synth.render(&mut data);
             let hit = SimEvent::TrackCatch { ski, strength: 0.9 };
-            let event = SoundEvent::from_sim_event(&hit, &Snapshot::default(), 0.).unwrap();
+            let event = SoundEvent::from_sim_event(
+                &hit,
+                &Snapshot::default(),
+                0.,
+                &firn_sim::test_hill::TestHill::default(),
+            )
+            .unwrap();
             assert!(ring.push(event));
             assert_eq!(
                 ring.pop(),
@@ -405,7 +440,13 @@ fn each_heel_clicks_on_its_own_side() {
     let snap = Snapshot::default();
     let ring = EventRing::new();
     for ski in 0..2 {
-        let event = SoundEvent::from_sim_event(&SimEvent::BindingLatch { ski }, &snap, 0.).unwrap();
+        let event = SoundEvent::from_sim_event(
+            &SimEvent::BindingLatch { ski },
+            &snap,
+            0.,
+            &firn_sim::test_hill::TestHill::default(),
+        )
+        .unwrap();
         assert!(ring.push(event));
         let event = ring.pop().unwrap();
         assert_eq!(event, SoundEvent::BindingLatch { ski: ski as u8 });
@@ -428,7 +469,12 @@ fn each_heel_clicks_on_its_own_side() {
         assert!(rms_range(&audio, 5760, 7200) < 0.001, "heel {ski} rang on");
     }
     assert_eq!(
-        SoundEvent::from_sim_event(&SimEvent::BackUp, &snap, 0.),
+        SoundEvent::from_sim_event(
+            &SimEvent::BackUp,
+            &snap,
+            0.,
+            &firn_sim::test_hill::TestHill::default()
+        ),
         None
     );
 }
@@ -489,6 +535,77 @@ fn collision_glance_ticks_but_only_a_square_hit_excites_the_trunk() {
     assert!(attack(&trunk) > 3. * attack(&tick));
     assert!(attack(&rock) > 0.02 && ring(&trunk) > 1.6 * ring(&rock));
     assert!(ring(&trunk) > 1.15 * ring(&chase));
+}
+
+#[test]
+fn collision_after_release_uses_the_ground_under_the_skier() {
+    use firn_sim::glam::DVec3;
+    use firn_sim::snapshot::{SimEvent, Snapshot};
+    use firn_sim::snow::{SnowPreset, SurfaceDesc};
+    use firn_sim::test_hill::Plane;
+
+    let mut s = Snapshot::default();
+    for ski in &mut s.skis {
+        ski.attached = false;
+        ski.hardness = 1.;
+        ski.pose.p.z = 350.;
+    }
+    let mut hill = Plane::preset(30., SnowPreset::ColdPowder);
+    let hit = SimEvent::BodyImpact {
+        position: DVec3::new(0.5, 0., 0.),
+        speed: 5.4,
+    };
+    let impact = |hill: &Plane| SoundEvent::from_sim_event(&hit, &s, 0., hill).unwrap();
+    assert!(matches!(impact(&hill), SoundEvent::BodyImpact { softness, .. } if softness > 0.5));
+    hill.profile.surface = SurfaceDesc::of(SurfaceKind::Rock);
+    hill.profile.surface.depth = 0.;
+    let stone = impact(&hill);
+    assert!(matches!(stone, SoundEvent::BodyOnRock { speed, pan } if speed == 5.4 && pan < 0.));
+    let ring = EventRing::new();
+    assert!(ring.push(stone));
+    assert_eq!(ring.pop(), Some(stone));
+    hill.profile.surface.depth = 0.11;
+    assert!(matches!(impact(&hill), SoundEvent::BodyImpact { .. }));
+}
+
+#[test]
+fn collision_on_rock_has_a_short_attack_and_leaves_headroom() {
+    let rock = |speed| SoundEvent::BodyOnRock { speed, pan: 0.15 };
+    let slow = collision(0., &[(0, rock(3.))]);
+    let hard = collision(0., &[(0, rock(10.))]);
+    let attack = |s: &[f32]| collision_rms(s, 0, 35);
+    assert!(attack(&slow) > 0.01);
+    assert!(
+        attack(&hard) > 1.4 * attack(&slow),
+        "{} vs {}",
+        attack(&hard),
+        attack(&slow)
+    );
+    assert!(collision_rms(&hard, 220, 280) < 0.001);
+    let series = collision(
+        1.,
+        &[
+            (0, rock(8.)),
+            (33, rock(10.)),
+            (90, rock(12.)),
+            (180, rock(12.)),
+        ],
+    );
+    let peak = series.iter().map(|s| s.abs()).fold(0., f32::max);
+    assert!(peak < 0.95, "rock peak {peak}");
+}
+
+#[test]
+fn collision_hears_the_heavier_blow_before_the_repeat_limit() {
+    let rock = |speed| SoundEvent::BodyOnRock { speed, pan: -0.13 };
+    let first = collision(0., &[(0, rock(3.))]);
+    let double = collision(0., &[(0, rock(3.)), (27, rock(5.4))]);
+    let echo = collision(0., &[(0, rock(3.)), (27, rock(3.))]);
+    assert_eq!(first, echo);
+    let at = 27 * 2 * FRAMES_PER_MS;
+    assert_eq!(first[..at], double[..at]);
+    let difference: Vec<_> = first.iter().zip(double).map(|(l, r)| l - r).collect();
+    assert!(collision_rms(&difference, 27, 62) > 0.01);
 }
 
 #[test]
@@ -661,6 +778,7 @@ fn loudest_tone(config: AudioConfig, surface: SurfaceKind, speed: f32) -> (f32, 
             wind: 1.0,
             ambience: 0.0,
             ui: 1.0,
+            spatial: false,
             paused: false,
         },
     });
@@ -929,4 +1047,103 @@ fn a_gust_in_the_trees_is_heard_on_its_side() {
     assert_eq!(ears([0.; 2]), [0.; 2]);
     let [left, right] = ears([1., 0.]);
     assert!(left > 2. * right, "{left} {right}");
+}
+
+#[test]
+fn skating_breaks_the_crust_more_quietly_than_a_fast_descent() {
+    // Keep the load pulse identical. Silence the continuous voices to
+    // isolate the shovel attack before its echo arrives.
+    let attack = |speed| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut state = SoundState::default();
+        state.volumes.wind = 0.;
+        state.volumes.ambience = 0.;
+        state.skis[0].speed = speed;
+        synth.set_state(state);
+        synth.push_event(SoundEvent::CrustBreak { ski: 0, load: 800. });
+        let mut out = [0.; 4096];
+        synth.render(&mut out);
+        rms_range(&out, 0, out.len() / 2)
+    };
+    let fast = attack(30.);
+    let push = attack(8.);
+    assert!(push > 0. && push < fast * 0.6, "push {push}, fast {fast}");
+    assert_eq!(fast, attack(64.));
+}
+
+#[test]
+fn a_fall_into_the_lake_splashes_goes_dull_and_drips_on_the_shore() {
+    let state = SoundState {
+        speed: 0.,
+        ..Default::default()
+    };
+    // Seconds of sound, with the skier set on the shore after 2.5 of them.
+    let fall = |speed: Option<[f32; 4]>| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        synth.set_state(state);
+        let mut audio = vec![0.; 2 * 9 * SR as usize];
+        let (lake, shore) = audio.split_at_mut(2 * 2500 * FRAMES_PER_MS);
+        if let Some([along, down, depth, flat]) = speed {
+            assert!(synth.push_event(SoundEvent::Splash {
+                along,
+                down,
+                depth,
+                flat,
+                pan: 0.
+            }));
+        }
+        synth.render(lake);
+        assert!(synth.push_event(SoundEvent::Ashore));
+        synth.render(shore);
+        assert!(audio.iter().all(|x| x.is_finite() && x.abs() < 0.9));
+        audio
+    };
+    let [dry, slow, fast, flat, steep, shallow] = [
+        None,
+        Some([2.7, 1.2, 1., 0.4]),
+        Some([23., 9., 4., 0.4]),
+        Some([11., 11., 4., 1.]),
+        Some([11., 11., 4., 0.]),
+        Some([11., 11., 0.15, 0.]),
+    ]
+    .map(fall);
+    let heard = |a: &[f32], from, to| {
+        let own: Vec<_> = a.iter().zip(&dry).map(|(a, d)| a - d).collect();
+        collision_rms(&own, from, to)
+    };
+    println!(
+        "ms from..to, slow, fast: {:?}",
+        [
+            (0, 120),
+            (120, 400),
+            (400, 1100),
+            (1150, 1500),
+            (1500, 2500),
+            (2500, 4500),
+            (4500, 7500),
+            (8000, 9000)
+        ]
+        .map(|(a, b)| (a, b, heard(&slow, a, b), heard(&fast, a, b)))
+    );
+    assert!(heard(&fast, 0, 120) > 2. * heard(&slow, 0, 120));
+    assert!(heard(&slow, 0, 120) > 0.01);
+    // Less treble below the surface than as the head comes up again.
+    let treble = |a: &[f32], from: usize, to: usize| {
+        let part = &a[2 * from * FRAMES_PER_MS..2 * to * FRAMES_PER_MS];
+        let edges: f32 = part.windows(3).map(|w| (w[2] - w[0]).powi(2)).sum();
+        let all: f32 = part.iter().map(|x| x * x).sum();
+        edges / all.max(1e-9)
+    };
+    println!(
+        "ms treble {:?}",
+        [(0, 40), (40, 120), (650, 1150), (1350, 1500)].map(|(a, b)| treble(&fast, a, b))
+    );
+    assert!(3. * treble(&fast, 650, 1150) < treble(&fast, 1350, 1500));
+    // The water goes on after the slap. Feet first there is less of that slap and
+    // more of the thump, but not in the shallows.
+    assert!(heard(&fast, 120, 400) > 0.5 * heard(&fast, 0, 120));
+    assert!(heard(&flat, 0, 30) > 1.2 * heard(&steep, 0, 30));
+    assert!(heard(&steep, 150, 300) > heard(&shallow, 150, 300));
+    assert!(heard(&slow, 2600, 4500) > 0.001, "drips");
+    assert!(heard(&fast, 8000, 9000) < 1e-5, "dry again");
 }

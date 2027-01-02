@@ -38,7 +38,8 @@ impl Section {
             Self::Face => &[
                 Tab::Sculpt(FacePage::Shape),
                 Tab::Sculpt(FacePage::Eyes),
-                Tab::Sculpt(FacePage::NoseLips),
+                Tab::Sculpt(FacePage::Nose),
+                Tab::Sculpt(FacePage::Mouth),
                 Tab::Sculpt(FacePage::Skin),
                 Tab::FacialHair,
             ],

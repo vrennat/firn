@@ -1,13 +1,12 @@
 //! Lets robots race on every course and tells how it went:
 //! `cargo run --release -p firn-world --example course`.
 //! First a player with full stick who reacts late, then robots with a steady hand.
-//! `PLACE=alderhorn` or `PLACE=file` reads another place, `COURSE=1` races on one course only,
-//! `WEATHER=2` takes the snow of another weather and `SKI=powder` other skis.
+//! `COURSE=1` races on one course only, `WEATHER=2` takes the snow of another weather and `SKI=powder` other skis.
 //! `RUNS=20` sets how often the player skis it, `ROOM=1.4` how much room they leave
 //! beside a pole, and `ROBOTS=0` leaves the robots out. `GATES=1` prints every gate
 //! and `THREADS=2` keeps to two cores.
 
-use std::sync::Arc;
+mod place;
 
 use firn_sim::ski::SkiPreset;
 use firn_sim::snow::SnowTuning;
@@ -15,8 +14,7 @@ use firn_sim::terrain::Terrain;
 use firn_world::course::Course;
 use firn_world::course::player::Player;
 use firn_world::course::racer::{Racer, Told};
-use firn_world::park::trial::share;
-use firn_world::{Mountain, World, mountain};
+use firn_world::{World, share};
 
 /// Ten runs of one good skier who pushes all the way. The line wanders by up to
 /// 0.35 m, each time in other places.
@@ -101,18 +99,8 @@ fn players(world: &World, course: &Course, ski: SkiPreset, runs: u64) {
 }
 
 fn main() {
-    let place = match set::<String>("PLACE") {
-        Some(file) => {
-            if let Some(place) = mountain(&file) {
-                place.clone()
-            } else {
-                let text = std::fs::read_to_string(&file).expect("a place file");
-                Arc::new(Mountain::parse("clatter", &text, &[]).expect("a place"))
-            }
-        }
-        None => mountain("clatter").expect("a race hill").clone(),
-    };
-    let mut world = World::build(&place).expect("a world");
+    let place = place::home();
+    let mut world = World::build(place).expect("a world");
     if let Some(n) = set::<usize>("WEATHER") {
         let weather = &firn_sim::weather::presets()[n];
         println!("Weather: {}", weather.name);

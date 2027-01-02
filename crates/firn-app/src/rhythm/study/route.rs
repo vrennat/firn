@@ -13,13 +13,15 @@ impl Route {
     pub fn input(&mut self, s: &Snapshot, t: f64, drop: Spawn) -> InputFrame {
         let z = s.com.z - drop.z;
         let input = |turn, forward, buttons| {
-            let brake = if (370. ..410.).contains(&z) { 1. } else { 0. };
+            // Slow down for the last jump, or the landing is too hard to ride out.
+            let brake = if (362. ..418.).contains(&z) { 1. } else { 0. };
             InputFrame::from_axes(turn, forward, 0.15, brake, buttons)
         };
         let free = Buttons::default();
         if s.grind.on {
             let start = self.rail_start.get_or_insert(t);
-            let turn = if t - *start < 0.37 { 0.99 } else { 0. };
+            // Release in time to check the turn across the deck before the pop.
+            let turn = if t - *start < 0.21 { 0.99 } else { 0. };
             let remaining = (s.grind.end.z - s.grind.at.z) / s.grind.speed;
             let flick = if remaining > 0.18 { -1. } else { 1. };
             return input(turn, 0., free).with_body(flick, 0.);

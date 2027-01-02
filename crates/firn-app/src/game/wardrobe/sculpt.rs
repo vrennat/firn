@@ -13,19 +13,21 @@ use glam::{DVec3, Vec3};
 pub enum FacePage {
     Shape,
     Eyes,
-    NoseLips,
+    Nose,
+    Mouth,
     Skin,
 }
 
 impl FacePage {
     #[cfg(not(target_arch = "wasm32"))]
-    pub const ALL: [Self; 4] = [Self::Shape, Self::Eyes, Self::NoseLips, Self::Skin];
+    pub const ALL: [Self; 5] = [Self::Shape, Self::Eyes, Self::Nose, Self::Mouth, Self::Skin];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Shape => "Shape",
             Self::Eyes => "Eyes",
-            Self::NoseLips => "Nose & lips",
+            Self::Nose => "Nose",
+            Self::Mouth => "Mouth",
             Self::Skin => "Skin",
         }
     }
@@ -49,13 +51,14 @@ impl FacePage {
                 Sculpt(Brows),
                 Sculpt(Iris),
             ],
-            Self::NoseLips => &[
+            Self::Nose => &[
                 Piece,
                 Sculpt(Nose),
                 Sculpt(Bridge),
-                Sculpt(Mouth),
-                Sculpt(Lips),
+                Sculpt(NoseLength),
+                Sculpt(NoseTip),
             ],
+            Self::Mouth => &[Piece, Sculpt(Mouth), Sculpt(Lips)],
             Self::Skin => &[Piece, Skin, Sculpt(Lines), Sculpt(Freckles)],
         }
     }
@@ -79,6 +82,8 @@ pub enum Feature {
     Freckles = 11,
     Iris = 12,
     Balance = 13,
+    NoseLength = 14,
+    NoseTip = 15,
 }
 
 impl Feature {
@@ -98,6 +103,8 @@ impl Feature {
             Self::Freckles => "Freckles",
             Self::Iris => "Eye colour",
             Self::Balance => "Face balance",
+            Self::NoseLength => "Nose length",
+            Self::NoseTip => "Nose tip",
         }
     }
 
@@ -109,34 +116,70 @@ impl Feature {
         if self == Self::Iris {
             usize::from(Sculpt::STEPS - 1)
         } else {
-            usize::from(Sculpt::LAST)
+            usize::from(2 * Sculpt::most(self as usize) as u8) + 1
+        }
+    }
+
+    /// Where the middle of the rail is.
+    pub fn centre(self) -> usize {
+        self.last().div_ceil(2)
+    }
+
+    /// 0 is inherited, 1 the left end.
+    pub fn value(self, look: &Look) -> usize {
+        let i = self as usize;
+        match look.sculpt.place(i) {
+            None => 0,
+            Some(_) if self == Self::Iris => look.sculpt.level(i).into(),
+            Some(at) => 1 + usize::from(at.abs_diff(-Sculpt::most(i))),
+        }
+    }
+
+    pub fn set(self, look: &mut Look, value: usize) {
+        let (i, value) = (self as usize, value.min(self.last()) as u8);
+        if value == 0 {
+            look.sculpt.inherit(i);
+        } else if self == Self::Iris {
+            look.sculpt.set_level(i, value);
+        } else {
+            look.sculpt.set_place(i, value as i8 - 1 - Sculpt::most(i));
         }
     }
 
     /// An inherited value keeps its own position until the player edits it.
     /// Start from the preview, including the base face's lines and freckles.
     pub fn position(self, look: &Look) -> usize {
-        let saved = look.sculpt.level(self as usize);
+        let saved = self.value(look);
         if saved != 0 || self == Self::Iris {
-            return usize::from(saved);
+            return saved;
         }
         let amount = match self {
             Self::Balance => face_defaults(look).0,
             Self::Lines => face_defaults(look).1,
             Self::Freckles => face_defaults(look).2,
-            _ => return usize::from(Sculpt::CENTRE),
+            _ => return self.centre(),
         };
-        1 + (amount * f32::from(Sculpt::LAST - 1)).round() as usize
+        // Balance goes past both of its original ends.
+        let most = Sculpt::most(self as usize);
+        let at = (2. * amount - 1.) * f32::from(Sculpt::END);
+        1 + (at.round() as i8).clamp(-most, most).abs_diff(-most) as usize
     }
 
+    #[cfg(test)]
     pub fn step(self, look: &Look, right: bool) -> usize {
+        self.steps(look, right, false)
+    }
+
+    /// A held arrow goes by the steps of F2, which are twice as far apart.
+    pub fn steps(self, look: &Look, right: bool, held: bool) -> usize {
         let start = self.position(look);
+        let by = if held && self != Self::Iris { 2 } else { 1 };
         if right {
-            (start + 1).min(self.last())
+            (start + by).min(self.last())
         } else if start == 0 {
             self.last()
         } else {
-            start.saturating_sub(1).max(1)
+            start.saturating_sub(by).max(1)
         }
     }
 }

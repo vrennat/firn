@@ -1,6 +1,5 @@
 //! Measures the ground along each suggested line, 100 m at a time:
-//! `cargo run --release --example lines`. `PLACE` picks a mountain or park by the
-//! name of its file and `WEATHER` a preset.
+//! `cargo run --release --example lines`. `WEATHER` picks a preset.
 //!
 //! For each stretch: the mean and steepest pitch over 6 m, the most the pitch
 //! changes within 12 m, the steepest ground within 12 m either side, and the
@@ -13,7 +12,7 @@ use firn_world::World;
 
 fn main() {
     let weather = std::env::var("WEATHER").ok().and_then(|w| w.parse().ok());
-    let mountain = place::place();
+    let mountain = place::home();
     let mut world = World::build(mountain).expect("mountain");
     world.apply_conditions(&presets()[weather.unwrap_or(2)], &SnowTuning::default());
     for (i, d) in world.drop_points().iter().enumerate() {

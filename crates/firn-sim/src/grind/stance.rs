@@ -100,7 +100,14 @@ impl Grind {
         let (h, rising) = (d.dot(f.up), dv.dot(f.up));
         let tucked = self.hop.is_some_and(|p| p.tucked);
         let popping = (self.hop).filter(|p| !tucked && p.time < t.pop[1] && h < tall - 0.01);
-        let to = if held > 0.5 { low } else { ready };
+        // As the outside ski slips off, extend the loaded leg before the
+        // hips sink too low to meet the snow beside the rail.
+        let lean = fabs(self.lean);
+        let to = if held > 0.5 {
+            lerp(low, tall, smoothstep(0.1, 0.35, lean))
+        } else {
+            ready
+        };
         let mut up = gn + path.dot(f.up) + t.up[0] * (to - h) - t.up[1] * rising;
         if let Some(hop) = popping {
             up = gn + clamp((hop.up - rising) / 0.03, 0.0, 30.0);
@@ -111,16 +118,39 @@ impl Grind {
         let aside = (body - f.p).dot(f.left);
         let soon = self.turn.dot(f.left) * self.speed * self.speed;
         let inward = fmax(h, 0.5) * soon / gn;
-        let to = self.slot + inward;
+        let balancing = smoothstep(0.25, 0.55, lean);
+        // One ski can ride the crown with its mate in space. Balance
+        // over the actual support instead of the gap between the feet.
+        let support = if self.mode == Mode::On
+            && self.turning.resting()
+            && self.beside.contains(&true)
+            && held > 0.
+        {
+            (self.at - f.p).dot(f.left)
+        } else {
+            self.slot
+        };
+        let press = self.balance.reach() * ahead;
+        let to = lerp(support + press.dot(f.left), aside, balancing) + inward;
         let side = if self.hop.is_some_and(|h| h.side != 0.0) {
             // Off to the side the body goes along with the feet.
             -t.side[0] * d.dot(f.left) - t.side[1] * dv.dot(f.left)
         } else {
-            path.dot(f.left) + t.side[0] * (to - aside) - t.side[1] * body_v.dot(f.left)
+            let bend = path.dot(f.left);
+            let total = bend + t.side[0] * (to - aside) - t.side[1] * body_v.dot(f.left);
+            self.balance.check(
+                total,
+                bend,
+                ahead.dot(f.left),
+                d.dot(ahead),
+                fmax(h, 0.5),
+                mass,
+            )
         };
 
         // Along: over the middle of both feet.
-        let fore = t.fore[0] * (t.lead * fabs(sin(self.turning.yaw)) - d.dot(f.along))
+        let fore = t.fore[0]
+            * (t.lead * fabs(sin(self.turning.yaw)) + press.dot(f.along) - d.dot(f.along))
             - t.fore[1] * dv.dot(f.along);
         let stood = (f.up * up + f.left * side + f.along * fore) * mass;
 
@@ -129,11 +159,7 @@ impl Grind {
         let both = mass * feet_mass / (mass + feet_mass);
         // The feet reach down after a rail that falls away, and up over its start.
         let reach = if self.mode == Mode::On {
-            let lifted = if tucked {
-                t.lifted
-            } else {
-                t.lifted * smoothstep(0.3, 1.0, self.light)
-            };
+            let lifted = if tucked { t.lifted } else { 0. };
             clamp(h + self.high - lifted, low - lifted, tall)
         } else {
             ready - self.lift
@@ -162,7 +188,12 @@ impl Grind {
         let mut share = 0.5 + 0.5 * clamp(d.dot(ski_left) / half, -0.9, 0.9);
         if held > 0.0 {
             let even = weight[0] / (weight[0] + weight[1]);
-            let room = lerp(t.lame, 0.5, fmin(weight[0], weight[1]));
+            let room = if self.beside.contains(&true) {
+                // A ski out past the edge cannot carry the body.
+                0.
+            } else {
+                lerp(t.lame, 0.5, fmin(weight[0], weight[1]))
+            };
             share = lerp(share, fmin(fmax(share, even - room), even + room), held);
         }
         let shares = [share, 1.0 - share];
@@ -172,7 +203,7 @@ impl Grind {
         let bend = (t.bend).map(|b| b * fmax(1.0 - t.erect * heels, 0.0) * (1.0 - spins));
 
         // The feet keep their distance and stay level with each other. One that hangs beside
-        // a wide top comes up over its edge, or it could not turn onto it.
+        // the top comes up over its edge, or it could not turn onto it.
         let hangs = match self.beside {
             [true, false] if self.mode == Mode::On => t.over,
             [false, true] if self.mode == Mode::On => -t.over,
@@ -187,7 +218,9 @@ impl Grind {
         let tilt = f.up - f.along * (t.tilt * fabs(sin(self.turning.yaw)));
         let ski = look_rotation(ahead, tilt);
         let spin = f.along.cross(f.bend) * self.speed + f.up * self.turning.rate;
-        let torque = [0, 1].map(|i| turn(&s.feet[i], ski, spin, t.ski));
+        let torque = [0, 1].map(|i| {
+            turn(&s.feet[i], ski, spin, t.ski) + ski_left * self.balance.flex(i, self.load[i])
+        });
 
         let follow = |share: f64| spin - f.up * ((1.0 - share) * OPEN * self.turning.lag[1]);
         let mut out = Drive {

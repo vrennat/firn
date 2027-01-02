@@ -3,7 +3,7 @@
 use super::{Rhythm, Soundtrack, message};
 use crate::{
     controls::{InputDevice, MenuActions},
-    game::{GameSession, Screen},
+    game::{GameSession, PostLoadTarget, ReturnTo, Screen},
     ui::{
         prompts::{PromptGlyph, paint_badge},
         theme::UiTheme,
@@ -53,7 +53,11 @@ impl Rhythm {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .map(|p| Soundtrack::new(p.join("Music").join("Firn")));
-        Self::with_soundtrack(soundtrack)
+        let mut player = Self::with_soundtrack(soundtrack);
+        let storage = crate::settings::FileStorage::platform_default();
+        player.history = super::recent::History::open(&storage);
+        player.bests = super::best::Bests::open(&storage);
+        player
     }
 
     pub(super) fn with_soundtrack(soundtrack: Option<Soundtrack>) -> Self {
@@ -109,10 +113,9 @@ impl Rhythm {
         let gain = game.settings.volumes.music_gain();
         (self.listening
             && visible
-            && !game.note_open
             && game.photo.is_none()
             && !self.afterglow_active()
-            && !game.playback.exporting()
+            && !game.replay.playback.exporting()
             && gain > 0.)
             .then_some(gain * GAIN)
     }
@@ -129,6 +132,25 @@ impl Rhythm {
                 message(game, "Soundtrack unavailable");
             }
         }
+        // The title is where the music greets the player. Other menus sit over
+        // a ride and leave it room.
+        let title = matches!(
+            game.screen,
+            Screen::Title
+                | Screen::Loading {
+                    next: PostLoadTarget::Title
+                }
+                | Screen::Settings {
+                    return_to: ReturnTo::Title
+                }
+                | Screen::Controls {
+                    return_to: ReturnTo::Title
+                }
+                | Screen::Wardrobe {
+                    return_to: ReturnTo::Title
+                }
+        );
+        music.soften(!title && !super::live(game));
         music.volume(self.soundtrack_gain(game, visible));
     }
 
@@ -168,21 +190,27 @@ fn panel(
     ridge_height: f32,
 ) -> Option<Action> {
     let screen = ctx.content_rect();
-    let scale = UiTheme::scale_for(screen, game.settings.ui_size);
-    let s = scale.min(screen.width() / 820.);
+    let scale = UiTheme::scale_for(screen, game.settings.ui.ui_size);
     // Title stacks above the Afterglow hint. Pause stacks above run stats.
-    let (corner, width) = if game.screen == Screen::Title {
-        (
-            screen.right_bottom() - vec2(28., ridge_height + 36.) * s,
-            345. * s,
-        )
+    let (s, offset, span) = if game.screen == Screen::Title {
+        (scale.min(screen.width() / 820.), ridge_height + 36., 345.)
     } else {
-        (
-            screen.right_bottom() - vec2(28., 330.) * scale,
-            368. * scale,
-        )
+        (crate::ui::screens::pause_scale(screen, scale), 330., 368.)
     };
-    let height = if credits.is_some() { 104. } else { 46. };
+    let corner = screen.right_bottom() - vec2(28., offset) * s;
+    let width = span * s;
+    // The title already credits the music beside the wordmark. Keep the
+    // active track and controls together without a second heading.
+    let compact = game.screen == Screen::Title
+        && credits.is_some()
+        && game.settings.volumes.music_gain() > 0.;
+    let height = if compact {
+        78.
+    } else if credits.is_some() {
+        104.
+    } else {
+        46.
+    };
     let card = Rect::from_min_size(corner - vec2(width, height * s), vec2(width, height * s));
     egui::Area::new(egui::Id::unique("soundtrack"))
         .order(egui::Order::Middle)
@@ -195,13 +223,15 @@ fn panel(
             p.rect_filled(card, 8., theme.panel_bg());
             let left = card.left() + 16. * s;
             let top = card.top() + 22. * s;
-            p.text(
-                pos2(left, top),
-                Align2::LEFT_CENTER,
-                "Soundtrack",
-                FontId::proportional(17. * s),
-                theme.text_primary(),
-            );
+            if !compact {
+                p.text(
+                    pos2(left, top),
+                    Align2::LEFT_CENTER,
+                    "Soundtrack",
+                    FontId::proportional(17. * s),
+                    theme.text_primary(),
+                );
+            }
             let status = if game.settings.volumes.music_gain() == 0. {
                 "Muted"
             } else if playing && credits.is_none() {
@@ -219,15 +249,17 @@ fn panel(
                 );
             }
             if let Some((number, title, artist)) = credits {
-                p.text(
-                    pos2(card.right() - 16. * s, top),
-                    Align2::RIGHT_CENTER,
-                    format!("{number:02}"),
-                    FontId::monospace(14. * s),
-                    theme.accent(),
-                );
+                if !compact {
+                    p.text(
+                        pos2(card.right() - 16. * s, top),
+                        Align2::RIGHT_CENTER,
+                        format!("{number:02}"),
+                        FontId::monospace(14. * s),
+                        theme.accent(),
+                    );
+                }
                 let row = Rect::from_center_size(
-                    card.center_top() + vec2(0., 47.) * s,
+                    card.center_bottom() - vec2(0., 57.) * s,
                     vec2(card.width() - 32. * s, 20. * s),
                 );
                 paint_credits(p, theme, row, s, title, artist);
@@ -317,7 +349,7 @@ fn buttons(
 pub(super) fn paint_credits(
     p: &egui::Painter,
     theme: &UiTheme,
-    card: Rect,
+    mut card: Rect,
     s: f32,
     title: &str,
     artist: &str,
@@ -329,6 +361,12 @@ pub(super) fn paint_credits(
         job.wrap.break_anywhere = true;
         p.layout_job(job)
     };
+    if artist == "Seafarer" {
+        let cover =
+            Rect::from_center_size(card.left_center() + vec2(14. * s, 0.), vec2(28., 28.) * s);
+        crate::ui::screens::seafarer_cover(p, cover);
+        card.min.x += 38. * s;
+    }
     let width = card.width();
     let artist = line(format!("   ·   {artist}"), theme.text_muted(), width * 0.45);
     let title = line(

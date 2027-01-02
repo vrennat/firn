@@ -7,10 +7,12 @@
 //! other players' machines name styles and colours by their place in them.
 
 mod code;
+mod detail;
 mod dyes;
 mod presets;
 mod sculpt;
 
+pub use detail::Detail;
 pub(super) use dyes::linear;
 pub use dyes::{DYES, Dye, SKIN_TONES};
 pub use presets::presets;
@@ -186,6 +188,10 @@ pub struct Body {
     pub build: u8,
     /// From broad hips to broad shoulders.
     pub shape: u8,
+    /// Quarter steps added to each of them, past the ends too. Files keep them with the
+    /// rest of what came later.
+    #[serde(skip)]
+    pub fine: [i8; 3],
 }
 
 impl Default for Body {
@@ -194,12 +200,54 @@ impl Default for Body {
             height: 8,
             build: 7,
             shape: 8,
+            fine: [0; 3],
         }
     }
 }
 
 impl Body {
     pub const STEPS: u8 = 16;
+    /// The first and last place of [`Self::places`].
+    pub const ENDS: [i8; 2] = [-16, 4 * (Self::STEPS as i8 - 1) + 15];
+
+    /// Height, build and shape in quarter steps.
+    pub fn places(self) -> [i8; 3] {
+        let steps = [self.height, self.build, self.shape];
+        std::array::from_fn(|i| 4 * steps[i].min(Self::STEPS - 1) as i8 + self.fine[i])
+    }
+
+    pub fn set_place(&mut self, i: usize, to: i8) {
+        let to = to.clamp(Self::ENDS[0], Self::ENDS[1]);
+        let step = ((to + 1).max(0) / 4).min(Self::STEPS as i8 - 1);
+        *[&mut self.height, &mut self.build, &mut self.shape][i] = step as u8;
+        self.fine[i] = to - 4 * step;
+    }
+
+    /// The nearest steps that every build knows.
+    pub fn coarse(self) -> Self {
+        Self {
+            fine: [0; 3],
+            ..self
+        }
+    }
+
+    fn sanitized(mut self) -> Self {
+        let last = Self::STEPS - 1;
+        for (step, fine) in [&mut self.height, &mut self.build, &mut self.shape]
+            .into_iter()
+            .zip(&mut self.fine)
+        {
+            *step = (*step).min(last);
+            let low = if *step == 0 { Self::ENDS[0] } else { -1 };
+            *fine = (*fine).clamp(low, if *step == last { 15 } else { 2 });
+        }
+        self
+    }
+
+    /// One of them in the steps of the fields.
+    pub fn step(self, i: usize) -> f32 {
+        f32::from(self.places()[i]) / 4.
+    }
 
     /// Standing height without boots, m. The simulated skier is 1.80 m.
     pub fn metres(self) -> f32 {
@@ -208,17 +256,17 @@ impl Body {
 
     /// Size against the simulated skier.
     pub fn scale(self) -> f32 {
-        1. + (f32::from(self.height.min(Self::STEPS - 1)) - 8.) * 0.0195
+        1. + (self.step(0) - 8.) * 0.0195
     }
 
     /// Girth from -1 (slight) to 1 (heavy).
     pub fn girth(self) -> f32 {
-        (f32::from(self.build.min(Self::STEPS - 1)) - 7.) / 8.
+        (self.step(1) - 7.) / 8.
     }
 
     /// From -1 (hips) to 1 (shoulders).
     pub fn frame(self) -> f32 {
-        (f32::from(self.shape.min(Self::STEPS - 1)) - 8.) / 8.
+        (self.step(2) - 8.) / 8.
     }
 }
 
@@ -227,10 +275,11 @@ impl Body {
 #[serde(from = "Text", into = "Text")]
 pub struct Look {
     pub body: Body,
-    /// One of [`FACES`], counted from the one that goes with the skin tone. So skiers
-    /// from before there was a choice differ too.
+    /// One of [`FACES`], counted from the one that goes with the skin tone, so that
+    /// skiers who never chose one differ too.
     pub face: u8,
     pub sculpt: Sculpt,
+    pub detail: Detail,
     /// Place in [`SKIN_TONES`].
     pub skin: u8,
     pub parts: [Choice; PARTS],
@@ -268,13 +317,11 @@ impl Look {
     /// Brings every number into its range, so that a look from a newer build
     /// or a stranger can always be drawn.
     pub fn sanitized(mut self) -> Self {
-        let last = Body::STEPS - 1;
-        self.body.height = self.body.height.min(last);
-        self.body.build = self.body.build.min(last);
-        self.body.shape = self.body.shape.min(last);
+        self.body = self.body.sanitized();
         self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
         self.face %= FACES.len() as u8;
         self.sculpt = self.sculpt.sanitized();
+        self.detail = self.detail.sanitized();
         for part in Part::ALL {
             let choice = self.part_mut(part);
             if usize::from(choice.style) >= part.styles().len() {
@@ -318,6 +365,13 @@ impl Look {
         let mut roll = Self::rolls(seed);
         let next = self.features() + 1 + usize::from(roll(FACES.len() - 1));
         self.set_features(next % FACES.len());
+        for i in 0..13 {
+            // With the steps in between, which the rolls below know nothing of.
+            self.sculpt.set_level(i, 0);
+        }
+        for i in 0..Sculpt::LATER {
+            self.sculpt.inherit(Sculpt::FIRST_LATER + i);
+        }
         // Two small rolls favour the middle and avoid the exaggerated ends.
         for step in &mut self.sculpt.0[..10] {
             *step = match 2 + roll(3) + roll(3) {
@@ -335,8 +389,8 @@ impl Look {
     /// colours of all parts come from one small set.
     pub fn random(seed: u64) -> Self {
         let mut roll = Self::rolls(seed);
-        // Choose the cut independently of the colourway. A hat, hair,
-        // goggles and neckwear stay together, as do a jacket and its bib.
+        // Choose the cut independently of the colourway. A hat, hair
+        // and goggles stay together, as do a jacket and its bib.
         // This keeps the wardrobe's fit decisions when a new kit is rolled.
         let choices = presets();
         let mut pick = || choices[usize::from(roll(choices.len()))].look;
@@ -346,13 +400,7 @@ impl Look {
         for part in [Part::Jacket, Part::Trousers, Part::Pack] {
             out.part_mut(part).style = layers.part(part).style;
         }
-        for part in [
-            Part::Headwear,
-            Part::Eyewear,
-            Part::Face,
-            Part::Hair,
-            Part::Scarf,
-        ] {
+        for part in [Part::Headwear, Part::Eyewear, Part::Face, Part::Hair] {
             out.part_mut(part).style = head.part(part).style;
         }
         // Keep one set of accents, including small details like baskets
@@ -384,7 +432,15 @@ impl Look {
             height: 3 + roll(10),
             build: 2 + roll(11),
             shape: 3 + roll(10),
+            fine: [0; 3],
         };
+        // No preset wears a scarf, but each has the colours for one.
+        if roll(5) < 2 {
+            let patterns = Part::Scarf.patterns();
+            let scarf = out.part_mut(Part::Scarf);
+            scarf.style = 1 + roll(Part::Scarf.styles().len() - 1);
+            scarf.pattern = patterns[usize::from(roll(patterns.len()))];
+        }
         out.sanitized()
     }
 }
@@ -396,10 +452,13 @@ impl Look {
 struct Text {
     body: Body,
     features: u8,
-    sculpt: Sculpt,
+    sculpt: Landmarks,
     // Older readers see the original seven landmarks, rounded to the closest one.
     #[serde(skip_serializing_if = "Option::is_none")]
     sculpt_fine: Option<u32>,
+    // And a close match of somebody with more [`Detail`]: what F3 adds to F2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     skin: u8,
     hair: Named,
     headwear: Named,
@@ -414,6 +473,9 @@ struct Text {
     skis: Named,
     poles: Named,
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Landmarks([u8; 14]);
 
 /// `(style, pattern, colours)`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -463,10 +525,12 @@ impl From<Text> for Look {
         Self {
             body: text.body,
             face: text.features,
-            sculpt: text.sculpt.with_fine(text.sculpt_fine.unwrap_or_default()),
+            sculpt: Sculpt::of(text.sculpt.0).with_fine(text.sculpt_fine.unwrap_or_default()),
+            detail: Detail::default(),
             skin: text.skin,
             parts,
         }
+        .with_detail_letters(text.detail.as_deref().unwrap_or_default())
         .sanitized()
     }
 }
@@ -488,8 +552,9 @@ impl From<Look> for Text {
         Self {
             body: look.body,
             features: look.face,
-            sculpt,
+            sculpt: Landmarks(sculpt.0),
             sculpt_fine: (fine != 0).then_some(fine),
+            detail: look.has_detail().then(|| look.detail_letters()),
             skin: look.skin,
             hair: named(Part::Hair),
             headwear: named(Part::Headwear),

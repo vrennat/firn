@@ -133,7 +133,7 @@ impl Pcm {
                 frames: Vec::new(),
             },
             channels,
-            max: limit(rate, channels)?,
+            max: limit(rate, channels, super::MAX_SECONDS)?,
             empty_packets: 0,
         })
     }
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn bound_actual_output_and_require_complete_frames() {
         let mut pcm = Pcm::new(44_100, 1).unwrap();
-        assert_eq!(pcm.max, 44_100 * 600);
+        assert_eq!(pcm.max, 44_100 * 1_800);
         pcm.max = 1;
         assert_eq!(pcm.push(&[1]), Err(INVALID));
         pcm.push(&[0, 128]).unwrap();

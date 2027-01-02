@@ -1,5 +1,5 @@
-//! A robot with two keys rides the curved walls of a place, seen through the
-//! player's camera: `firn-app --capture walls-1 --mountain halfmoon --out DIR`.
+//! A robot with two keys rides the curved walls of a run, seen through the
+//! player's camera: `firn-app --capture walls-9 --out DIR`.
 //! `FROM` and `TO` are seconds, `EVERY` the step between frames and `KEY` how hard
 //! the keys are pressed. All frames go into one sheet, `ACROSS` in a row. With
 //! `COST=1` it keeps no pictures but times every frame, and with `HUD=1` the last frame

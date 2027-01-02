@@ -157,14 +157,14 @@ fn note_sources_distinguish_missing_and_retained_files_in_old_and_new_logs() {
     .unwrap();
     fs::write(
         root.join("notes.log"),
-        "6 note session=session-2.log session_ms=6 run=run-8.csv tick=3 commit=beef1234 ski_controls=TwoFeet text=\"run=run-7.csv\"\n\
+        "6 note session=session-2.log session_ms=6 run=run-8.csv tick=3 commit=beef1234 ski_controls=Advanced text=\"run=run-7.csv\"\n\
          7 note session=session-2.log session_ms=7 run=none tick=none text=\"commit=bad\"\n",
     ).unwrap();
     let text = report(&root).unwrap();
     fs::remove_dir_all(root).unwrap();
     for expected in [
         "run=run-7.csv tick=2 run_status=available commit=face1234 ski_controls=unknown",
-        "run=run-8.csv tick=3 run_status=missing commit=beef1234 ski_controls=TwoFeet",
+        "run=run-8.csv tick=3 run_status=missing commit=beef1234 ski_controls=Advanced",
         "run=none tick=none run_status=unavailable commit=unknown ski_controls=unknown",
     ] {
         assert!(text.contains(expected), "{text}");

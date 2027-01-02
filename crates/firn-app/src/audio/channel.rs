@@ -12,7 +12,7 @@ use firn_sim::snow::SurfaceKind;
 
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
 
-const STATE_WORDS: usize = 55;
+const STATE_WORDS: usize = 59;
 const DIRTY_BIT: u8 = 0x04;
 const IDX_MASK: u8 = 0x03;
 
@@ -60,11 +60,11 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         | (u32::from(s.skis[1].attached) << 4)
         | (u32::from(s.listener.support) << 5)
         | (u32::from(s.rising) << 6)
-        | (u32::from(s.listener.arrival) << 7)
         | ((surface_to_u32(s.skis[0].surface) & 0x0F) << 8)
         | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12)
         | (rail_bits(s.skis[0].rail) << 16)
-        | (rail_bits(s.skis[1].rail) << 18);
+        | (rail_bits(s.skis[1].rail) << 18)
+        | (u32::from(s.volumes.spatial) << 20);
 
     [
         flags,
@@ -122,8 +122,12 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         s.listener.cable[1].to_bits(),
         s.listener.rollers[0].to_bits(),
         s.listener.rollers[1].to_bits(),
-        s.listener.bell[0].to_bits(),
-        s.listener.bell[1].to_bits(),
+        s.listener.body_contact.to_bits(),
+        s.listener.body_hardness.to_bits(),
+        s.listener.ahead[0].to_bits(),
+        s.listener.ahead[1].to_bits(),
+        s.listener.engine[0].to_bits(),
+        s.listener.engine[1].to_bits(),
     ]
 }
 
@@ -169,8 +173,10 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
             scrape: [f32::from_bits(w[47]), f32::from_bits(w[48])],
             cable: [f32::from_bits(w[49]), f32::from_bits(w[50])],
             rollers: [f32::from_bits(w[51]), f32::from_bits(w[52])],
-            bell: [f32::from_bits(w[53]), f32::from_bits(w[54])],
-            arrival: flags & (1 << 7) != 0,
+            body_contact: f32::from_bits(w[53]),
+            body_hardness: f32::from_bits(w[54]),
+            ahead: [f32::from_bits(w[55]), f32::from_bits(w[56])],
+            engine: [f32::from_bits(w[57]), f32::from_bits(w[58])],
             support: (flags & (1 << 5)) != 0,
         },
         ambience: Ambience {
@@ -186,6 +192,7 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
             ambience: f32::from_bits(w[12]),
             ui: f32::from_bits(w[13]),
             paused: (flags & (1 << 2)) != 0,
+            spatial: flags & (1 << 20) != 0,
         },
         skis: [
             ski(
@@ -250,15 +257,33 @@ impl StateTripleBuffer {
         }
         let prev = self.middle.swap(*read_idx as u8, Ordering::AcqRel);
         *read_idx = (prev & IDX_MASK) as usize;
-        let slot = &self.slots[*read_idx];
+        Some(self.retained(*read_idx))
+    }
+
+    /// The replacement consumer inherits the old reader's exclusive slot.
+    pub(super) fn retained(&self, read_idx: usize) -> SoundState {
+        let slot = &self.slots[read_idx];
         let words: [u32; STATE_WORDS] = std::array::from_fn(|i| slot[i].load(Ordering::Relaxed));
-        Some(unpack_state(&words))
+        unpack_state(&words)
     }
 }
 
 /// Power-of-two capacity for the lock-free event ring.
 const EVENT_RING_CAP: usize = 64;
 const EVENT_RING_MASK: usize = EVENT_RING_CAP - 1;
+
+/// The most that a splash says of speed, m/s, or depth, m.
+const SPLASH: f32 = 50.;
+
+/// Two shares from 0 to 1 in one word.
+fn pair(a: f32, b: f32) -> u32 {
+    let [a, b] = [a, b].map(|x| (x.clamp(0., 1.) * 65_535.).round() as u32);
+    a << 16 | b
+}
+
+fn shares(word: u32) -> [f32; 2] {
+    [word >> 16, word & 0xffff].map(|x| x as f32 / 65_535.)
+}
 
 fn pack_event(ev: SoundEvent) -> [u32; 4] {
     match ev {
@@ -287,7 +312,20 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
             [11, speed.to_bits(), matter_to_u32(matter), u32::from(off)]
         }
         SoundEvent::BranchBrush { intensity, pan } => [12, intensity.to_bits(), pan.to_bits(), 0],
-        SoundEvent::Finish => [16, 0, 0, 0],
+        SoundEvent::BodyOnRock { speed, pan } => [17, speed.to_bits(), pan.to_bits(), 0],
+        SoundEvent::Splash {
+            along,
+            down,
+            depth,
+            flat,
+            pan,
+        } => [
+            18,
+            pair(along / SPLASH, down / SPLASH),
+            pair(depth / SPLASH, flat),
+            pan.to_bits(),
+        ],
+        SoundEvent::Ashore => [19, 0, 0, 0],
     }
 }
 
@@ -345,7 +383,18 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
             pan: f32::from_bits(w[2]),
             panel: w[3] != 0,
         }),
-        16 => Some(SoundEvent::Finish),
+        17 => Some(SoundEvent::BodyOnRock {
+            speed: f32::from_bits(w[1]),
+            pan: f32::from_bits(w[2]),
+        }),
+        18 => Some(SoundEvent::Splash {
+            along: shares(w[1])[0] * SPLASH,
+            down: shares(w[1])[1] * SPLASH,
+            depth: shares(w[2])[0] * SPLASH,
+            flat: shares(w[2])[1],
+            pan: f32::from_bits(w[3]),
+        }),
+        19 => Some(SoundEvent::Ashore),
         _ => None,
     }
 }

@@ -2,13 +2,14 @@
 //! plans shot choreography with smooth slow-motion ramps, and enforces terrain
 //! clearance, obstacle clearance, line of sight, framing, and the 180-degree rule.
 
+use firn_sim::air::Air;
 use firn_sim::math::{PI, TAU, clamp, cos, lerp, look_rotation, sin, smoothstep};
 use firn_sim::snapshot::{RagdollBone, SKI_NODES, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 use firn_sim::terrain::{Obstacle, ObstacleKind, Terrain};
 use glam::{DQuat, DVec2, DVec3};
 
-use super::buffer::{ReplayClip, snapshot_anchor};
+use super::buffer::{ReplayClip, TimedThrown, snapshot_anchor};
 use super::config::DirectorConfig;
 
 /// Vertical limit shared by the shot planner and the replay projection.
@@ -167,20 +168,23 @@ impl PlannedShot {
     }
 }
 
-/// Complete shot plan produced by [`Director::plan`].
+/// Cut times and slow motion are known before every camera has been placed.
 #[derive(Clone, Debug, Default)]
 pub struct ShotPlan {
     pub shots: Vec<PlannedShot>,
+    pub(super) cuts: Vec<(f64, f64, Option<Highlight>)>,
+    used: Vec<ShotKind>,
+    side: Option<CameraSide>,
     pub slow_mo: Option<TimeRamp>,
 }
 
 impl ShotPlan {
     /// Returns the shot index active at `replay_time`.
     pub fn shot_index_at(&self, replay_time: f64) -> usize {
-        self.shots
+        self.cuts
             .iter()
-            .position(|shot| replay_time < shot.end_time)
-            .unwrap_or_else(|| self.shots.len().saturating_sub(1))
+            .position(|&(_, end, _)| replay_time < end)
+            .unwrap_or_else(|| self.cuts.len().saturating_sub(1))
     }
 
     pub fn speed_at(&self, replay_time: f64) -> f64 {
@@ -203,6 +207,7 @@ pub struct IdealCamera {
 #[derive(Clone, Debug)]
 pub struct Director {
     pub config: DirectorConfig,
+    pub(super) air: Air,
 }
 
 impl Default for Director {
@@ -211,13 +216,72 @@ impl Default for Director {
     }
 }
 
+// A native tape is ordered by recording time. Browser batches and hand-built
+// clips may arrive out of order. Keep the same inclusive time test and sum
+// in recording order so a nearly tied highlight picks the same shot.
+fn plume_mass(spray: &[TimedThrown], ordered: bool, t: f64, segment: u32) -> f64 {
+    let window = if ordered {
+        let lo = spray.partition_point(|s| s.record_time - t < -0.15);
+        let hi = spray.partition_point(|s| s.record_time - t <= 0.15);
+        &spray[lo..hi]
+    } else {
+        spray
+    };
+    window
+        .iter()
+        .filter(|s| s.segment_id == segment && (s.record_time - t).abs() <= 0.15)
+        .map(|s| s.thrown.parcel.mass)
+        .sum()
+}
+
+#[test]
+fn plume_window_keeps_both_edges_and_respects_cuts_and_late_batches() {
+    let parcel = |record_time, segment_id, mass| {
+        let mut s = TimedThrown {
+            record_time,
+            segment_id,
+            ..Default::default()
+        };
+        s.thrown.parcel.mass = mass;
+        s
+    };
+    let mut spray = [
+        parcel(-0.150001, 2, 1.),
+        parcel(-0.15, 2, 2.),
+        parcel(0., 1, 4.),
+        parcel(0.15, 2, 8.),
+        parcel(0.15, 2, 16.),
+        parcel(0.150001, 2, 32.),
+    ];
+    assert_eq!(plume_mass(&spray, true, 0., 2), 26.);
+    for i in 0..100 {
+        let t = f64::from(i) * 0.08;
+        assert_eq!(
+            plume_mass(&spray, true, t, 2),
+            plume_mass(&spray, false, t, 2)
+        );
+    }
+    spray.swap(1, 5);
+    assert_eq!(plume_mass(&spray, false, 0., 2), 26.);
+}
+
 impl Director {
     pub fn new(config: DirectorConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            air: Air::default(),
+        }
     }
 
     /// Analyzes the recorded clip and constructs a full cinematic [`ShotPlan`].
     pub fn plan(&self, clip: &ReplayClip, terrain: &dyn Terrain) -> ShotPlan {
+        let mut plan = self.outline(clip, terrain);
+        let end = plan.cuts.len();
+        self.place_through(&mut plan, end, clip, terrain, &[]);
+        plan
+    }
+
+    pub(super) fn outline(&self, clip: &ReplayClip, terrain: &dyn Terrain) -> ShotPlan {
         if clip.is_empty() {
             return ShotPlan::default();
         }
@@ -233,36 +297,157 @@ impl Director {
         // Select the single best slow-motion peak moment.
         let slow_mo = self.plan_slow_mo(&highlights, start, end, total_dur);
 
-        // Plan each shot in sequence while strictly maintaining the 180-degree line of action
-        // and encouraging filmic shot variety across the edit.
-        let mut shots = Vec::with_capacity(windows.len());
-        let mut used_kinds: Vec<ShotKind> = Vec::with_capacity(windows.len());
-        let mut current_side = highlights
-            .first()
-            .map(|h| h.preferred_side)
-            .unwrap_or(CameraSide::Left);
+        ShotPlan {
+            shots: Vec::with_capacity(windows.len()),
+            used: Vec::with_capacity(windows.len()),
+            cuts: windows,
+            side: highlights.first().map(|h| h.preferred_side),
+            slow_mo,
+        }
+    }
 
-        for (idx, (t0, t1, maybe_hl)) in windows.into_iter().enumerate() {
-            let contains_slow_mo = slow_mo.is_some_and(|r| r.peak_time >= t0 && r.peak_time <= t1);
-            let shot = self.choose_shot(
+    // Even a direct seek must choose the preceding rigs in order. The side
+    // and variety of a cut depend on those already in the edit.
+    pub(super) fn place_through(
+        &self,
+        plan: &mut ShotPlan,
+        index: usize,
+        clip: &ReplayClip,
+        terrain: &dyn Terrain,
+        flags: &[DVec3],
+    ) {
+        while plan.shots.len() <= index {
+            let idx = plan.shots.len();
+            let Some(&(t0, t1, highlight)) = plan.cuts.get(idx) else {
+                break;
+            };
+            let slow = plan
+                .slow_mo
+                .is_some_and(|r| r.peak_time >= t0 && r.peak_time <= t1);
+            let mut shot = self.choose_shot(
                 idx,
                 t0,
                 t1,
-                maybe_hl,
-                contains_slow_mo,
-                current_side,
-                &used_kinds,
+                highlight,
+                slow,
+                plan.side.unwrap_or(CameraSide::Left),
+                &plan.used,
                 clip,
                 terrain,
             );
+            self.clear_drift(&mut shot, clip, terrain);
             if shot.exit_side != CameraSide::Center {
-                current_side = shot.exit_side;
+                plan.side = Some(shot.exit_side);
             }
-            used_kinds.push(shot.kind);
-            shots.push(shot);
+            plan.used.push(shot.kind);
+            self.clear_lip_flags(&mut shot, clip, terrain, flags);
+            plan.shots.push(shot);
         }
+    }
 
-        ShotPlan { shots, slow_mo }
+    // A long, low sightline can clear the terrain but pass through a sheet
+    // of blowing snow. Raise the selected tripod once for the whole pan,
+    // leaving the edit, close passes and the wind itself alone.
+    fn clear_drift(&self, shot: &mut PlannedShot, clip: &ReplayClip, terrain: &dyn Terrain) {
+        if !matches!(
+            shot.kind,
+            ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow
+        ) {
+            return;
+        }
+        let Some(first) = clip.sample_snapshot(shot.start_time) else {
+            return;
+        };
+        let s = &first.snapshot;
+        let drift = smoothstep(9., 14., self.air.over(terrain, s.com, s.time).length());
+        if drift == 0. {
+            return;
+        }
+        let eye = self
+            .evaluate_ideal_camera(shot, shot.start_time, s, terrain)
+            .position;
+        let lift = 3.2 * drift * smoothstep(16., 32., eye.distance(s.com));
+        let floor = terrain.height(eye.x, eye.z) + self.config.low_shot_clearance_m + lift;
+        if floor > eye.y {
+            let mut raised = shot.clone();
+            raised.params.height_m += floor - raised.params.anchor_pos.y;
+            raised.params.anchor_pos.y = floor;
+            let check = self.verify_shot(&raised, clip, terrain);
+            if check.terrain_clear && check.obstacle_clear && check.los_clear {
+                raised.verified_los = true;
+                *shot = raised;
+            }
+        }
+    }
+
+    /// A pennant can cross the skier between the wider terrain checks.
+    /// Keep the long lens at one height through the entire pass, including
+    /// when the viewer scrubs straight to the approach or saves a clip.
+    pub(super) fn clear_lip_flags(
+        &self,
+        shot: &mut PlannedShot,
+        clip: &ReplayClip,
+        terrain: &dyn Terrain,
+        flags: &[DVec3],
+    ) {
+        if shot.kind != ShotKind::LongLensFollow || flags.is_empty() {
+            return;
+        }
+        let first = clip
+            .snapshots
+            .partition_point(|s| s.record_time < shot.start_time);
+        let reach = shot.params.ahead_m.hypot(shot.params.lateral_m) + 2.;
+        let mut lift: f64 = 0.;
+        for frame in &clip.snapshots[first..] {
+            if frame.record_time > shot.end_time {
+                break;
+            }
+            let snap = &frame.snapshot;
+            let body = snapshot_anchor(snap);
+            let mut nearby = flags
+                .iter()
+                .filter(|p| (**p - body).with_y(0.).length_squared() < reach * reach)
+                .peekable();
+            if nearby.peek().is_none() {
+                continue;
+            }
+            let eye = self
+                .evaluate_ideal_camera(shot, frame.record_time, snap, terrain)
+                .position;
+            let ray = (eye - body).with_y(0.);
+            for &foot in nearby {
+                let u = (foot - body).dot(ray) / ray.length_squared();
+                // Close beside the boots a higher camera cannot see past
+                // the post. Keep the side and the angle the editor chose.
+                if !(0.2..1.).contains(&u) {
+                    continue;
+                }
+                let line = body.lerp(eye, u);
+                // The cloth reaches 0.98 m from the pole. Give the skier
+                // shoulder room and clear the 2.26 m hoist down to the skis.
+                if (line - foot).with_y(0.).length_squared() > 1.25 * 1.25 {
+                    continue;
+                }
+                let base = snap
+                    .boots
+                    .iter()
+                    .map(|b| b.p)
+                    .filter(|p| p.distance_squared(body) < 4.)
+                    .fold(body.y, |low, p| low.min(p.y));
+                let low = line.y - (body.y - base) * (1. - u);
+                lift = lift.max((foot.y + 2.45 - low) / u);
+            }
+        }
+        if lift <= 0. || lift > 3.2 {
+            return;
+        }
+        let mut higher = shot.clone();
+        higher.params.height_m += lift;
+        let check = self.verify_shot(&higher, clip, terrain);
+        if check.terrain_clear && check.obstacle_clear && check.los_clear {
+            higher.verified_los = true;
+            *shot = higher;
+        }
     }
 
     /// Scans the clip for notable moments: big carves, deep powder, heavy spray,
@@ -276,6 +461,9 @@ impl Director {
         let step = 0.08;
         let mut raw = Vec::new();
 
+        let ordered = clip
+            .spray
+            .is_sorted_by(|a, b| a.record_time <= b.record_time);
         // Scan thrown spray mass in ±0.15 s windows around each sample to detect heavy plumes.
         let mut t = start;
         while t <= end + 1e-6 {
@@ -291,14 +479,7 @@ impl Director {
             let max_load = s.skis[0].load.max(s.skis[1].load);
             let avg_sink = 0.5 * (s.skis[0].sinkage + s.skis[1].sinkage);
             let total_spray = s.skis[0].spray_rate + s.skis[1].spray_rate;
-            let thrown_mass: f64 = clip
-                .spray
-                .iter()
-                .filter(|sp| {
-                    sp.segment_id == frame.segment_id && (sp.record_time - t).abs() <= 0.15
-                })
-                .map(|sp| sp.thrown.parcel.mass)
-                .sum();
+            let thrown_mass = plume_mass(&clip.spray, ordered, t, frame.segment_id);
 
             // Check closest tree or rock for thrilling close-pass detection.
             let mut min_obs_clear = f64::INFINITY;
@@ -444,7 +625,19 @@ impl Director {
         }
         cuts.push(end);
 
-        // Subdivide spans longer than target_shot_duration_s * 1.35.
+        // An apex is only one instant in a trick. Protect sustained flights, including
+        // the lip and first compression, without joining across a replay discontinuity.
+        let flights: Vec<_> = clip
+            .snapshots
+            .chunk_by(|a, b| a.segment_id == b.segment_id && a.snapshot.mode == b.snapshot.mode)
+            .filter(|span| span[0].snapshot.mode == SkierMode::Airborne)
+            .filter_map(|span| {
+                let launch = span[0].record_time;
+                let last_air = span.last()?.record_time;
+                (last_air - launch >= 0.5).then_some((launch - 0.35, last_air + 0.4))
+            })
+            .collect();
+
         let target = self
             .config
             .target_shot_duration_s
@@ -456,7 +649,16 @@ impl Director {
             if refined.is_empty() {
                 refined.push(s0);
             }
-            if dur <= self.config.max_shot_duration_s {
+            // Impact and recovery already change the view. If the slide runs
+            // less than one minimum shot past the normal limit, hold it to
+            // recovery instead of reframing the same body halfway down.
+            let first = clip.snapshots.partition_point(|s| s.record_time < s0);
+            let end = clip.snapshots.partition_point(|s| s.record_time < s1);
+            let short_slide = dur < self.config.max_shot_duration_s + min_dur
+                && clip.snapshots[first..end]
+                    .iter()
+                    .all(|s| s.snapshot.mode == SkierMode::Crashed);
+            if dur <= self.config.max_shot_duration_s || short_slide {
                 refined.push(s1);
                 continue;
             }
@@ -476,8 +678,19 @@ impl Director {
                         }
                     }
                 }
+                // Move only editorial cuts to the nearer shoulder of the jump.
+                // Omit a cut if the adjacent landing and takeoff pads overlap.
+                for &(a, b) in &flights {
+                    if a < ct && ct < b {
+                        ct = if ct - a < b - ct { a } else { b };
+                        break;
+                    }
+                }
                 let prev = *refined.last().unwrap();
-                if ct - prev >= min_dur && s1 - ct >= min_dur {
+                if ct - prev >= min_dur
+                    && s1 - ct >= min_dur
+                    && !flights.iter().any(|&(a, b)| a < ct && ct < b)
+                {
                     refined.push(ct);
                 }
             }

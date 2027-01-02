@@ -1,21 +1,27 @@
 //! Gamepad and keyboard input polling, hot-plug handling, last-used device
 //! tracking, and discrete menu navigation actions (SPEC 8.3, 14).
 
-mod feet;
+mod advanced;
+mod hands;
+pub use hands::Surface;
 mod photo;
+mod prefs;
 #[cfg(target_os = "windows")]
 mod touchpad;
 pub(crate) use photo::PhotoInput;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod carve_tests;
+mod advanced_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod feet_tests;
+mod classic_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod finish_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod look_behind_tests;
 
-use crate::settings::SkiControls;
+use advanced::Advanced;
 use firn_sim::input::{Buttons, InputFrame};
 use glam::DVec2;
+pub use prefs::{Prefs, SkiControls};
 use std::collections::HashSet;
 use winit::keyboard::KeyCode::{self, *};
 
@@ -42,14 +48,22 @@ pub struct InputOptions {
     /// Someone is skiing: the right stick is the body, W goes and S slows down, and a
     /// stick held still may be meant. Otherwise these fly a camera.
     pub riding: bool,
+    /// During a fall the right stick can turn an outside camera.
+    pub crash_look: bool,
     /// A manual photo or replay camera. Do not learn a steady, deliberate
     /// deflection as stick drift, and measure right-drags by distance.
     pub framing: bool,
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
+    /// Actual contact, independent of the longer wind-up window in Afterglow.
+    pub surface: Surface,
+    /// A bumper grab accepted by the skier on the last simulation step.
+    pub grab_hand: Option<firn_sim::skier::GrabHand>,
     /// Skiing switch reverses which foot is on the outside of a turn.
     pub backwards: bool,
+    /// Mean cant of the ski bases on snow, radians in boot space.
+    pub ski_edge: f64,
     /// In a flight with time for a flip. After a pop, W and S pressed just before it were
     /// meant for that as well.
     pub soaring: bool,
@@ -64,9 +78,13 @@ impl Default for InputOptions {
             look_sensitivity: 1.0,
             deadzone: 0.1,
             riding: false,
+            crash_look: false,
             framing: false,
             aloft: false,
+            surface: Surface::Snow,
+            grab_hand: None,
             backwards: false,
+            ski_edge: 0.,
             soaring: false,
         }
     }
@@ -87,6 +105,8 @@ pub struct MenuActions {
     pub pause: bool,
     pub tab_prev: bool,
     pub tab_next: bool,
+    /// Bumpers only. E is a digit while typing an invitation.
+    pub code_group: i8,
     pub camera_cycle: bool,
     /// Only a fresh press on snow can start a glance. Holding through a
     /// map start, replay export or pause must not turn the camera around.
@@ -114,8 +134,11 @@ pub struct MenuActions {
     pub map_run: i8,
     /// Cycle live skiers independently of the route list and the waypoint.
     pub map_skier: bool,
-    /// Start a run or ride nearby. Confirm stays available for waypoints.
+    /// On the live map, the south button travels and the stick click marks.
     pub map_start: bool,
+    pub map_mark: bool,
+    /// G or right stick click outside the map (export and wardrobe).
+    pub action_g: bool,
     pub tuning_toggle: bool,
     pub ab_swap: bool,
 }
@@ -274,7 +297,8 @@ impl Rest {
 }
 
 pub struct Controls {
-    feet: feet::Footwork,
+    advanced: Advanced,
+    hands: hands::Hands,
     keys: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
@@ -289,6 +313,8 @@ pub struct Controls {
     air_keys: HashSet<KeyCode>,
     /// How long W and S have been down, s.
     held: [f64; 2],
+    /// W or S had just gone down when the crouch let go. Held to the lip, it asks for a flip.
+    meant: [bool; 2],
     /// Space went down on the snow, or is still down there: letting go pops.
     crouched: bool,
     /// Time left of the flick up that a key cannot do, s.
@@ -320,12 +346,20 @@ impl Default for Controls {
     }
 }
 
+/// Players press the key for a flip up to that long before the lip, s, and it is
+/// noticed a little after it. Without a pop it was `go` or the brake: off a cliff
+/// that would throw them over.
+const EARLY: f64 = 0.35;
+/// Players let go of the crouch 0.2 to 0.35 s before the lip.
+const POPPED: f64 = 0.5;
+
 impl Controls {
     pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let pad = gilrs::Gilrs::new().ok();
         Self {
-            feet: feet::Footwork::default(),
+            advanced: Advanced::default(),
+            hands: hands::Hands::default(),
             keys: HashSet::new(),
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
@@ -337,6 +371,7 @@ impl Controls {
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
             held: [0.; 2],
+            meant: [false; 2],
             crouched: false,
             flick: 0.,
             popped: 0.,
@@ -424,7 +459,8 @@ impl Controls {
 
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
-        self.feet = feet::Footwork::default();
+        self.advanced = Advanced::default();
+        self.hands = hands::Hands::default();
         self.wait_for_release = true;
         self.photo_held = [false; 4];
         self.swallowed.clear();
@@ -442,7 +478,8 @@ impl Controls {
     /// Swallows any keys or gamepad buttons still held when a modal box closes so
     /// typed letters, Enter, Space, or Esc cannot leak into the resumed game.
     pub fn disarm_after_modal(&mut self) {
-        self.feet = feet::Footwork::default();
+        self.advanced = Advanced::default();
+        self.hands = hands::Hands::default();
         self.swallowed.extend(self.keys.drain());
         self.pressed.clear();
         self.prev_keys.clear();
@@ -452,6 +489,19 @@ impl Controls {
         self.mouse_look = DVec2::ZERO;
         self.nav = NavRepeat::default();
         self.wait_for_release = true;
+    }
+
+    /// A name can be closed while scrolling its keyboard. Hold the
+    /// navigation stick until it returns to rest, like a photo orbit.
+    pub(crate) fn disarm_after_name(&mut self) {
+        self.disarm_after_modal();
+        if let Some((_, pad)) = self
+            .pads
+            .iter()
+            .find(|(id, _)| Some(*id) == self.active_pad)
+        {
+            self.photo_held[0] |= pad.lx.abs().max(pad.ly.abs()) > 0.45;
+        }
     }
 
     // Select from complete snapshots on both platforms. A hot-plug, a
@@ -475,7 +525,8 @@ impl Controls {
         let id = selected.map(|(id, _)| *id);
         self.prev_pad = id.map(previous).unwrap_or_default();
         if self.active_pad != id {
-            self.feet = feet::Footwork::default();
+            self.advanced = Advanced::default();
+            self.hands = hands::Hands::default();
             self.photo_held = [false; 4];
             self.nav = NavRepeat::default();
             self.rest = Default::default();
@@ -680,15 +731,13 @@ impl Controls {
 
     fn note_air_keys(&mut self, options: InputOptions, dt: f64) {
         const KEYS: [KeyCode; 6] = [KeyW, KeyS, ArrowUp, ArrowDown, ArrowLeft, ArrowRight];
-        /// Players press the key for a flip up to that long before the lip, s, and it is
-        /// noticed a little after it. Without a pop it was `go` or the brake: off a cliff
-        /// that would throw them over.
-        const EARLY: f64 = 0.35;
         let [aloft, soaring] = [options.aloft, options.soaring].map(|on| on && options.riding);
         for (i, key) in [KeyW, KeyS].into_iter().enumerate() {
             let down = self.held_or_tapped(key);
             self.held[i] = if down { self.held[i] + dt } else { 0. };
-            if down && soaring && self.popped > 0. && self.held[i] < EARLY {
+            self.meant[i] &= down && self.popped > POPPED - EARLY;
+            let early = self.meant[i] || self.held[i] < EARLY;
+            if down && soaring && self.popped > 0. && early {
                 self.air_keys.insert(key);
             }
         }
@@ -707,8 +756,6 @@ impl Controls {
     fn note_crouch(&mut self, options: InputOptions, dt: f64) {
         /// Long enough for a frame or two at any rate, s.
         const FLICK: f64 = 0.06;
-        /// Players let go of the crouch 0.2 to 0.35 s before the lip.
-        const POPPED: f64 = 0.5;
         self.flick = (self.flick - dt).max(0.);
         self.popped = (self.popped - dt).max(0.);
         let held = options.riding && self.held_or_tapped(Space);
@@ -718,6 +765,9 @@ impl Controls {
         } else if std::mem::take(&mut self.crouched) && options.riding {
             self.flick = FLICK;
             self.popped = POPPED;
+            // The forecast of a long flight can come after the key is no longer
+            // new. Settle here what it means, for as long as the lip may take.
+            self.meant = self.held.map(|t| t > 0. && t < EARLY);
         }
     }
 
@@ -732,42 +782,26 @@ impl Controls {
         let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
         let left = DVec2::new(stick(pad.lx), stick(pad.ly));
         let right = DVec2::new(stick(pad.rx), stick(pad.ry));
-        let looking = !options.riding || pad.lb;
+        let looking = !options.riding || options.crash_look || pad.lb;
         let [look, body] = if looking {
             [right, DVec2::ZERO]
         } else {
             [DVec2::ZERO, right]
         };
-        let layout = if options.riding {
-            options.layout
+        let advanced = options.riding && options.layout == SkiControls::Advanced;
+        let triggers = [trigger(pad.lt), trigger(pad.rt)];
+        let axes = if advanced {
+            (self.advanced).map(options.aloft, left, body, triggers, pad.rb, looking, dt)
         } else {
-            SkiControls::Classic
+            self.advanced = Advanced::default();
+            advanced::classic(options.aloft, left, body, triggers)
         };
-        let mut axes = self.feet.map(
-            layout,
-            options.aloft,
-            left,
-            body,
-            [trigger(pad.lt), trigger(pad.rt)],
-            pad.rb,
-            looking,
-            dt,
-        );
-        if matches!(layout, SkiControls::TriggerTurns | SkiControls::Carve) && options.backwards {
-            axes.pressure = -axes.pressure;
-        }
         let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };
         let k = |key| {
             let held = self.held_or_tapped(key) && !self.air_keys.contains(&key);
             if held { 1. } else { 0. }
         };
         let mut buttons = Buttons::default();
-        if axes.spin_request {
-            buttons = buttons.with(Buttons::AIR_SPIN);
-        }
-        if layout == SkiControls::TriggerTurns && !options.aloft && axes.body.y < 0. {
-            buttons = buttons.with(Buttons::TUCK);
-        }
         if axes.slide {
             buttons = buttons.with(Buttons::SLIDE);
         }
@@ -804,12 +838,10 @@ impl Controls {
             let ahead = axes.stance + air(KeyW) - air(KeyS);
             let up = air(ArrowUp) - air(ArrowDown);
             let aside = air(ArrowRight) - air(ArrowLeft);
-            InputFrame::from_axes(steer, ahead, go, slow, buttons)
-                .with_body(
-                    axes.body.y + k(KeyE) - k(Space) + up + f64::from(self.flick > 0.),
-                    axes.body.x + aside,
-                )
-                .with_feet(axes.pressure, axes.split, axes.lead)
+            InputFrame::from_axes(steer, ahead, go, slow, buttons).with_body(
+                axes.body.y + k(KeyE) - k(Space) + up + f64::from(self.flick > 0.),
+                axes.body.x + aside,
+            )
         } else {
             let ahead = left.y + k(KeyW) - k(KeyS);
             InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
@@ -824,7 +856,38 @@ impl Controls {
         options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
-        self.frame_with_pad(pad, dt, options)
+        self.live_frame(pad, dt, options)
+    }
+
+    // Identify a sideways push on the mapped axes before filtering them or
+    // recording. Neutral frames must remain neutral for menus and takeovers.
+    fn live_frame(
+        &mut self,
+        pad: PadSnapshot,
+        dt: f64,
+        options: InputOptions,
+    ) -> (InputFrame, DVec2, MenuActions) {
+        let mut pad = pad;
+        let (hand, cycle) = self.hands.read(&mut pad, dt, options);
+        let (mut ski, look, mut actions) = self.frame_with_pad(pad, dt, options);
+        if options.riding && !actions.mountain_map {
+            actions.camera_cycle |= cycle;
+            // Keep the analog axes for pops, shifties and replays. An arrow
+            // key in flight still selects a grab without a bumper.
+            let arrows = [ArrowUp, ArrowDown, ArrowLeft, ArrowRight]
+                .iter()
+                .any(|key| self.air_keys.contains(key));
+            if hand != Buttons::default() {
+                ski.buttons = ski.buttons.with(hand);
+            } else if !arrows && (ski.side != 0 || ski.body != 0) && (pad.rx != 0. || pad.ry != 0.)
+            {
+                ski.buttons = ski.buttons.with(Buttons::NO_GRAB);
+            }
+        }
+        if options.riding {
+            ski = ski.with_side_spin();
+        }
+        (ski, look, actions)
     }
 
     /// Snapshot shared by native, browser and scripted gamepad input.
@@ -840,7 +903,7 @@ impl Controls {
         }
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
-        let feet = options.riding && options.layout != SkiControls::Classic;
+        let advanced = options.riding && options.layout == SkiControls::Advanced;
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
@@ -870,26 +933,29 @@ impl Controls {
 
         let [older, newer] = self.trigger_edges(pad);
         let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
+        let south = pad_edge(pad.south, self.prev_pad.south);
+        let stick_click = pad_edge(pad.right_click, self.prev_pad.right_click);
         let actions = MenuActions {
             up,
             down,
             left,
             right,
             nav_repeat: (0..4).any(|i| nav[i] && held[i]),
-            confirm: key_edge(Enter) || key_edge(Space) || pad_edge(pad.south, self.prev_pad.south),
+            confirm: key_edge(Enter) || key_edge(Space) || south,
             back: key_edge(Escape) || key_edge(Backspace) || pad_edge(pad.east, self.prev_pad.east),
             backspace: key_edge(Backspace),
             pause: key_edge(Escape) || pad_edge(pad.start, self.prev_pad.start),
             tab_prev: key_edge(KeyQ) || pad_edge(pad.lb, self.prev_pad.lb),
+            code_group: i8::from(pad_edge(pad.rb, self.prev_pad.rb))
+                - i8::from(pad_edge(pad.lb, self.prev_pad.lb)),
             tab_next: key_edge(KeyE) || pad_edge(pad.rb, self.prev_pad.rb),
             camera_cycle: key_edge(KeyC)
-                || if feet {
+                || if advanced {
                     pad_edge(pad.dpad_up, self.prev_pad.dpad_up)
                 } else {
                     pad_edge(pad.rb, self.prev_pad.rb)
                 },
-            look_behind: options.riding
-                && (key_edge(KeyB) || pad_edge(pad.right_click, self.prev_pad.right_click)),
+            look_behind: options.riding && (key_edge(KeyB) || stick_click),
             look_behind_held: options.riding && (self.held_or_tapped(KeyB) || pad.right_click),
             replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             photo: self.photo_input(pad, key_edge),
@@ -913,13 +979,15 @@ impl Controls {
                 key_edge(ArrowUp) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             ),
             map_skier: key_edge(KeyN) || pad_edge(pad.left_click, self.prev_pad.left_click),
-            map_start: key_edge(KeyG) || pad_edge(pad.right_click, self.prev_pad.right_click),
+            map_start: key_edge(KeyG) || south,
+            map_mark: stick_click,
+            action_g: key_edge(KeyG) || stick_click,
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
         };
 
         // The opening click uses the map's own axes so held triggers and
-        // sticks are disarmed until release even in the two-foot layout.
+        // sticks are disarmed until release in either layout.
         let options = if actions.mountain_map {
             InputOptions {
                 riding: false,
@@ -967,7 +1035,8 @@ mod tests {
 
     pub(crate) fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
-            feet: feet::Footwork::default(),
+            advanced: Advanced::default(),
+            hands: hands::Hands::default(),
             keys,
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
@@ -979,6 +1048,7 @@ mod tests {
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
             held: [0.; 2],
+            meant: [false; 2],
             crouched: false,
             flick: 0.,
             popped: 0.,
@@ -993,6 +1063,111 @@ mod tests {
             #[cfg(target_os = "macos")]
             mac: None,
             active_pad: None,
+        }
+    }
+
+    #[test]
+    fn only_sideways_requests_carry_the_spin_rule_on_tape() {
+        for layout in [SkiControls::Classic, SkiControls::Advanced] {
+            let mut c = test_controls(HashSet::new());
+            c.last_device = InputDevice::Gamepad;
+            let options = InputOptions {
+                riding: true,
+                layout,
+                ..Default::default()
+            };
+            let blank = PadSnapshot::default();
+            assert_eq!(
+                c.live_frame(blank, 1. / 60., options).0,
+                InputFrame::default()
+            );
+            for (pad, sideways) in [
+                (PadSnapshot { lx: 1., ..blank }, true),
+                (
+                    PadSnapshot {
+                        lx: 1.,
+                        ly: 0.05,
+                        ..blank
+                    },
+                    true,
+                ),
+                (PadSnapshot { ly: -1., ..blank }, false),
+                (PadSnapshot { ly: 1., ..blank }, false),
+                (
+                    PadSnapshot {
+                        lx: 0.72,
+                        ly: -0.72,
+                        ..blank
+                    },
+                    false,
+                ),
+                (
+                    PadSnapshot {
+                        lx: -0.72,
+                        ly: 0.72,
+                        ..blank
+                    },
+                    false,
+                ),
+            ] {
+                let ski = c.live_frame(pad, 1. / 60., options).0;
+                assert_eq!(ski.buttons.has(Buttons::SIDE_SPIN), sideways);
+                assert_eq!(ski.mirrored().buttons, ski.buttons);
+                let air = InputOptions {
+                    aloft: true,
+                    soaring: true,
+                    ..options
+                };
+                let airborne = c.live_frame(pad, 1. / 60., air).0;
+                assert_eq!(airborne.buttons.has(Buttons::SIDE_SPIN), sideways);
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_name_editor_does_not_adjust_the_skier_underneath() {
+        use crate::game::{
+            GameSession, UiCommand,
+            wardrobe::{Dress, Tab},
+        };
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.apply_command(UiCommand::OpenWardrobe);
+        game.apply_command(UiCommand::Dress(Dress::Tab(Tab::Body)));
+        game.apply_command(UiCommand::Dress(Dress::Focus(1)));
+        let dt = 1. / 60.;
+        for (stick, save) in [(false, false), (true, true)] {
+            let mut controls = test_controls(HashSet::new());
+            let before = game.settings.look.body.places()[0];
+            game.apply_command(UiCommand::Dress(Dress::Name));
+            let ctx = egui::Context::default();
+            for frame in 0..70 {
+                let right = frame != 68;
+                let raw = PadSnapshot {
+                    dpad_right: right && !stick,
+                    lx: f64::from(right && stick),
+                    east: !save && frame == 25,
+                    north: save && frame == 25,
+                    ..Default::default()
+                };
+                let pad = controls.select_pad(&[(0, raw)]);
+                let (input, look, actions) =
+                    controls.frame_with_pad(pad, dt, InputOptions::default());
+                if game.name_editor.is_some() {
+                    game.name_input(actions);
+                    crate::ui::screens::painted(&ctx, &mut game, egui::vec2(800., 450.), vec![]);
+                    if game.name_editor.is_none() {
+                        controls.disarm_after_name();
+                    }
+                } else {
+                    game.step_frame(dt, input, look, actions);
+                }
+                assert_eq!(game.name_editor.is_some(), frame < 25);
+                assert_eq!(
+                    game.settings.look.body.places()[0],
+                    before + i8::from(frame == 69),
+                    "frame {frame}, stick {stick}"
+                );
+            }
         }
     }
 
@@ -1019,27 +1194,26 @@ mod tests {
             };
             for exit in [Confirm::Quit, Confirm::Leave] {
                 step(&mut game, true, false);
-                let row = game.pause_focus;
+                let row = game.menus.pause_focus;
                 for _ in 0..8 {
                     step(&mut game, true, true);
-                    assert_eq!((game.confirm, game.confirm_choice), (Some(exit), 0));
+                    assert_eq!((game.confirm, game.menus.confirm_choice), (Some(exit), 0));
                 }
                 step(&mut game, false, false);
                 step(&mut game, false, true);
                 step(&mut game, false, false);
                 assert!(game.confirm.is_none() && !game.quit_requested);
-                assert_eq!((game.screen, game.pause_focus), (Screen::Pause, row));
+                assert_eq!((game.screen, game.menus.pause_focus), (Screen::Pause, row));
             }
         }
     }
 
-    #[cfg(feature = "rhythm")]
     #[test]
     fn back_from_afterglow_swallows_held_buttons_and_does_not_open_quit() {
         use crate::game::{GameSession, Screen, UiCommand};
         let mut game = GameSession::new_sync(Default::default(), false).unwrap();
         let mut rhythm = crate::rhythm::Rhythm::default();
-        let focus = game.title_focus;
+        let focus = game.menus.title_focus;
         for keyboard in [false, true] {
             let mut controls = test_controls(HashSet::new());
             game.apply_command(UiCommand::OpenAfterglow);
@@ -1066,17 +1240,19 @@ mod tests {
                 assert!(!actions.confirm && !actions.back && !actions.feedback);
                 game.step_frame(dt, input, look, actions);
                 assert!(!game.afterglow_open && game.confirm.is_none());
-                assert_eq!((game.screen, game.title_focus), (Screen::Title, focus));
+                assert_eq!(
+                    (game.screen, game.menus.title_focus),
+                    (Screen::Title, focus)
+                );
             }
         }
     }
 
-    #[cfg(feature = "rhythm")]
     #[test]
     fn title_track_shortcuts_are_single_edges_without_menu_navigation() {
         use crate::game::{GameSession, Screen};
         let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-        let focus = game.title_focus;
+        let focus = game.menus.title_focus;
         for (key, lt, rt) in [(BracketLeft, 1., 0.), (BracketRight, 0., 1.)] {
             for keyboard in [true, false] {
                 let mut controls = test_controls(HashSet::new());
@@ -1097,7 +1273,10 @@ mod tests {
                     );
                     assert!(!a.confirm && !a.slow_mo && !a.tab_prev && !a.tab_next);
                     game.step_frame(1. / 60., input, look, a);
-                    assert_eq!((game.screen, game.title_focus), (Screen::Title, focus));
+                    assert_eq!(
+                        (game.screen, game.menus.title_focus),
+                        (Screen::Title, focus)
+                    );
                 }
             }
         }
@@ -1138,7 +1317,7 @@ mod tests {
         use crate::game::{GameSession, Screen, UiCommand};
         let mut game = GameSession::new_sync(Default::default(), true).unwrap();
         game.drop_in_sync().unwrap();
-        let index = game.settings.drop_index;
+        let index = game.settings.run.drop_index;
         let spawn = game.ride.start();
         game.apply_command(UiCommand::EnterMountainMap);
         game.apply_command(UiCommand::MapRun(index + 1));
@@ -1151,7 +1330,7 @@ mod tests {
             controls.frame_with_pad(pad, 1. / 60., InputOptions::default());
         game.step_frame(1. / 60., input, look, actions);
         assert_ne!(game.screen, Screen::MountainMap);
-        assert_eq!(game.settings.drop_index, index);
+        assert_eq!(game.settings.run.drop_index, index);
         assert_eq!(game.ride.start(), spawn);
     }
 
@@ -1184,6 +1363,7 @@ mod tests {
             let mut controls = test_controls(HashSet::new());
             game.apply_command(UiCommand::EnterMountainMap);
             let mut press = |key, button| {
+                let had_mark = game.map.on_mark();
                 if !pad {
                     controls.key_event(key, true);
                 }
@@ -1204,6 +1384,11 @@ mod tests {
                     let (input, look, actions) = controls.frame_with_pad(state, 1. / 60., options);
                     assert!(!actions.look_behind);
                     game.step_frame(1. / 60., input, look, actions);
+                    if key == Enter {
+                        assert_eq!(game.screen, Screen::MountainMap);
+                        assert_eq!(game.map.on_mark(), !had_mark, "pad {pad}, held {held}");
+                        assert_eq!(game.map.zoom, 1.);
+                    }
                     if options.riding {
                         let ahead = game.last_snapshot.pelvis.forward();
                         assert!(game.view().direction.dot(ahead) > 0.);
@@ -1217,15 +1402,22 @@ mod tests {
                     ..Default::default()
                 },
             );
+            // Hold across frames to leave a mark, then click again to clear it.
+            let stick = PadSnapshot {
+                right_click: true,
+                ..Default::default()
+            };
+            press(Enter, stick);
+            press(Enter, stick);
             press(
                 KeyG,
                 PadSnapshot {
-                    right_click: true,
+                    south: true,
                     ..Default::default()
                 },
             );
             assert_eq!(game.screen, Screen::Skiing);
-            assert_eq!(game.settings.drop_index, if pad { 2 } else { 1 });
+            assert_eq!(game.settings.run.drop_index, if pad { 2 } else { 1 });
         }
     }
 
@@ -1373,7 +1565,7 @@ mod tests {
             step(&mut game, true);
             step(&mut game, true);
             assert_eq!(game.ride.pin(), None);
-            assert_eq!((game.screen, game.pause_focus), (Screen::Pause, 0));
+            assert_eq!((game.screen, game.menus.pause_focus), (Screen::Pause, 0));
             step(&mut game, false);
             step(&mut game, true);
             assert_eq!(game.ride.pin(), Some(pin));
@@ -1394,11 +1586,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "loads Mount Firn and Alderhorn and bakes weather for both input devices"]
-    fn keyboard_and_gamepad_choose_a_line_on_both_mountains() {
-        for mountain in ["firn", firn_world::HOME] {
-            exercise_picker(mountain);
-        }
+    #[ignore = "loads the mountain and bakes weather for both input devices"]
+    fn keyboard_and_gamepad_choose_a_line_on_the_mountain() {
+        exercise_picker(firn_world::HOME);
     }
 
     fn exercise_picker(place: &str) {
@@ -1421,6 +1611,9 @@ mod tests {
                         ArrowRight => pad.dpad_right = true,
                         ArrowLeft => pad.dpad_left = true,
                         ArrowUp => pad.ly = 1.,
+                        Enter if game.screen == Screen::MountainMap && !game.choosing_run() => {
+                            pad.right_click = true
+                        }
                         Enter => pad.south = true,
                         Escape => pad.east = true,
                         KeyE => pad.rb = true,
@@ -1449,7 +1642,7 @@ mod tests {
                 }
             };
             assert_eq!(
-                game.title_items()[game.title_focus].command,
+                game.title_items()[game.menus.title_focus].command,
                 UiCommand::DropIn
             );
             let map_pos = game
@@ -1470,24 +1663,24 @@ mod tests {
                 crate::capture::menus::wait_for_place(&mut game).unwrap();
             }
             assert_eq!(game.screen, Screen::Overview);
-            let choice = game.settings.drop_index;
-            assert_eq!(game.overview_tab, OverviewTab::Conditions);
-            while game.settings.weather_index < game.custom_weather_index() {
-                let previous = game.settings.weather_index;
+            let choice = game.settings.run.drop_index;
+            assert_eq!(game.menus.overview_tab, OverviewTab::Conditions);
+            while game.settings.run.weather_index < game.custom_weather_index() {
+                let previous = game.settings.run.weather_index;
                 press(&mut game, ArrowDown);
-                assert_eq!(game.settings.weather_index, previous + 1);
+                assert_eq!(game.settings.run.weather_index, previous + 1);
             }
             press(&mut game, ArrowDown);
-            let seed = game.settings.custom_weather.seed;
+            let seed = game.settings.run.custom_weather.seed;
             press(&mut game, ArrowRight);
-            assert_eq!(game.settings.custom_weather.seed, seed.wrapping_add(1));
+            assert_eq!(game.settings.run.custom_weather.seed, seed.wrapping_add(1));
             press(&mut game, KeyE);
-            assert_eq!(game.overview_tab, OverviewTab::GearAndLight);
-            let light = game.settings.time_of_day;
+            assert_eq!(game.menus.overview_tab, OverviewTab::GearAndLight);
+            let light = game.settings.run.time_of_day;
             let ski = game.settings.ski;
             let kit = game.settings.look;
             press(&mut game, ArrowDown);
-            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+            assert_eq!(game.menus.gear_row, crate::game::GearRow::Poles);
             press(&mut game, ArrowRight);
             assert_ne!(game.settings.look, kit);
             assert_eq!(game.settings.ski, ski);
@@ -1501,39 +1694,39 @@ mod tests {
             assert_eq!(game.settings.look, kit);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Overview);
-            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+            assert_eq!(game.menus.gear_row, crate::game::GearRow::Poles);
             press(&mut game, ArrowDown);
             assert_eq!(
-                game.settings.time_of_day, light,
+                game.settings.run.time_of_day, light,
                 "changing rows keeps the light"
             );
             press(&mut game, ArrowRight);
-            assert_ne!(game.settings.time_of_day, light);
+            assert_ne!(game.settings.run.time_of_day, light);
             assert_eq!(game.settings.ski, ski);
-            let next_light = game.settings.time_of_day;
+            let next_light = game.settings.run.time_of_day;
             press(&mut game, ArrowUp);
-            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+            assert_eq!(game.menus.gear_row, crate::game::GearRow::Poles);
             press(&mut game, ArrowUp);
             press(&mut game, ArrowLeft);
             assert_ne!(game.settings.ski, ski);
-            assert_eq!(game.settings.time_of_day, next_light);
+            assert_eq!(game.settings.run.time_of_day, next_light);
             press(&mut game, ArrowRight);
             assert_eq!(game.settings.ski, ski);
             press(&mut game, KeyQ);
             press(&mut game, KeyX);
             assert!(matches!(game.screen, Screen::Settings { .. }));
             press(&mut game, ArrowDown);
-            let row = game.options_focus;
+            let row = game.menus.options_focus;
             press(&mut game, KeyX);
             assert!(game.confirm.is_some());
-            assert_eq!(game.confirm_choice, 0);
+            assert_eq!(game.menus.confirm_choice, 0);
             press(&mut game, Enter);
             assert!(game.confirm.is_none());
-            assert_eq!(game.options_focus, row);
+            assert_eq!(game.menus.options_focus, row);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Overview);
-            assert_eq!(game.settings.drop_index, choice);
-            assert_eq!(game.overview_tab, OverviewTab::Conditions);
+            assert_eq!(game.settings.run.drop_index, choice);
+            assert_eq!(game.menus.overview_tab, OverviewTab::Conditions);
             press(&mut game, KeyQ);
             press(&mut game, KeyY);
             assert!(game.scout_from_overview);
@@ -1543,18 +1736,18 @@ mod tests {
             assert_eq!(game.screen, Screen::MountainMap);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
-            assert_eq!(game.title_focus, map_pos);
+            assert_eq!(game.menus.title_focus, map_pos);
             game.apply_command(UiCommand::OpenControls);
-            assert_eq!(game.guide, Guide::Basics);
+            assert_eq!(game.menus.guide, Guide::Basics);
             press(&mut game, ArrowRight);
-            assert_eq!(game.guide, Guide::Skiing);
+            assert_eq!(game.menus.guide, Guide::Skiing);
             press(&mut game, KeyE);
-            assert_eq!(game.guide, Guide::Tricks);
+            assert_eq!(game.menus.guide, Guide::Tricks);
             press(&mut game, ArrowLeft);
-            assert_eq!(game.guide, Guide::Skiing);
+            assert_eq!(game.menus.guide, Guide::Skiing);
             press(&mut game, KeyQ);
             press(&mut game, KeyQ);
-            assert_eq!(game.guide, Guide::Camera);
+            assert_eq!(game.menus.guide, Guide::Camera);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
             check_together(&mut game, &mut press);
@@ -1576,8 +1769,8 @@ mod tests {
             press(&mut game, Enter);
             crate::capture::menus::wait_for_place(&mut game).unwrap();
             assert_eq!(game.screen, Screen::Skiing);
-            assert_eq!(game.ride.place(), game.settings.place);
-            assert_eq!(game.settings.drop_index, choice);
+            assert_eq!(game.ride.place(), game.settings.run.place);
+            assert_eq!(game.settings.run.drop_index, choice);
             check_playback(&mut game, &mut press);
             check_map(&mut game, &mut press);
             game.focus_lost();
@@ -1595,7 +1788,7 @@ mod tests {
             assert_eq!(game.last_snapshot.tick, tick);
             assert_eq!(game.setup_summary(), setup);
             assert_eq!(
-                game.pause_items()[game.pause_focus].command,
+                game.pause_items()[game.menus.pause_focus].command,
                 UiCommand::GoOverview
             );
             press(&mut game, ArrowDown);
@@ -1604,7 +1797,7 @@ mod tests {
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Pause);
             assert_eq!(
-                game.pause_items()[game.pause_focus].command,
+                game.pause_items()[game.menus.pause_focus].command,
                 UiCommand::EnterMountainMap
             );
             let tick = game.last_snapshot.tick;
@@ -1612,18 +1805,18 @@ mod tests {
                 press(&mut game, ArrowDown);
             }
             assert_eq!(
-                game.pause_items()[game.pause_focus].command,
+                game.pause_items()[game.menus.pause_focus].command,
                 UiCommand::OpenControls
             );
             press(&mut game, Enter);
             assert!(matches!(game.screen, Screen::Controls { .. }));
-            assert_eq!(game.guide, Guide::Basics);
+            assert_eq!(game.menus.guide, Guide::Basics);
             press(&mut game, KeyE);
-            assert_eq!(game.guide, Guide::Skiing);
+            assert_eq!(game.menus.guide, Guide::Skiing);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Pause);
             assert_eq!(
-                game.pause_items()[game.pause_focus].command,
+                game.pause_items()[game.menus.pause_focus].command,
                 UiCommand::OpenControls
             );
             assert_eq!(game.last_snapshot.tick, tick);
@@ -1637,15 +1830,16 @@ mod tests {
     ) {
         use crate::game::{
             Screen, UiCommand,
-            lobby::{Action, HAS_MOUNTAIN, JOIN},
+            lobby::{Action, JOIN},
         };
         game.apply_command(UiCommand::OpenTogether);
         let chosen =
             |game: &crate::game::GameSession| game.friends_menu()[game.lobby.focus].command.clone();
-        if HAS_MOUNTAIN {
-            assert_eq!(chosen(game), UiCommand::Together(Action::Mountain));
-            press(game, ArrowDown);
-        }
+        assert_eq!(chosen(game), UiCommand::Together(Action::CreateAndCopy));
+        press(game, ArrowDown);
+        assert_eq!(chosen(game), UiCommand::Together(Action::InternetJoin));
+        press(game, ArrowDown);
+        press(game, Enter);
         assert_eq!(chosen(game), UiCommand::Together(Action::Host));
         press(game, ArrowDown);
         assert_eq!(chosen(game), UiCommand::Together(Action::Address));
@@ -1664,6 +1858,8 @@ mod tests {
         press(game, Escape);
         assert_eq!(chosen(game), UiCommand::Together(Action::Address));
         assert!(!game.lobby.entering);
+        press(game, Escape);
+        assert_eq!(chosen(game), UiCommand::Together(Action::Network));
         press(game, Escape);
         assert_eq!(game.screen, Screen::Title);
     }
@@ -1706,8 +1902,8 @@ mod tests {
         let original = game.settings.look;
         press(game, ArrowRight);
         assert_eq!(
-            game.settings.look.sculpt.level(Feature::Spacing as usize),
-            14
+            game.settings.look.sculpt.place(Feature::Spacing as usize),
+            Some(1)
         );
         press(game, Enter);
         assert!(game.wardrobe.as_ref().unwrap().side_on());
@@ -1715,8 +1911,8 @@ mod tests {
         assert_eq!(game.settings.look, original);
         press(game, KeyY);
         assert_eq!(
-            game.settings.look.sculpt.level(Feature::Spacing as usize),
-            14
+            game.settings.look.sculpt.place(Feature::Spacing as usize),
+            Some(1)
         );
         press(game, KeyY);
         assert_eq!(game.settings.look, original);
@@ -1744,7 +1940,7 @@ mod tests {
         use crate::game::Screen;
         press(game, KeyM);
         assert_eq!(game.screen, Screen::MountainMap);
-        let drop = game.settings.drop_index;
+        let drop = game.settings.run.drop_index;
         let tick = game.ride.snapshot().tick;
         let next = (game.map.selected + 1) % game.mapped_place().lines.len();
         press(game, ArrowDown);
@@ -1763,7 +1959,7 @@ mod tests {
         assert_eq!(game.map.zoom, 1.);
         press(game, Space);
         assert!(game.map.zoom > 1. && game.map.waypoint.is_none());
-        assert_eq!(game.settings.drop_index, drop);
+        assert_eq!(game.settings.run.drop_index, drop);
         assert_eq!(game.ride.snapshot().tick, tick);
         press(game, KeyM);
         assert_eq!(game.screen, Screen::Skiing);
@@ -1788,17 +1984,17 @@ mod tests {
         let tick = game.ride.snapshot().tick;
         game.apply_command(UiCommand::EnterReplay);
         idle(game, 170);
-        assert_eq!(game.playback.opacity(false), 0.);
+        assert_eq!(game.replay.playback.opacity(false), 0.);
         press(game, Enter);
-        assert!(game.replay_player.as_ref().unwrap().is_paused());
-        assert_eq!(game.playback.opacity(false), 1.);
-        let at = game.replay_player.as_ref().unwrap().replay_time();
+        assert!(game.replay.player.as_ref().unwrap().is_paused());
+        assert_eq!(game.replay.playback.opacity(false), 1.);
+        let at = game.replay.player.as_ref().unwrap().replay_time();
         press(game, ArrowLeft);
-        assert!(game.replay_player.as_ref().unwrap().replay_time() < at);
+        assert!(game.replay.player.as_ref().unwrap().replay_time() < at);
         press(game, KeyT);
-        assert!(game.replay_player.as_ref().unwrap().manual_slow_motion());
+        assert!(game.replay.player.as_ref().unwrap().manual_slow_motion());
         press(game, KeyO);
-        assert!(game.replay_player.as_ref().unwrap().is_free_orbit());
+        assert!(game.replay.player.as_ref().unwrap().is_free_orbit());
         let eye = game.last_view.eye;
         // The button is still held on the frame after pausing. It sends
         // a pole push as it would on skis but no second confirm edge.
@@ -1816,8 +2012,8 @@ mod tests {
             "holding Pause moved the orbit camera"
         );
         press(game, KeyC);
-        assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
-        assert!(game.replay_camera.is_some());
+        assert!(!game.replay.player.as_ref().unwrap().is_free_orbit());
+        assert!(game.replay.camera.is_some());
         assert_eq!(game.ride.snapshot().tick, tick);
         press(game, Escape);
         assert_eq!(game.screen, Screen::Skiing);
@@ -1835,21 +2031,22 @@ mod tests {
             settings::{CameraPreset, GraphicsTier, Resolution},
         };
         let tick = game.last_snapshot.tick;
-        let focused =
-            |game: &crate::game::GameSession| game.options_tab.options()[game.options_focus];
+        let focused = |game: &crate::game::GameSession| {
+            game.menus.options_tab.options()[game.menus.options_focus]
+        };
         press(game, ArrowDown);
         assert_eq!(
-            game.pause_items()[game.pause_focus].command,
+            game.pause_items()[game.menus.pause_focus].command,
             UiCommand::OpenSettings
         );
         press(game, Enter);
-        assert_eq!(game.options_tab, OptionsTab::Interface);
+        assert_eq!(game.menus.options_tab, OptionsTab::Interface);
         press(game, KeyE);
         press(game, KeyY);
         assert!(matches!(game.screen, Screen::Controls { .. }));
-        assert_eq!(game.guide, crate::game::Guide::Skiing);
+        assert_eq!(game.menus.guide, crate::game::Guide::Skiing);
         press(game, Escape);
-        assert_eq!(game.options_tab, OptionsTab::Controls);
+        assert_eq!(game.menus.options_tab, OptionsTab::Controls);
         press(game, KeyE);
         assert_eq!(focused(game), OptionId::Camera);
         press(game, KeyY);
@@ -1857,42 +2054,42 @@ mod tests {
         let eye = game.view().eye;
         press(game, ArrowRight);
         press(game, ArrowRight);
-        assert_eq!(game.settings.camera, CameraPreset::First);
+        assert_eq!(game.settings.view.camera, CameraPreset::First);
         assert_ne!(game.view().eye, eye);
         press(game, ArrowDown);
         press(game, ArrowRight);
-        assert_eq!(game.settings.fov, 58.);
+        assert_eq!(game.settings.view.fov, 58.);
         press(game, Escape);
         assert!(!game.settings_preview);
         assert_eq!(focused(game), OptionId::FieldOfView);
         press(game, ArrowDown);
         press(game, ArrowDown);
         press(game, Enter);
-        assert!(game.settings.reduced_motion);
+        assert!(game.settings.ui.reduced_motion);
         press(game, ArrowDown);
         assert_eq!(focused(game), OptionId::Camera);
         press(game, KeyE);
-        assert_eq!(game.options_tab, OptionsTab::Display);
+        assert_eq!(game.menus.options_tab, OptionsTab::Display);
         press(game, ArrowUp);
         assert_eq!(focused(game), OptionId::ShowFps);
         #[cfg(not(target_arch = "wasm32"))]
         {
             press(game, ArrowRight);
-            assert!(game.settings.show_fps && game.settings.fps_only);
+            assert!(game.settings.ui.show_fps && game.settings.ui.fps_only);
             press(game, ArrowRight);
-            assert!(game.settings.show_fps && !game.settings.fps_only);
+            assert!(game.settings.ui.show_fps && !game.settings.ui.fps_only);
             press(game, Enter);
-            assert!(!game.settings.show_fps);
+            assert!(!game.settings.ui.show_fps);
             press(game, ArrowUp);
             assert_eq!(focused(game), OptionId::BuildLabel);
             press(game, Enter);
-            assert!(game.settings.build_label_menus_only);
+            assert!(game.settings.ui.build_label_menus_only);
             press(game, Enter);
-            assert!(!game.settings.build_label_menus_only);
+            assert!(!game.settings.ui.build_label_menus_only);
         }
         press(game, ArrowUp);
         assert_eq!(focused(game), OptionId::Resolution);
-        for scale in [1., 0.85, 0.75, 0.67, 0.5, 0.5] {
+        for scale in [1., 0.99, 0.98, 0.97] {
             press(game, ArrowLeft);
             assert_eq!(game.render_cfg.scale, scale);
             assert!(!game.render_cfg.dynamic);
@@ -1900,19 +2097,29 @@ mod tests {
         press(game, KeyX);
         press(game, ArrowRight);
         press(game, Enter);
-        assert_eq!(game.settings.resolution, Resolution::Automatic);
-        assert!(game.render_cfg.dynamic && game.settings.reduced_motion);
+        assert_eq!(game.settings.picture.resolution, Resolution::Automatic);
+        assert!(game.render_cfg.dynamic && game.settings.ui.reduced_motion);
         press(game, KeyE);
         press(game, ArrowLeft);
         press(game, ArrowLeft);
-        assert_eq!(game.settings.tier, GraphicsTier::Low);
+        assert_eq!(game.settings.picture.tier, GraphicsTier::Low);
         press(game, ArrowDown);
         assert_eq!(focused(game), OptionId::Particles);
         press(game, ArrowLeft);
         assert_eq!(game.render_cfg.graphics.particles, 0.95);
         press(game, KeyE);
-        assert_eq!(game.options_tab, OptionsTab::Audio);
+        assert_eq!(game.menus.options_tab, OptionsTab::Audio);
         press(game, ArrowUp);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(focused(game), OptionId::SpatialAudio);
+            let before = game.settings.volumes.spatial;
+            press(game, Enter);
+            assert_ne!(game.settings.volumes.spatial, before);
+            press(game, Enter);
+            assert_eq!(game.settings.volumes.spatial, before);
+            press(game, ArrowUp);
+        }
         assert_eq!(focused(game), OptionId::UiVolume);
         press(game, Escape);
         assert_eq!(game.screen, Screen::Pause);
@@ -1924,7 +2131,13 @@ mod tests {
         } else {
             KeyE
         };
-        for mode in [Mode::Ski, Mode::Drone, Mode::Action, Mode::Helmet] {
+        for mode in [
+            Mode::Ski,
+            Mode::Drone,
+            Mode::Action,
+            Mode::Chase,
+            Mode::Helmet,
+        ] {
             press(game, cycle);
             assert_eq!(game.camera.mode, mode);
         }
@@ -1950,6 +2163,41 @@ mod tests {
                 assert_eq!(input.buttons.has(Buttons::SWITCH), riding && held);
                 assert_eq!(controls.last_device(), device);
             }
+        }
+    }
+
+    #[test]
+    fn crash_look_uses_the_right_stick_without_moving_the_skier() {
+        for layout in [SkiControls::Classic, SkiControls::Advanced] {
+            let mut controls = test_controls(HashSet::new());
+            let pad = PadSnapshot {
+                lx: -0.7,
+                rx: 1.,
+                ry: -0.55,
+                ..Default::default()
+            };
+            let mut read = |crash_look, lb| {
+                controls.axes_from(
+                    PadSnapshot { lb, ..pad },
+                    InputOptions {
+                        riding: true,
+                        layout,
+                        crash_look,
+                        ..Default::default()
+                    },
+                    1. / 60.,
+                )
+            };
+            let (body, still) = read(false, false);
+            assert_eq!(still, DVec2::ZERO);
+            assert!(body.body() < -0.4);
+            let (ski, look) = read(true, false);
+            assert_eq!(ski.steer, body.steer);
+            assert_eq!((ski.side, ski.body), (0, 0));
+            assert_eq!(look.x, 1.);
+            assert!((look.y + 0.5).abs() < 1e-6);
+            assert_eq!(read(true, true), (ski, look));
+            assert_eq!(read(false, true), (ski, look));
         }
     }
 
@@ -1998,6 +2246,52 @@ mod tests {
             }
             assert_eq!(sticks(fly(&[KeyS], true, true)), then);
         }
+    }
+
+    #[test]
+    fn a_key_pressed_in_the_crouch_waits_for_the_flight_to_prove_long_enough() {
+        // Frames of 0.1 s: crouched with the key, then let go on the snow, then in the air.
+        let ride =
+            |crouch: KeyCode, key: KeyCode, pad: PadSnapshot, frames: [usize; 2], soaring| {
+                let mut c = test_controls(HashSet::new());
+                let mut step = |keys: &[KeyCode], aloft| {
+                    c.prev_keys = std::mem::take(&mut c.keys);
+                    c.keys = keys.iter().copied().collect();
+                    let riding = InputOptions {
+                        riding: true,
+                        aloft,
+                        soaring: aloft && soaring,
+                        ..Default::default()
+                    };
+                    c.note_air_keys(riding, 0.1);
+                    c.note_crouch(riding, 0.1);
+                    let f = c.axes_from(pad, riding, 0.1).0;
+                    (f.go(), f.slow(), f.stance())
+                };
+                step(&[crouch], false);
+                for _ in 0..frames[0] {
+                    step(&[crouch, key], false);
+                }
+                for _ in 0..frames[1] {
+                    let (_, _, stance) = step(&[key], false);
+                    assert_eq!(stance, 0., "flipped on the snow");
+                }
+                step(&[key], true)
+            };
+        let none = PadSnapshot::default();
+        let brake = (0., 1., 0.);
+        // By take-off the key is 0.5 s old.
+        assert_eq!(ride(Space, KeyS, none, [1, 3], true), (0., 0., -1.));
+        assert_eq!(ride(Space, KeyW, none, [1, 3], true), (0., 0., 1.));
+        // A short flight, a brake from before the pop and one without a pop.
+        assert_eq!(ride(Space, KeyS, none, [1, 3], false), brake);
+        assert_eq!(ride(Space, KeyS, none, [4, 1], true), brake);
+        assert_eq!(ride(KeyE, KeyS, none, [1, 3], true), brake);
+        // The pop has gone stale.
+        assert_eq!(ride(Space, KeyS, none, [1, 5], true), brake);
+        assert_eq!(ride(Space, ShiftLeft, none, [1, 3], true), brake);
+        let trigger = PadSnapshot { lt: 1., ..none };
+        assert_eq!(ride(Space, KeyE, trigger, [1, 3], true), brake);
     }
 
     #[test]

@@ -103,6 +103,26 @@ impl Contacts<'_> {
         slide
     }
 
+    /// Room for the hips, chest and head. In a narrow opening a ski that
+    /// has to clear one trunk must not push the head into the other.
+    pub fn torso(&self, push: DVec3, mut slide: DVec3, pad: f64) -> DVec3 {
+        use Bone::{Head, Pelvis, Spine3};
+        let [hip, chest, head] = [Pelvis, Spine3, Head].map(|b| self.world[b.idx()].p + push);
+        for _ in 0..3 {
+            for tree in self.trees.into_iter().flatten() {
+                for (from, to, radius) in [(hip, chest, 0.21), (chest, head, 0.16)] {
+                    let start = (from + slide - tree.position).with_y(0.);
+                    let line = (to - from).with_y(0.);
+                    let t = (-start.dot(line) / line.length_squared().max(1e-6)).clamp(0., 1.);
+                    let d = start + line * t;
+                    let need = tree.radius + radius + pad - d.length();
+                    slide += d.normalize_or_zero() * need.max(0.);
+                }
+            }
+        }
+        slide
+    }
+
     /// With both skis off, a boot can lead the entire slide.
     pub fn legs(&self, push: DVec3, mut slide: DVec3) -> DVec3 {
         let mut keep_out = |tree: Obstacle, p: DVec3, pad: f64| {

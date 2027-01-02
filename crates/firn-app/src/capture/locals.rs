@@ -1,5 +1,5 @@
 //! A repeatable pass through offline traffic, from the player's camera.
-//! --capture locals --mountain nightjar --out DIR for stills at 60 Hz,
+//! --capture locals --out DIR for stills at 60 Hz,
 //! or add --frames N for the first N frames at 30 Hz and stereo at 48 kHz.
 //! BESIDE=1, 2 or 3 follows the learner, cruiser or racer from the side.
 
@@ -25,14 +25,14 @@ pub(super) fn run(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     let Some(run) = place.drops.get(drop).filter(|d| d.is_groomed()) else {
-        return Err("choose a groomed run, e.g. --mountain nightjar --drop 1".into());
+        return Err("choose a groomed run, e.g. --drop 1".into());
     };
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut settings = UserSettings::default();
     settings.choose_place(&place.id);
-    settings.drop_index = drop;
+    settings.run.drop_index = drop;
     if let Some(tier) = tier {
-        settings.tier = tier;
+        settings.picture.tier = tier;
     }
     settings.local_skiers = LocalSkiers::Mixed;
     let mut game = GameSession::new_sync(settings, true)?;
@@ -106,7 +106,7 @@ pub(super) fn run(
             );
             state.hear_skiers(&s, locals.nearby());
             let mut samples = [0_f32; 3200];
-            super::film::mix(synth, &s, state, &mut samples);
+            super::film::mix(synth, &s, &game.ride, state, &mut samples);
             file.write_all(bytemuck::cast_slice(&samples))
                 .map_err(|e| e.to_string())?;
         }

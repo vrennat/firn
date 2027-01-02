@@ -42,6 +42,9 @@ struct Skier {
     /// Visibility of the body and of the two skis during retrieval.
     visibility: Vec4,
     contact_snow: [Vec4; 2],
+    limb_snow: super::dusted::Coat,
+    /// Water in the clothes below and above the hips.
+    wet: Vec4,
     /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
     bones: [[Vec4; 2]; MAX_BONES],
     table: Table,
@@ -186,12 +189,18 @@ pub enum Pass {
     Shadow(usize),
     Depth,
     Colour,
+    Submerged,
 }
 
 pub struct Skiers {
     layout: BindGroupLayout,
     empty: BindGroup,
-    pipes: [RenderPipeline; 3],
+    /// For shadow, depth and colour, then depth and colour with the insides of clothes.
+    pipes: [RenderPipeline; 5],
+    submerged: RenderPipeline,
+    /// Seen through a lens on the player's own helmet, which looks into the
+    /// sleeves where they are cut off.
+    pub worn: bool,
     // Stepping onto the block does not call for another outfit.
     block: Option<Mesh>,
     places: Vec<Place>,
@@ -238,7 +247,7 @@ impl Skiers {
             attributes: &vertex_attr_array![0=>Float32x3,1=>Snorm16x4,2=>Float32x2,3=>Snorm16x4,4=>Uint8x4,5=>Uint8x4,6=>Unorm8x4],
         };
         let pipes = std::array::from_fn(|stage| {
-            let forward = stage == 2;
+            let forward = stage == 2 || stage == 4;
             let pipe = stages(
                 d,
                 &[scene, if forward { &light.layout } else { &dummy }, &own],
@@ -252,10 +261,23 @@ impl Skiers {
                 &[Some(body.clone())],
                 Some((CompareFunction::GreaterEqual, !forward)),
                 if stage == 0 { 1 } else { 4 },
-                Some(Face::Back),
+                (stage < 3).then_some(Face::Back),
             )
         });
+        let submerged = pipeline_culled(
+            d,
+            &module,
+            Some(&stages(d, &[scene, &dummy, &own])),
+            "dressed",
+            Some(("submerged", HDR.into())),
+            &[Some(body)],
+            Some((CompareFunction::GreaterEqual, true)),
+            1,
+            None,
+        );
         Self {
+            submerged,
+            worn: false,
             empty: bind(d, &dummy, &[]),
             layout: own,
             pipes,
@@ -447,13 +469,15 @@ impl Skiers {
             let mut data = Skier {
                 origin: at.extend(cling),
                 contact_snow: skier.pose.contact_snow,
+                limb_snow: skier.pose.limb_snow,
+                wet: skier.pose.wet,
                 visibility: {
                     let [l, r] = skier.pose.retrieving;
                     Vec4::new(1., 1. - l, 1. - r, 1.)
                 },
                 state: Vec4::new(
                     skier.fade.min(1.),
-                    0.,
+                    skier.pose.high_spray.min(cling),
                     skier.pose.packed_snow,
                     f32::from(i == 0 && !skier.on_plinth),
                 ),
@@ -475,10 +499,9 @@ impl Skiers {
     pub fn draw(&self, p: &mut RenderPass, pass: Pass, frame: &BindGroup, light: &Light) {
         let stage = match pass {
             Pass::Shadow(_) => 0,
-            Pass::Depth => 1,
+            Pass::Depth | Pass::Submerged => 1,
             Pass::Colour => 2,
         };
-        p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         let light = if stage == 2 {
             &light.group
@@ -486,7 +509,16 @@ impl Skiers {
             &self.empty
         };
         p.set_bind_group(1, light, &[]);
-        for place in &self.places[..self.count] {
+        for (i, place) in self.places[..self.count].iter().enumerate() {
+            let inside = self.worn && i == 0 && stage > 0;
+            if matches!(pass, Pass::Submerged) {
+                if i != 0 {
+                    break;
+                }
+                p.set_pipeline(&self.submerged);
+            } else {
+                p.set_pipeline(&self.pipes[if inside { stage + 2 } else { stage }]);
+            }
             let draw = match pass {
                 Pass::Shadow(i) => place.casts.contains(&i),
                 _ => place.seen,

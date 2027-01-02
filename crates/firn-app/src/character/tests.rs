@@ -9,8 +9,9 @@ use firn_sim::test_hill::{Lane, TestHill};
 use glam::{DQuat, DVec3, Mat3, Mat4};
 
 use super::CharacterTuning;
-use super::animate::{AnimView, Animator, hinge_bend_angle};
-use super::skeleton::{BONE_COUNT, Bone};
+use super::animate::{AnimView, Animator};
+use super::joints::hinge_bend_angle;
+use super::skeleton::Bone;
 
 fn assert_rigid_matrix(m: Mat4, label: &str) {
     let cols = m.to_cols_array_2d();
@@ -86,14 +87,17 @@ fn stage7_demo_60s_foot_lock_limits_continuity_and_rigidity() {
         };
         let pose = anim.update(snap, &view);
 
-        assert_eq!(pose.bones.len(), BONE_COUNT);
+        assert_eq!(pose.bones.len(), super::hair::END);
         assert!(pose.origin.is_finite());
         assert!(pose.snow_cling.is_finite());
 
         // Check rigidity of all bone matrices every 10th frame.
         if frame % 10 == 0 {
             for (b_idx, &m) in pose.bones.iter().enumerate() {
-                assert_rigid_matrix(m, &format!("frame {frame} bone {:?}", Bone::ALL[b_idx]));
+                assert_rigid_matrix(
+                    m,
+                    &format!("frame {frame} bone {b_idx} {:?}", Bone::ALL.get(b_idx)),
+                );
             }
         }
 
@@ -588,6 +592,60 @@ fn getting_up_keeps_packed_snow_through_the_first_turns() {
 }
 
 #[test]
+fn only_high_spray_reaches_the_jacket_in_deep_powder() {
+    let view = AnimView {
+        look_ahead: None,
+        ground: &|_, _| 0.,
+        dt: 1. / 60.,
+    };
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut s = Snapshot {
+        mode: SkierMode::Skiing,
+        velocity: DVec3::Z * 12.,
+        ..Snapshot::default()
+    };
+    for ski in &mut s.skis {
+        ski.attached = true;
+        ski.surface = SurfaceKind::Powder;
+        ski.sinkage = 0.22;
+        ski.spray_rate = 12.;
+    }
+    let mut step = |s: &mut Snapshot| {
+        s.tick += 1;
+        s.time += view.dt;
+        anim.update(s, &view)
+    };
+    for _ in 0..180 {
+        step(&mut s);
+    }
+    let low = step(&mut s);
+    assert!(low.snow_cling > 0.7);
+    assert_eq!(low.high_spray, 0.);
+    // Hold speed, sinkage and mass flux fixed. A sliding edge lifts the fan.
+    s.skis[0].slip_speed = 11.;
+    for _ in 0..120 {
+        step(&mut s);
+    }
+    let high = step(&mut s);
+    assert!(high.high_spray > 0.3 && high.high_spray <= high.snow_cling);
+    s.skis[0].slip_speed = 0.;
+    assert!((0.3..high.high_spray).contains(&step(&mut s).high_spray));
+    // Body warmth clears the thin sleeve dusting while deep snow keeps
+    // feeding the boots. The next turn can still load the sleeves again.
+    for _ in 0..240 {
+        step(&mut s);
+    }
+    let thawed = step(&mut s);
+    assert!(thawed.high_spray < 0.1, "{}", thawed.high_spray);
+    assert_eq!(thawed.snow_cling, high.snow_cling);
+    s.skis[0].slip_speed = 11.;
+    assert!(step(&mut s).high_spray > thawed.high_spray);
+    s.skis[0].slip_speed = 0.;
+    s.events.push(SimEvent::Restart);
+    assert_eq!(step(&mut s).high_spray, 0.);
+}
+
+#[test]
 fn snow_cling_rises_on_crash_and_powder_then_fades_over_20s() {
     let tuning = CharacterTuning::default();
     let mut anim = Animator::new(&tuning);
@@ -759,6 +817,59 @@ fn cruising_stance_is_tall_relaxed_and_within_25_to_40_deg_knee_bend() {
         torso_lean_deg < 25.0,
         "cruising torso lean should stay upright (<25 deg), got {torso_lean_deg:.2} deg"
     );
+}
+
+#[test]
+fn a_short_hop_in_a_carve_keeps_the_knees_soft_through_touchdown() {
+    let tuning = CharacterTuning::default();
+    for hz in [30, 60, 120, 240] {
+        let dt = 1. / f64::from(hz);
+        for turn in [-0.78, 0.78] {
+            let mut anim = Animator::new(&tuning);
+            let mut s = super::pose_tests::on_snow(turn);
+            s.velocity = DVec3::Z * 30.;
+            s.pelvis.p.y = 0.735;
+            s.upper.p.y = 1.135;
+            // Hold the physical pose fixed over a shallow dip. The skis
+            // unload before the simulation calls it a flight.
+            let mut before = 0.;
+            for frame in 0..=2 * hz {
+                let t = f64::from(frame) * dt;
+                let off = t > 1. && t <= 1.25;
+                s.time = t;
+                s.tick = (t * 1000.).round() as u64;
+                s.mode = if off && t > 1.10 {
+                    SkierMode::Airborne
+                } else {
+                    SkierMode::Skiing
+                };
+                for ski in &mut s.skis {
+                    ski.load = if off { 0. } else { 400. };
+                }
+                let pose = anim.update(
+                    &s,
+                    &AnimView {
+                        dt,
+                        ground: &|_, _| if off { -0.10 } else { 0. },
+                        look_ahead: None,
+                    },
+                );
+                let hips =
+                    anim.skeleton()
+                        .world_bone_position(Bone::Pelvis, pose.origin, &pose.bones);
+                if frame == hz {
+                    before = hips.y;
+                } else if frame > hz {
+                    let lift = hips.y - before;
+                    let limit = if off { 0.05 } else { 0.07 };
+                    assert!(
+                        lift.abs() < limit,
+                        "{hz} Hz, {turn} turn at {t} s: {lift} m"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

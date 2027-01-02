@@ -50,6 +50,16 @@ impl Weight {
 }
 
 pub(super) fn volume(song: &Song, cancel: &Cancel) -> Result<f32, &'static str> {
+    measure(song, cancel, MIX)
+}
+
+/// In Afterglow the song leads the ride. Apply the same peak ceiling
+/// after setting the target so even a sparse track keeps its headroom.
+pub(super) fn afterglow(song: &Song, cancel: &Cancel) -> Result<f32, &'static str> {
+    measure(song, cancel, 1.)
+}
+
+fn measure(song: &Song, cancel: &Cancel, mix: f32) -> Result<f32, &'static str> {
     // 400 ms windows with a 100 ms stride. Measure the two sides before
     // summing, so wide stereo audio cannot disappear by cancellation.
     let stride = (song.rate as usize / 10).max(1);
@@ -68,7 +78,7 @@ pub(super) fn volume(song: &Song, cancel: &Cancel) -> Result<f32, &'static str> 
         blocks.push(0.5 * sum / chunk.len() as f64);
     }
     if peak == 0 {
-        return Ok(MIX);
+        return Ok(mix);
     }
     let count = blocks.len().min(4);
     let mean_above = |gate: f64| {
@@ -82,11 +92,12 @@ pub(super) fn volume(song: &Song, cancel: &Cancel) -> Result<f32, &'static str> 
     // Discard silence, then passages over 10 dB below the active mean.
     // A fade or a long quiet intro should not boost the body of the song.
     let power = mean_above((0.1 * mean_above(FLOOR)).max(FLOOR));
-    if power < FLOOR {
-        return Ok(MIX);
-    }
-    let trim = (TARGET / power.sqrt()).clamp(0.25, 2.82) as f32;
-    Ok((MIX * trim).min(0.91 * 32768. / f32::from(peak)))
+    let trim = if power < FLOOR {
+        1.
+    } else {
+        (TARGET / power.sqrt()).clamp(0.25, 2.82) as f32
+    };
+    Ok((mix * trim).min(0.91 * 32768. / f32::from(peak)))
 }
 
 #[cfg(test)]
@@ -112,6 +123,21 @@ mod tests {
         let mut with_rest = vec![[0; 2]; 64000];
         with_rest.extend(signal(4200));
         assert!((check(with_rest) / check(signal(4200)) - 1.).abs() < 0.03);
+    }
+
+    #[test]
+    fn afterglow_lifts_music_above_the_mountain_mix_without_lifting_the_peak_ceiling() {
+        let cancel = Cancel::default();
+        let mut song = Song {
+            rate: 8000,
+            frames: [[5000, -5000], [-5000, 5000]].repeat(8000),
+        };
+        let mountain = volume(&song, &cancel).unwrap();
+        let ridge = afterglow(&song, &cancel).unwrap();
+        assert!((ridge / mountain - 1. / 0.55).abs() < 1e-5);
+        song.frames.fill([0; 2]);
+        song.frames[800] = [i16::MIN, 0];
+        assert_eq!(afterglow(&song, &cancel), Ok(0.91));
     }
 
     #[test]

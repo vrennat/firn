@@ -3,12 +3,12 @@
 mod bench;
 mod capture;
 mod ci;
+mod feel;
 mod frames;
 mod ignored;
 mod logs;
 mod scenario;
 mod scenarios;
-mod terrain_fit;
 mod web;
 mod world;
 
@@ -34,6 +34,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
         Some("ignored") if rest.is_empty() => ignored::run(true),
+        Some("feel") => feel::run(rest),
         Some("frames") => frames::run(rest),
         Some("bench") => bench::run(rest),
         Some("capture") => capture::run(rest),
@@ -41,11 +42,10 @@ fn main() -> ExitCode {
         Some("scenario") => scenario::run(rest),
         Some("scenarios") => scenarios::run(rest),
         Some("serve") => web::serve(rest),
-        Some("terrain-fit") => terrain_fit::run(rest),
         Some("web") => web::run(rest),
         Some("world") => world::run(rest),
         _ => Err(
-            "commands: ci, bench, capture, frames, ignored, logs, scenario, scenarios, serve, terrain-fit, web, world"
+            "commands: ci, bench, capture, feel, frames, ignored, logs, scenario, scenarios, serve, web, world"
                 .into(),
         ),
     };

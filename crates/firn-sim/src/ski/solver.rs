@@ -493,6 +493,18 @@ impl Ski {
         self.samples = 0;
     }
 
+    /// Share of the surface that is ice, and the force available against
+    /// sliding down the fall line, given its component along the ski.
+    pub(crate) fn hold_downhill(&self, along: f64) -> (f64, f64) {
+        let ice = |p: &ContactProfile| f64::from(p.surface.weight(crate::snow::SurfaceKind::Ice));
+        let base = self.hold.limit[usize::from(along < 0.)];
+        let across = sqrt(fmax(0., 1. - along * along));
+        (
+            0.5 * (ice(&self.front_profile) + ice(&self.back_profile)),
+            base * fabs(along) + self.report.side_limit * across,
+        )
+    }
+
     /// Station evaluations in the last body step, including rejected attempts.
     pub fn samples(&self) -> usize {
         self.samples

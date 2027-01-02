@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod apart;
 mod binding;
+mod blocks;
 mod board;
 mod joints;
 mod marks;
@@ -21,15 +22,20 @@ mod rise;
 mod snow;
 mod transfer;
 pub mod trial;
+mod water;
 pub use marks::press;
 use muscles::Mind;
 use rig::Joint;
 use rise::Rise;
 pub use rise::RiseTuning;
+pub(crate) use water::WADE;
+pub use water::WaterTuning;
 
 const SKI: usize = RAGDOLL_BODIES;
 const N: usize = SKI + 2;
 const SHANK: [usize; 2] = [11, 13];
+/// The load on the back. Its weight is there for everybody, its shape only with a backpack.
+const PACK: usize = 14;
 /// Angular speed of a limb relative to the whole body, rad/s.
 const LIMB_SPIN: f64 = 14.;
 use crate::skier::ANKLE;
@@ -72,13 +78,26 @@ impl Default for MindTuning {
     }
 }
 
-/// How fast snow of one kind stops a body on it, whatever the slope: m/s² at a
-/// standstill, more for every m/s, and less for steep slopes.
+/// How hard snow of one kind drags on a body, m/s²: at a standstill, and more
+/// for every m/s. Gravity pulls against it down the slope.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Slide {
     pub least: f64,
     pub rise: f64,
-    pub steep: f64,
+}
+
+/// Takes the place of the fields of the same names in [`CrashTuning`] as a body
+/// goes faster through soft snow: from the first of these speeds on, m/s, and
+/// fully at the second.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Tumble {
+    pub speeds: [f64; 2],
+    pub trip: f64,
+    pub lying: f64,
+    pub roll_damping: f64,
+    /// The snow drags harder on a fast roll: above this many rad/s, by this much
+    /// more damping for each. Keeps a long tumble off the limit of `roll_speed`.
+    pub fast_roll: [f64; 2],
 }
 
 /// Angles in radians, about the axes of the part nearer to the pelvis.
@@ -108,6 +127,7 @@ pub struct CrashTuning {
     pub motor_power: f64,
     pub mind: MindTuning,
     pub rise: RiseTuning,
+    pub water: WaterTuning,
     /// A blow this hard, m/s, takes the strength away for a moment.
     pub limp_speed: f64,
     pub twist_release: f64,
@@ -123,7 +143,8 @@ pub struct CrashTuning {
     pub grip_speed: f64,
     /// Groomed snow, powder and ice.
     pub slides: [Slide; 3],
-    /// After this many seconds every slide slows down more and more, m/s³.
+    /// After this many seconds every slide slows down more and more, m/s³. Time
+    /// over a wall does not count.
     pub patience: [f64; 2],
     /// Damping of limbs against the body, and of the whole body rolling, 1/s:
     /// on the snow and in the air.
@@ -132,10 +153,21 @@ pub struct CrashTuning {
     /// Fastest limb against the body, m/s, and fastest roll, rad/s.
     pub limb_speed: f64,
     pub roll_speed: f64,
-    /// How much the snow that slows the body also throws it over, 0 to 1.
+    /// A trunk throws the body round faster than it would roll on snow. Nothing
+    /// up to the first speed of the blow, m/s, all of it from the second.
+    pub trunk_blow: [f64; 2],
+    /// The limit on the roll after such a blow, rad/s, and how fast it goes back
+    /// to `roll_speed`, rad/s².
+    pub trunk_roll: [f64; 2],
+    /// Share of the torques that open a binding while that limit is raised.
+    pub trunk_release: f64,
+    /// How much the snow that slows the body also throws it over. At 1 all of
+    /// that push acts at the snow.
     pub trip: f64,
     /// Half as wide as a body lies on the snow, m. Less torque does not roll it.
     pub lying: f64,
+    /// Rolling in deep soft snow at speed, where a shoulder or a hip digs in.
+    pub tumble: Tumble,
     /// Upward part of the slope's normal where nothing holds a body, and from
     /// where on everything does. 0.6 is 53 degrees steep.
     pub walls: [f64; 2],
@@ -208,6 +240,7 @@ impl Default for CrashTuning {
             motor_power: 700.,
             mind: MindTuning::default(),
             rise: RiseTuning::default(),
+            water: WaterTuning::default(),
             limp_speed: 6.,
             twist_release: 70.,
             lean_release: 280.,
@@ -220,19 +253,16 @@ impl Default for CrashTuning {
             grip_speed: 1.8,
             slides: [
                 Slide {
-                    least: 4.5,
-                    rise: 0.14,
-                    steep: 2.5,
+                    least: 8.2,
+                    rise: 0.05,
                 },
                 Slide {
-                    least: 6.5,
-                    rise: 0.25,
-                    steep: 2.5,
+                    least: 8.4,
+                    rise: 0.03,
                 },
                 Slide {
-                    least: 3.0,
-                    rise: 0.06,
-                    steep: 2.0,
+                    least: 7.0,
+                    rise: 0.02,
                 },
             ],
             patience: [3., 1.5],
@@ -240,8 +270,18 @@ impl Default for CrashTuning {
             roll_damping: [0.7, 0.15],
             limb_speed: 6.,
             roll_speed: 9.,
+            trunk_blow: [19., 26.],
+            trunk_roll: [30., 30.],
+            trunk_release: 0.7,
             trip: 0.8,
             lying: 0.08,
+            tumble: Tumble {
+                speeds: [6., 14.],
+                trip: 2.,
+                lying: 0.02,
+                roll_damping: 0.1,
+                fast_roll: [7., 1.5],
+            },
             walls: [0.55, 0.68],
             brake: 0.55,
             brake_arm: 0.12,
@@ -296,19 +336,26 @@ pub struct Ragdoll {
     transfer: Option<Box<transfer::Transfer>>,
     board: Box<board::Board>,
     attached: [bool; 2],
+    pack: bool,
     cuffs: [Option<binding::Cuff>; 2],
     joints: [Joint; N - 1],
     order: [usize; N],
     tune: CrashTuning,
-    /// Keep the recorded rail geometry after a fall and while standing up.
-    rail_seats: bool,
     rng: Pcg32,
     profile: ContactProfile,
     elapsed: f64,
+    /// Time of this fall spent on or above ground too steep to hold anybody, s.
+    walled: f64,
+    /// When the body came into the water, and the basin.
+    wet: Option<(f64, u8)>,
+    /// Loose snow in the way.
+    pub(crate) heap: Option<crate::heap::Heap>,
     quiet: f64,
     last_contact: Option<f64>,
     /// End of the upward part of a rebound, s since the fall began.
     separating_until: f64,
+    /// How fast a hard blow from a trunk still lets the whole body turn, rad/s.
+    trunk_roll: f64,
     /// Speed of the whole body, m/s, before the last step.
     speed: f64,
     /// Motion of the pelvis after resolving the last contact, m/s.
@@ -321,6 +368,8 @@ pub struct Ragdoll {
     hits: usize,
     /// How long the body has been lying or sliding quietly.
     rested: f64,
+    /// Time spent lying on top of a rock, which is no snow to rest on, s.
+    perched: f64,
     /// The player asked to go on.
     asked: bool,
     rise: Option<Rise>,
@@ -333,6 +382,9 @@ pub struct Ragdoll {
 }
 
 impl Ragdoll {
+    /// Left shoulder of the rig, from the middle of the chest, m.
+    pub const SHOULDER: DVec3 = DVec3::new(0.205, 0.095, 0.);
+
     pub fn from_skier(start: &CrashStart) -> Self {
         Self::with_tuning(start, CrashTuning::default())
     }
@@ -414,6 +466,10 @@ impl Ragdoll {
         self.quiet >= self.tune.sleep_seconds
     }
     pub fn finished(&self) -> bool {
+        // A body in the water floats on until it is ashore.
+        if self.wet.is_some() {
+            return false;
+        }
         // Two attached skis can still be coming down as the torso sinks
         // into powder. Give that tuck up to half a timeout more to unfold.
         // Get-up requests still use the original deadline in ready().
@@ -445,12 +501,16 @@ impl Ragdoll {
             b.spin = over * 6.0;
         }
         self.elapsed = 0.;
+        self.walled = 0.;
+        self.wet = None;
         self.quiet = 0.;
         self.last_contact = None;
         self.separating_until = 0.;
+        self.trunk_roll = 0.;
         self.rise = None;
         self.asked = false;
         self.rested = 0.;
+        self.perched = 0.;
         self.hits += 1;
         self.mind.tone = 0.;
         self.tune.mind.recover = 2.;
@@ -483,6 +543,11 @@ impl Ragdoll {
     ) {
         if !dt.is_finite() || dt <= 0. {
             return;
+        }
+        if tiles.sluff.mass() > 0. {
+            // A skier pressing up out of the snow can still block a slide.
+            let braced = self.rise.is_some() || self.finished();
+            tiles.sluff.brush(&mut self.bodies[..SKI], dt, braced);
         }
         if self.rise.is_some() {
             self.elapsed += dt;
@@ -521,6 +586,14 @@ impl Ragdoll {
             for b in &mut self.bodies {
                 b.velocity.y -= G * h;
                 b.velocity /= 1. + h * self.tune.air_drag * b.velocity.length();
+            }
+            self.float(terrain, h, &mut event);
+            if let Some(heap) = self.heap {
+                for (i, b) in self.bodies.iter_mut().enumerate() {
+                    let at = b.com();
+                    let r = self.tune.radii.get(i).copied().unwrap_or(0.05);
+                    heap.plough(b, r, terrain.height(at.x, at.z), h);
+                }
             }
             self.act(terrain, h);
             let mut contacts = self.contacts(terrain, tiles, h);
@@ -573,6 +646,7 @@ impl Ragdoll {
                     .iter()
                     .all(|b| b.velocity.length_squared() < 2.25 * still)
                 && !self.lowering_limb()
+                && !self.toppling()
             {
                 self.quiet += h;
                 if self.at_rest() {
@@ -600,6 +674,12 @@ impl Ragdoll {
         dropping(6, 2) || dropping(9, 2) || SHANK.into_iter().any(|leg| dropping(leg, 0))
     }
 
+    /// Standing on the shoulders is no place to rest. Going over from there starts
+    /// slowly, so it gets the time of a whole fall.
+    fn toppling(&self) -> bool {
+        self.trunk_up().dot(self.mind.normal) < -0.5 && self.elapsed < self.tune.timeout
+    }
+
     /// A blow knocks the strength out for a moment.
     fn stun(&mut self, speed: f64) {
         let left = (self.tune.limp_speed / speed - 0.5).clamp(0., 1.);
@@ -610,6 +690,7 @@ impl Ragdoll {
     // Budget by connected component so a loose ski cannot power the skier.
     fn limit_energy(&mut self, old: &[Body; N], work: f64) {
         let mut available = [work, 0., 0.];
+        let mut rise = [0.; 3];
         let mut kinetic = [0.; 3];
         let group = |i| {
             if i < SKI || self.attached[i - SKI] {
@@ -621,15 +702,21 @@ impl Ragdoll {
         for i in self.order {
             let b = self.bodies[i];
             let g = group(i);
-            available[g] += old[i].kinetic() + b.mass * G * (old[i].com().y - b.com().y);
+            let up = b.mass * G * (b.com().y - old[i].com().y);
+            available[g] += old[i].kinetic() - up;
+            rise[g] += up;
             kinetic[g] += b.kinetic();
         }
         for (i, b) in self.bodies.iter_mut().enumerate() {
             let g = group(i);
             if kinetic[g] > available[g] {
                 if available[g] < 0. {
-                    b.pose = old[i].pose;
-                    b.centre = old[i].centre;
+                    // Rise only as far as the energy goes. With no step at all, a
+                    // head driven into ice would hold the whole body there for good.
+                    let part = ((available[g] + rise[g]) / rise[g]).clamp(0., 1.);
+                    b.pose.p = old[i].pose.p.lerp(b.pose.p, part);
+                    b.pose.q = old[i].pose.q.slerp(b.pose.q, part);
+                    b.centre = old[i].centre.lerp(b.centre, part);
                     b.velocity = DVec3::ZERO;
                     b.spin = DVec3::ZERO;
                 } else {

@@ -4,7 +4,6 @@
 //! prints them.
 
 use crate::World;
-use crate::park::line::{Planned, Sort};
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{atan2, clamp, fmax};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK, touch_load};
@@ -14,15 +13,15 @@ use firn_sim::snapshot::{SimEvent, SkierMode};
 use firn_sim::terrain::Terrain;
 use glam::DVec3;
 
-/// On a mountain nobody comes in from the last jump in a straight line. They start this
-/// far above the lip, m, at the speed the player mostly has on Mount Firn, m/s.
+/// Nobody comes in from the last jump in a straight line. They start this far above
+/// the lip, m, at the speed a skier mostly has on a run, m/s.
 const RUN_IN: f64 = 45.0;
 const PACE: f64 = 18.0;
 
 /// How somebody comes in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Way {
-    /// In a tuck from the start of the lane on, wherever there is nothing to steer.
+    /// In a tuck from the start on, wherever there is nothing to steer.
     pub tuck: bool,
     /// Crouches in time and flicks up at the lip.
     pub pop: bool,
@@ -56,17 +55,13 @@ const fn way(tuck: bool, pop: bool) -> Way {
 #[derive(Clone, Debug)]
 pub struct Leap {
     pub name: String,
-    /// The lane or line it is on, from 0.
+    /// The line it is on, from 0.
     pub line: usize,
     /// The middle of the lip, and the level direction it is taken in.
     pub lip: DVec3,
     pub ahead: DVec3,
-    /// Right behind the part before it, and just before the takeoff: for one who has
-    /// glided there and for one who has tucked.
-    pub from: [Spawn; 2],
-    pub near: [Spawn; 2],
-    /// How a park built it.
-    pub plan: Option<Planned>,
+    /// Where to come in from, straight above it.
+    pub from: Spawn,
 }
 
 /// How it went.
@@ -93,33 +88,6 @@ pub struct Told {
 pub fn leaps(world: &World) -> Vec<Leap> {
     let place = world.mountain();
     let mut all = Vec::new();
-    for (line, track) in world.park().iter().flat_map(|p| p.tracks()).enumerate() {
-        let features = track.features();
-        for (i, f) in features.iter().enumerate() {
-            let Sort::Jump(plan) = &f.sort else { continue };
-            let from = (i.checked_sub(1)).map_or(track.start().z, |k| features[k].end);
-            let spawn = |z: f64, speed: f64| Spawn {
-                x: track.middle(z),
-                z,
-                heading: DVec3::Z,
-                speed,
-            };
-            let near = |fast: f64| fmax(f.at - 0.8 * fast, from);
-            let [glide, tuck] = [f.speed, track.fast(f.at)].map(near);
-            all.push(Leap {
-                name: f.name.clone(),
-                line,
-                lip: DVec3::new(track.middle(f.at), 0.0, f.at),
-                ahead: DVec3::Z,
-                from: [spawn(from, track.pace(from)), spawn(from, track.fast(from))],
-                near: [
-                    spawn(glide, track.pace(glide)),
-                    spawn(tuck, track.fast(tuck)),
-                ],
-                plan: Some(*plan),
-            });
-        }
-    }
     for jump in place.jumps() {
         let ((x, z), (dx, dz)) = place.lip(jump);
         let from = Spawn {
@@ -133,12 +101,18 @@ pub fn leaps(world: &World) -> Vec<Leap> {
             line: jump.line,
             lip: DVec3::new(x, 0.0, z),
             ahead: DVec3::new(dx, 0.0, dz),
-            from: [from; 2],
-            near: [from; 2],
-            plan: None,
+            from,
         });
     }
     all
+}
+
+/// The jump so many metres down a run.
+pub fn on(world: &World, run: &str, at: usize) -> Option<Leap> {
+    let place = world.mountain();
+    let jumps = place.jumps().iter().zip(leaps(world));
+    let mut found = jumps.filter(|(j, _)| j.at == at && place.drops[j.line].name == run);
+    found.next().map(|(_, leap)| leap)
 }
 
 /// Skis one from a place above it, until a little after the skier is down for good.

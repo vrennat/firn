@@ -8,13 +8,11 @@ hexadecimal digits of the source commit before building.
 
 ## Preview builds
 
-Set `FIRN_PREVIEW=1` for the entire packaging process, including notarization.
-This adds [Afterglow](../docs/rhythm.md), includes the decoder notices and
-marks screenshots with **Preview** beside the base version and commit. Leave
-the variable unset for a standard build. Keep audio files out of both packages.
-The desktop preview downloads and caches the two
-[Seafarer recordings](../README.md#soundtrack) at runtime for slots without
-a valid local pair. The standard build omits this feature.
+Set `FIRN_PREVIEW=1` throughout packaging and notarization to show **Preview**
+beside the version and commit. Leave it unset for a standard build.
+Both include [Afterglow](../docs/rhythm.md) and the decoder notices.
+Keep the [Seafarer recordings](../README.md#soundtrack) out of the packages.
+The desktop game checks for local copies and caches missing tracks at runtime.
 
 ## Credits
 

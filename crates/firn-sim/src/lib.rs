@@ -21,6 +21,7 @@ pub mod air;
 pub mod crash;
 pub mod demo;
 pub mod grind;
+pub mod heap;
 pub mod input;
 pub mod math;
 pub mod pilot;

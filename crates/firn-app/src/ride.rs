@@ -6,7 +6,7 @@ use firn_sim::demo::DemoSim;
 use firn_sim::{
     air::Air,
     input::InputFrame,
-    sim::{Recording, Setup, Sim, Spawn, TICK},
+    sim::{Bump, Recording, Setup, Sim, Spawn, TICK},
     skier::SkierTuning,
     snapshot::Snapshot,
     snow::{SkiMark, SnowTiles, SnowTuning, Spray},
@@ -21,6 +21,7 @@ use glam::DVec3;
 use std::sync::Arc;
 
 mod guest;
+pub(crate) mod sky;
 #[cfg(not(target_arch = "wasm32"))]
 pub use guest::Change;
 
@@ -32,7 +33,8 @@ use crate::{groundwork::Groundwork, settings::TEST_HILL};
 pub enum Hill {
     Fixture(Arc<TestHill>),
     Mountain(Arc<World>),
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    /// Never made in a browser, which has no Afterglow.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     Descent(Arc<crate::rhythm::Slope>),
 }
 
@@ -41,7 +43,6 @@ impl std::ops::Deref for Hill {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Fixture(h) => &**h,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             Self::Descent(h) => &**h,
             Self::Mountain(w) => &**w,
         }
@@ -49,29 +50,17 @@ impl std::ops::Deref for Hill {
 }
 
 impl Hill {
-    pub fn replay_surface(&self, _time: f64) -> &dyn Terrain {
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub fn replay_surface(&self, time: f64) -> &dyn Terrain {
         if let Self::Descent(hill) = self {
-            hill.seek(_time);
+            hill.seek(time);
         }
         &**self
-    }
-
-    /// Which way the groomer went past here.
-    pub fn grain(&self, x: f64, z: f64) -> glam::DVec2 {
-        match self {
-            Self::Fixture(_) => glam::DVec2::Y,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-            Self::Descent(_) => glam::DVec2::Y,
-            Self::Mountain(w) => w.mountain().grain(x, z).into(),
-        }
     }
 
     pub fn world(&self) -> Option<&World> {
         match self {
             Self::Mountain(w) => Some(w),
             Self::Fixture(_) => None,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             Self::Descent(_) => None,
         }
     }
@@ -102,9 +91,9 @@ impl Driver {
         }
     }
 
-    fn step(&mut self, hill: &dyn Terrain, input: InputFrame) {
+    fn step(&mut self, hill: &dyn Terrain, input: InputFrame, bump: Option<Bump>) {
         match self {
-            Self::Sim(s) => s.step(hill, &input),
+            Self::Sim(s) => s.step_with_bump(hill, &input, bump),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Demo(d) => d.step(hill),
         }
@@ -132,35 +121,53 @@ pub fn drop_spawn(world: &World, drop_index: usize) -> Result<Spawn, String> {
     })
 }
 
-/// The place written down with a run. While there was one mountain there was no
-/// name, only whether the run was on it.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn place_of(name: &str, mountain: bool) -> &str {
-    match name {
-        "" if mountain => &firn_world::mountains()[0].id,
-        "" => TEST_HILL,
-        name => name,
-    }
-}
-
 /// The simulation recording deliberately contains only setup, spawn and inputs.
 /// Live tuning and the baked mountain are also needed for exact app playback.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RecordedRun {
-    #[serde(default)]
+    /// The build that wrote it, see [`crate::version::build`].
+    pub build: Option<String>,
     pub place: String,
     pub recording: Recording,
-    #[serde(default)]
     pub pin: Option<Spawn>,
+    /// The loose snow behind the finish of an Expedition leg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heap: Option<firn_sim::heap::Heap>,
     pub skier: SkierTuning,
     pub snow: SnowTuning,
     pub mountain: Option<(u64, crate::game::WeatherKey)>,
     /// Tracks of another player, and before which tick they were pressed.
-    #[serde(default)]
     pub strips: Vec<(usize, crate::cuts::Strip)>,
+    /// Body contacts are local outcomes, recorded before the affected tick.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bumps: Vec<(usize, Bump)>,
+    /// Public sky phase in milliseconds at each clock adjustment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sky: Vec<(u64, u32)>,
     /// Ticks so far.
     #[serde(skip)]
     pub length: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RecordedRun {
+    /// A tape, and what to tell whoever plays one of another build. Only a tape that
+    /// names its build is known to have its places in the coordinates of this mountain.
+    pub fn read(text: &str) -> Result<(Self, Option<String>), String> {
+        #[derive(serde::Deserialize)]
+        struct Named {
+            #[serde(default)]
+            build: Option<String>,
+        }
+        let named: Named = ron::from_str(text).map_err(|e| e.to_string())?;
+        if named.build.is_none() {
+            return Err(
+                "This tape does not say which build made it, so it cannot be played.".into(),
+            );
+        }
+        let note = crate::version::recorded_by(named.build.as_deref());
+        Ok((ron::from_str(text).map_err(|e| e.to_string())?, note))
+    }
 }
 
 /// Active input playback state for exact tick-by-tick recording replay.
@@ -168,6 +175,7 @@ struct PlaybackState {
     frames: Vec<InputFrame>,
     cursor: usize,
     strips: std::collections::VecDeque<(usize, crate::cuts::Strip)>,
+    bumps: std::collections::VecDeque<(usize, Bump)>,
 }
 
 pub struct Ride {
@@ -177,6 +185,8 @@ pub struct Ride {
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
+    #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+    pub(crate) feel: crate::panel::feel::Feel,
     restart_ticks: u64,
     pending_buttons: firn_sim::input::Buttons,
     spawn: Spawn,
@@ -189,6 +199,7 @@ pub struct Ride {
     /// Times attached to the next batch of live or replay marks for drawing.
     pub(crate) replay_prints: crate::trails::PrintTimes,
     pub(crate) canopy: crate::branches::Canopy,
+    pub(crate) sky: Vec<(u64, u32)>,
     recording: Option<RecordedRun>,
     #[cfg(not(target_arch = "wasm32"))]
     last_recording: Option<RecordedRun>,
@@ -261,6 +272,8 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            feel: Default::default(),
             restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
@@ -268,6 +281,7 @@ impl Ride {
             live_prints: Default::default(),
             replay_prints: Default::default(),
             canopy: Default::default(),
+            sky: Vec::new(),
             recording: None,
             last_recording: None,
             playback: None,
@@ -317,6 +331,8 @@ impl Ride {
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            feel: Default::default(),
             restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
@@ -324,6 +340,7 @@ impl Ride {
             live_prints: Default::default(),
             replay_prints: Default::default(),
             canopy: Default::default(),
+            sky: Vec::new(),
             recording: None,
             last_recording: None,
             playback: None,
@@ -352,7 +369,7 @@ impl Ride {
         skier_tune: SkierTuning,
         snow_tune: SnowTuning,
     ) -> Self {
-        world.select_siding(setup.original_siding);
+        world.set_night_shift(setup.night_shift);
         let mut sim = Sim::with_tuning(&world, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
@@ -362,6 +379,8 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            feel: Default::default(),
             restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
@@ -369,6 +388,7 @@ impl Ride {
             live_prints: Default::default(),
             replay_prints: Default::default(),
             canopy: crate::branches::Canopy::new(setup, 0),
+            sky: Vec::new(),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
@@ -430,6 +450,8 @@ impl Ride {
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
+            #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+            feel: Default::default(),
             restart_ticks: 0,
             pending_buttons: Default::default(),
             spawn,
@@ -437,6 +459,7 @@ impl Ride {
             live_prints: Default::default(),
             replay_prints: Default::default(),
             canopy: crate::branches::Canopy::new(setup, 0),
+            sky: Vec::new(),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
@@ -539,6 +562,7 @@ impl Ride {
                 sim.restart(&*self.hill, target);
                 self.previous.clone_from(sim.snapshot());
                 self.inputs.clear();
+                self.guest.bump = None;
                 self.guest.begin_frame();
                 self.clean = std::mem::take(&mut self.cleared) || self.clean && !self.stepped;
                 self.stepped = false;
@@ -558,16 +582,7 @@ impl Ride {
     /// slot) at `spawn`, preserving the mountain terrain.
     pub fn reset_sim(&mut self, spawn: Spawn, setup: Setup, tune: SkierTuning, snow: SnowTuning) {
         self.spawn = spawn;
-        // A manual playback can reuse the live hill, and vice versa.
-        if self
-            .hill
-            .world()
-            .is_some_and(|w| w.siding_needs_update(setup.original_siding))
-        {
-            self.world_mut()
-                .unwrap()
-                .select_siding(setup.original_siding);
-        }
+        self.set_night_shift(setup.night_shift);
         // Test Hill bakes its contact profiles from the tune at construction.
         // Record and playback must both start from that same profile.
         if let Hill::Fixture(hill) = &mut self.hill {
@@ -591,6 +606,7 @@ impl Ride {
             self.began_with_playback = false;
         }
         self.recording = None;
+        self.sky.clear();
         self.spawned = spawn;
         self.start = next_start();
         self.again = false;
@@ -635,6 +651,17 @@ impl Ride {
         self.ground
     }
 
+    /// Changing the shift leaves the ground and its lighting cache intact.
+    pub(crate) fn set_night_shift(&mut self, night: bool) {
+        if let Hill::Mountain(world) = &mut self.hill
+            && world.night_shift() != night
+        {
+            Arc::get_mut(world)
+                .expect("all skiers finished this frame")
+                .set_night_shift(night);
+        }
+    }
+
     /// The mountain, for giving it new snow.
     pub fn world_mut(&mut self) -> Option<&mut World> {
         match &mut self.hill {
@@ -644,7 +671,6 @@ impl Ride {
                 Some(Arc::get_mut(w).expect("all skiers finished this frame"))
             }
             Hill::Fixture(_) => None,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             Hill::Descent(_) => None,
         }
     }
@@ -655,7 +681,6 @@ impl Ride {
         match self.hill {
             Hill::Mountain(w) => Some(Arc::into_inner(w).expect("all skiers finished this frame")),
             Hill::Fixture(_) => None,
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             Hill::Descent(_) => None,
         }
     }
@@ -715,6 +740,9 @@ impl Ride {
 
     /// The weather of this run at a time, which in a replay is that of the replay.
     pub fn weather(&self, time: f64) -> Now {
+        if let Some(sky) = self.public_weather(time) {
+            return sky;
+        }
         match &self.sim {
             Driver::Sim(s) => s.setup.weather(time),
             #[cfg(not(target_arch = "wasm32"))]
@@ -724,14 +752,19 @@ impl Ride {
 
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
+    /// Recording and comparing tuning slots go on with the same run. Only a
+    /// fresh drop can return a tape to live company.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn recording_place(&self) -> &str {
-        let place = self.place();
-        if place == firn_world::HOME && self.hill.world().is_some_and(|w| w.mountain().size == 3328)
-        {
-            return place;
-        }
-        crate::settings::saved_place(place)
+    pub(crate) fn reset_on_current_run(
+        &mut self,
+        spawn: Spawn,
+        tune: SkierTuning,
+        snow: SnowTuning,
+    ) {
+        let setup = self.sim().map(|s| s.setup).unwrap_or_default();
+        let private = self.began_with_playback;
+        self.reset_sim(spawn, setup, tune, snow);
+        self.began_with_playback = private;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -739,21 +772,26 @@ impl Ride {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
         let pin = sim.pin();
+        let heap = sim.heap;
         let setup = sim.setup;
         let tune = sim.skier.tune.clone();
         let snow = sim.snow.clone();
-        self.reset_sim(spawn, setup, tune.clone(), snow.clone());
+        self.reset_on_current_run(spawn, tune.clone(), snow.clone());
         if let Some(sim) = self.sim_mut() {
             sim.set_pin(pin);
         }
         self.recording = Some(RecordedRun {
-            place: self.recording_place().into(),
+            build: Some(crate::version::build().into()),
+            place: self.place().into(),
             pin,
+            heap,
             recording: Recording::new(spawn, setup),
             skier: tune,
             snow,
             mountain,
             strips: Vec::new(),
+            bumps: Vec::new(),
+            sky: Vec::new(),
             length: 0,
         });
     }
@@ -781,7 +819,7 @@ impl Ride {
     /// to the recording's exact `spawn` and `setup`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_playback(&mut self, run: RecordedRun) -> Result<(), &'static str> {
-        if place_of(&run.place, run.mountain.is_some()) != self.recording_place() {
+        if run.place != self.place() {
             return Err("Input recording belongs to another mountain");
         }
         let recording = &run.recording;
@@ -799,6 +837,19 @@ impl Ride {
         if !in_turn || !(run.strips.iter()).all(|(tick, s)| *tick < ticks && s.sound()) {
             return Err("Damaged tracks in the input recording");
         }
+        if !run.bumps.windows(2).all(|w| w[0].0 < w[1].0)
+            || !run.bumps.iter().all(|(at, b)| *at < ticks && b.sound())
+        {
+            return Err("Damaged skier contacts in the input recording");
+        }
+        if !run.sky.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            || !run
+                .sky
+                .iter()
+                .all(|&(at, phase)| at < ticks as u64 && phase < sky::PERIOD)
+        {
+            return Err("Damaged sky timing in the input recording");
+        }
         self.reset_sim(
             recording.spawn,
             recording.setup,
@@ -807,12 +858,15 @@ impl Ride {
         );
         if let Some(sim) = self.sim_mut() {
             sim.set_pin(run.pin);
+            sim.heap = run.heap;
         }
+        self.sky.clone_from(&run.sky);
         self.began_with_playback = true;
         self.playback = Some(PlaybackState {
             frames,
             cursor: 0,
             strips: run.strips.iter().copied().collect(),
+            bumps: run.bumps.iter().copied().collect(),
         });
         self.last_recording = Some(run);
         Ok(())
@@ -853,6 +907,7 @@ impl Ride {
         let mut playback_finished = false;
         self.stepped = true;
         self.press_due();
+        let bump = self.bump_due();
         let tick_input = if let Some(pb) = &mut self.playback {
             let f = pb.frames[pb.cursor];
             pb.cursor += 1;
@@ -878,12 +933,27 @@ impl Ride {
             self.restart_ticks = 0;
         }
         self.previous.clone_from(self.sim.snapshot());
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         let tick_input = match (&self.hill, &mut self.sim) {
             (Hill::Descent(slope), Driver::Sim(sim)) => slope.drive(sim, tick_input),
             _ => tick_input,
         };
-        self.sim.step(&*self.hill, tick_input);
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        let original = if self.feel != Default::default()
+            && !self.began_with_playback
+            && self.recording.is_none()
+        {
+            self.sim.real().map(|sim| {
+                self.feel
+                    .apply(&mut sim.skier.tune, matches!(self.hill, Hill::Descent(_)))
+            })
+        } else {
+            None
+        };
+        self.sim.step(&*self.hill, tick_input, bump);
+        #[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+        if let (Some(original), Driver::Sim(sim)) = (original, &mut self.sim) {
+            original.restore(&mut sim.skier.tune);
+        }
         let count = match &self.sim {
             Driver::Sim(s) => s.marks.pending(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1070,45 +1140,181 @@ mod tests {
     }
 
     #[test]
-    fn an_old_recording_gets_the_original_siding_until_the_next_drop() {
-        let mut w = World::build(firn_world::mountain("alderhorn").unwrap()).unwrap();
-        w.apply_conditions(&firn_sim::weather::presets()[3], &SnowTuning::default());
-        let spawn = drop_spawn(&w, 7).unwrap();
-        let mut ride = Ride::real_mountain(
-            w,
-            spawn,
-            Setup::default(),
-            SkierTuning::default(),
-            SnowTuning::default(),
-        );
-        let rail = ride
-            .hill
+    fn recording_a_turn_onto_the_dock_keeps_the_entry_angle() {
+        use firn_sim::grind::Mode;
+        let mut world = World::build(firn_world::mountain("alderhorn").unwrap()).unwrap();
+        let snow = SnowTuning::default();
+        world.apply_conditions(&firn_sim::weather::presets()[3], &snow);
+        let dock = world
             .rails()
             .iter()
-            .find(|r| r.plan.name == "Siding")
+            .find(|r| r.plan.name == "Loading Dock")
             .unwrap();
-        let lip = rail.lip();
-        let point = lip.top - lip.along * 1.5 - rail.at(0.).left * 2.2;
-        let shoulder = |ride: &Ride| ride.hill.surface(point.x, point.z).height;
-        let broad = shoulder(&ride);
+        let start = dock.at(0.).p;
+        let end = dock.at(dock.length()).p;
+        let spawn = Spawn {
+            x: start.x,
+            z: start.z - 12.,
+            heading: DVec3::Z,
+            speed: 0.,
+        };
+        let mut tune = SkierTuning {
+            rail_entry_angle: 0.27,
+            ..SkierTuning::default()
+        };
+        let mut ride =
+            Ride::real_mountain(world, spawn, Setup::default(), tune.clone(), snow.clone());
+        let step = |ride: &mut Ride, keys| {
+            ride.advance(TICK, keys);
+            let s = ride.snapshot();
+            (s.com, s.boots, s.grind)
+        };
+
         ride.start_recording(None);
-        ride.advance(TICK, InputFrame::default());
-        let recording = ride.stop_recording().unwrap();
-        let encoded = ron::to_string(&recording).unwrap();
-        let old = encoded.replace(",original_siding:false", "");
-        assert_ne!(old, encoded);
-        let ground = ride.ground();
-        ride.start_playback(ron::from_str(&old).unwrap()).unwrap();
-        assert_ne!(ride.ground(), ground);
-        assert!(broad > shoulder(&ride) + 0.15);
-        ride.stop_playback();
-        ride.reset_sim(
+        let mut on = 0;
+        let mut live = Vec::new();
+        for _ in 0..6500 {
+            let g = &ride.sim().unwrap().skier.grind;
+            let held = g.mode == Mode::Aim && g.s > -1. || g.mode == Mode::On && on < 280;
+            let keys =
+                InputFrame::from_axes(if held { 1. } else { 0. }, 0., 0., 0., Buttons::default());
+            let frame = step(&mut ride, keys);
+            on += usize::from(frame.2.on);
+            live.push(frame);
+            if frame.0.z > end.z + 3. {
+                break;
+            }
+        }
+        assert!(
+            on > 500 && ride.snapshot().com.z > end.z + 3.,
+            "only {on} ticks, ended at {:?}",
+            ride.snapshot().com
+        );
+        let saved = ride.stop_recording().unwrap();
+        let text = ron::to_string(&saved).unwrap();
+        let level = text.replace(",rail_entry_angle:0.27", ",rail_entry_angle:0.0");
+        assert_ne!(text, level);
+        let held = live.iter().position(|(_, _, g)| g.on).unwrap() + 240;
+        assert!(live[held].2.on && live[held].2.yaw < -0.15);
+
+        tune.rail_entry_angle = 0.;
+        ride.reset_sim(saved.recording.spawn, saved.recording.setup, tune, snow);
+        let straight: Vec<_> = saved
+            .recording
+            .ticks()
+            .map(|input| step(&mut ride, input))
+            .collect();
+        assert!(
+            straight[held].2.on && straight[held].2.yaw.abs() < 0.07,
+            "{:?}",
+            straight[held].2
+        );
+
+        for (encoded, expected) in [(level, straight), (text, live)] {
+            ride.start_playback(ron::from_str(&encoded).unwrap())
+                .unwrap();
+            for (i, frame) in expected.into_iter().enumerate() {
+                assert_eq!(step(&mut ride, InputFrame::default()), frame, "tick {i}");
+            }
+            assert!(!ride.is_playing_back());
+        }
+    }
+
+    #[test]
+    fn a_tape_keeps_the_working_groomer_and_replays_the_hit_at_another_frame_rate() {
+        use firn_sim::snapshot::SkierMode;
+        let mut world = World::build(firn_world::home()).unwrap();
+        let snow = SnowTuning::default();
+        world.apply_conditions(&firn_sim::weather::presets()[0], &snow);
+        let spawn = Spawn {
+            x: 346.,
+            z: 1414.,
+            heading: DVec3::NEG_Z,
+            speed: 0.,
+        };
+        let mut ride = Ride::real_mountain(
+            world,
             spawn,
+            Setup {
+                night_shift: true,
+                ..Default::default()
+            },
+            Default::default(),
+            snow,
+        );
+        ride.start_recording(None);
+        for _ in 0..156 {
+            ride.advance(1. / 60., Default::default());
+        }
+        let end = ride.snapshot().clone();
+        assert_eq!(
+            end.mode,
+            SkierMode::Crashed,
+            "{:?} {:?}",
+            end.com,
+            end.velocity
+        );
+        let tape = ride.stop_recording().unwrap();
+        let mut day = tape.clone();
+        day.recording.setup.night_shift = false;
+        ride.start_playback(day).unwrap();
+        while ride.is_playing_back() {
+            ride.advance(1. / 30., Default::default());
+        }
+        assert_eq!(ride.snapshot().mode, SkierMode::Skiing);
+        let encoded = ron::to_string(&tape).unwrap();
+        ride.start_playback(ron::from_str(&encoded).unwrap())
+            .unwrap();
+        while ride.is_playing_back() {
+            ride.advance(1. / 30., Default::default());
+        }
+        assert_eq!(ride.snapshot(), &end);
+    }
+
+    #[test]
+    fn a_recorded_skier_contact_needs_no_live_peer() {
+        let mut ride = Ride::real_test_hill(
+            Lane::Groomed,
             Setup::default(),
             SkierTuning::default(),
             SnowTuning::default(),
         );
-        assert_eq!(shoulder(&ride), broad);
+        ride.start_recording(None);
+        let hit = Bump::between_skiers(DVec3::X, 14.).unwrap();
+        for i in 0..36 {
+            if i == 20 {
+                assert!(ride.bump(hit));
+                assert!(!ride.bump(hit.opposite()));
+            }
+            ride.advance(1. / 60., InputFrame::default());
+        }
+        let rec = ride.stop_recording().unwrap();
+        let end = ride.snapshot().clone();
+        assert_eq!(rec.bumps.len(), 1);
+        assert_eq!(end.mode, firn_sim::snapshot::SkierMode::Crashed);
+        let mut bad = rec.clone();
+        bad.bumps.push(bad.bumps[0]);
+        assert!(ride.start_playback(bad).is_err());
+        let encoded = ron::to_string(&rec).unwrap();
+        ride.start_playback(ron::from_str(&encoded).unwrap())
+            .unwrap();
+        assert!(!ride.bump(hit));
+        while ride.is_playing_back() {
+            ride.advance(1. / 30., InputFrame::default());
+        }
+        assert_eq!(ride.snapshot().pelvis, end.pelvis);
+        assert_eq!(ride.snapshot().skis, end.skis);
+
+        let mut alone = rec;
+        alone.bumps.clear();
+        let text = ron::to_string(&alone).unwrap();
+        assert!(!text.contains("bumps:"));
+        ride.start_playback(ron::from_str(&text).unwrap()).unwrap();
+        while ride.is_playing_back() {
+            ride.advance(1. / 60., InputFrame::default());
+        }
+        assert_ne!(ride.snapshot().mode, end.mode);
+        assert_ne!(ride.snapshot().pelvis, end.pelvis);
     }
 
     #[test]

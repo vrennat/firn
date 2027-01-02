@@ -1,4 +1,8 @@
-// Character animation, IK and snow cling. Looks are in looks.ron, clothes in the wind in cloth.ron.
+// How the drawn skier follows the simulated one of skier.ron. Looks are in looks.ron, clothes in
+// the wind in cloth.ron. What each number means is in crates/firn-app/src/character/tuning.rs.
+//
+// The trunk and arms, the hair and the poses on a rail (all but slide_hand) are not here.
+// Their numbers are in trunk/, hair.rs and slide.rs of crates/firn-app/src/character.
 (
     leg_soft_ratio: 0.978,
     arm_soft_ratio: 0.92,
@@ -25,6 +29,105 @@
     snow_cling_fade_secs: 20.0,
     micro_shake_scale: 0.0035,
     breathing_hz: 0.34,
+    // Taking in what the simulation does.
+    sense: (push: (0.06, 40.0), edge: 0.05, height: 0.75),
+    // Landings, and shaking a big one off.
+    land: (from: 0.4, least: (0.32, 1.5), hard: (0.8, 6.5), dip: 40.0, chest: (0.85, 1.08)),
+    shake: (
+        from: 5.5, wait: 0.52, secs: 0.62, size: (4.5, 5.0, 0.45), risen: (0.25, 1.0),
+        head: (0.16, 0.05), hands: (0.045, 0.6),
+    ),
+    // What the skier thinks of a fall.
+    mood: (
+        often: 0.67, hard: 12.0, fast: (22.0, 6.0), air: 1.3, recent: 6.0, wait: 0.3,
+        brush: 2.0, shake: 2.3, hands_up: 2.0, vary: 0.12, leave: 0.12, still: 12.0, carve: (0.85, 6.7), view: 0.35,
+    ),
+    // Snow on the clothes.
+    cling: (
+        crash: 0.35, blow: (12.0, 0.05, 0.25), near: (0.4, 0.8), slide: (0.12, 12.0), touch: (0.18, 0.30),
+        thaw: 0.35, rise: 0.10, wear: (0.65, 18.0, 1.65),
+        powder: (0.08, 1.2), sink: (0.06, 0.16), spray: (10.0, 0.6), coat: (0.30, 0.55), gather: 0.22,
+        supply: (1.0, 0.75, 0.48, 0.32, 0.14),
+    ),
+    // Reading a turn and the snow.
+    turn: (balance: (0.75, 0.5), depth: (0.55, 0.45), soft: (0.45, 0.35), deep: (0.06, 0.14)),
+    buzz: (load: (900.0, 1.6), speed: (18.0, 1.3), powder: 0.65, waves: (47.0, 79.0, 61.0), sizes: (0.55, 0.45, 0.6)),
+    // Hips, knees and back.
+    stance: (
+        tall: (0.62, 0.93), carve: (0.65, 0.85), lift: 0.14, hike: (0.42, 0.22), quick: 18.0,
+        push: (0.035, 28.0), bump: (0.18, 0.04), tuck: 0.045, low: 0.055, back: 0.045,
+        lag: (0.018, -0.38, 0.16), lag_zeta: 1.04, follow: (0.85, 1.05), fold: (1.15, 0.95, 0.45),
+        steep: (0.91, 0.66), steep_from: (1.5, 4.0), switch: (0.5, 0.85), switch_from: (2.0, 6.0),
+        tails: 0.08, forward: (0.20, 0.15), forward_switch: (0.40, 0.12),
+        switch_tall: (0.1, 0.85), switch_bend: 0.024, crouch: (0.0, 0.55, -0.17),
+        shin: 0.30, shin_near: (0.04, 0.08, 0.37), shin_far: (0.16, 0.40, 0.68),
+    ),
+    knee: (most: 0.38, out: 0.05, square: 0.28, steer: (0.12, 0.65), cuff: (0.09, 0.09)),
+    back: (
+        pitch: (-0.3, 0.65), ready: (0.025, 0.12, 0.92), rise: 0.35, push: 0.21, tuck: (0.42, 0.65),
+        hinge: 0.38, breath: 0.012, open: (0.52, 0.20), sway: (0.034, 2.1), level: 0.65, uphill: 0.20,
+        stretch: (0.35, 0.022),
+    ),
+    // Looking back in switch, slow traverses, and the head.
+    shoulder: (
+        speed: 1.2, path: (0.18, 0.52), looking: 0.2, slide: 0.30, edge: 0.18,
+        change: (3.0, 0.55, 0.7, 0.23), wait: (0.18, 0.36), agreed: 0.12, open: (0.18, 0.9), quick: (9.0, 4.0),
+    ),
+    bank: (slope: (0.22, 0.72), speed: (1.8, 5.8), push: (0.20, 0.72)),
+    head: (
+        glance: (0.45, 0.55, 0.45), into: (0.24, 0.22), quick: 11.0, near: 6.0, level: 0.60, nod: (0.6, 0.10),
+        ahead: (0.18, 0.52), back: 1.8, back_open: (0.60, 0.90), fastest: (6.0, 6.0), neck: 0.40,
+    ),
+    // Hands, from the chest: out, up and forward.
+    hands: (
+        home: (0.35, -0.289, 0.365), reach: 0.07, balance: 0.075, sway: (0.011, 2.1), lead: 0.045,
+        still: (0.3, 3.2), rest: (-0.025, 0.055, -0.067), uneven: (0.015, 0.022), uphill: (-0.055, 0.0, 0.10),
+        bump: (0.85, 0.08), land: (0.14, -0.06, 0.04), land_full: 0.35, powder: (0.045, 0.045, -0.024),
+        carve: 0.55, outside: (0.025, 0.025, 0.015), inside: (0.025, 0.05, 0.025),
+        glance: (0.12, -0.04, 0.05), look: (0.085, 0.065), open: (-0.075, -0.055, -0.16),
+        flail_from: 0.35, flail_pace: (5.2, 1.8), flail: (0.14, 0.075), flail_swing: (0.05, 0.04, 0.03), flail_up: 1.15,
+        top: -0.10, worn: (0.0, 0.08, 0.025), worn_air: (-0.006, 0.132, 0.072),
+        tuck: (0.10, 0.33, 0.31), tuck_worn: (0.12, 0.33, 0.48), flick: (0.025, -0.025, 0.065),
+        stride: (0.25, 1.12, 0.25), stride_most: 0.12, stride_width: (0.32, 0.56),
+        push_from: (0.30, -0.13, 0.49), push_to: (0.34, -0.48, -0.36), push_dip: 0.07,
+        breath: 0.008, buzz: 0.8, girth: 0.035, snow: 0.14, hill: 0.22,
+    ),
+    // What is different without poles.
+    empty: (
+        pace: (1.0, 14.0), beside: (-0.04, -0.19, -0.23), fast: (0.065, 0.03), rest: (-0.055, 0.025),
+        turn: (0.08, -0.12), balance: -0.05, open: (-0.03, -0.065, -0.09),
+        trail: (0.28, 0.18, -0.12), trail_air: 0.24, trail_from: (12.0, 24.0),
+        tuck: (0.05, 0.065, 0.0), tuck_way: (0.54, 0.62), thigh: (0.08, 0.14, 0.10), knee: 0.05,
+        roll: (0.45, 1.10), bend: (0.22, 0.14), hang: (0.014, 0.10, 0.24),
+    ),
+    elbow: (
+        home: (0.015, -0.62, -0.74), carve: 0.38, flail: 0.16, approach: (0.26, -1.0, -0.28),
+        tuck: (0.35, -0.80, 0.38), tuck_free: 0.40, uphill: (0.12, -0.82, -0.42),
+    ),
+    collar: (raise: (-0.22, 0.25, -0.14, 0.20), ahead: (0.30, 0.22, -0.12, 0.18), reach: (0.96, 0.44)),
+    wrist: (
+        rest: -0.62, range: 0.95, fingers: 0.70, secs: 0.05, tuck: 0.32,
+        roll: (1.30, -1.45, 1.10, 0.70), roll_tuck: 0.60,
+    ),
+    // Poles that nobody plants: down, back and out.
+    carry: (
+        tuck: (0.15, 0.81), forward: (0.15, 0.65), rate: (2.65, 3.4),
+        hands: ((0.275, 0.26, 0.37), (0.20, 0.26, 0.265)),
+        elbows: ((0.78, -0.946, 0.555), (0.7675, -0.49, 0.10)),
+        roll: (2.465, 2.4), lag: 1.4,
+        under: (0.06, -0.22, 0.07), lower: 0.15, aside: 0.04, swing: (0.12, -0.97, 0.2),
+    ),
+    poles: (
+        drag: (6.0, 25.0), path: (0.7, 2.3), sweep: 22.0,
+        carry: (0.85, 0.44, 0.205), carry_fast: (-0.25, 0.33), sway: 0.9,
+        fold: (0.85, 0.45, 0.22), fold_fast: (-0.35, 0.45), tuck: (0.14, 0.96, 0.34), tuck_worn: 0.72,
+        inertia: 0.015, lag: 0.10, fan: (0.88, 0.30), uphill: (0.72, 0.38), outside: 0.16, again: 0.55,
+    ),
+    // Room that gloves and poles leave around the body.
+    thick: (
+        trunk: 0.234, shin: 0.115, air: 0.036, cuff: 0.05, thigh: 0.19, palm: 0.085, boot: 0.07,
+        sleeve: (0.092, 0.079),
+    ),
     // In the air. See crates/firn-app/src/character/flight.rs for every number.
     flight: (
         foresee: 8.0,
@@ -77,10 +180,10 @@
             // Grab the outside edge behind the heel. Bring the knee up with
             // room below the helmet and swing the shaft past the cuff.
             safety: (
-                hold: (0.088, -0.115, -0.386),
+                hold: (0.088, -0.115, -0.29),
                 first: (
-                    stance: (boots: (0.01, 0.265, 0.016), tips: -0.40, hips: (0.106, 0.015), fold: 0.73, hands: (0.3, -0.25, 0.4), poles: (0.96, 0.23, 0.05)),
-                    turn: 0.103, cross: 0.0, lift: 0.112, twist: 0.17, lean: 0.322,
+                    stance: (boots: (0.01, 0.265, 0.016), tips: -0.60, hips: (0.106, 0.015), fold: 0.73, hands: (0.3, -0.25, 0.4), poles: (0.96, 0.23, 0.05)),
+                    turn: 0.103, cross: 0.0, lift: 0.165, twist: 0.17, lean: 0.38,
                 ),
                 full: (
                     stance: (boots: (0.01, 0.315, 0.057), tips: -0.40, hips: (0.078, -0.012), fold: 0.67, hands: (0.3, -0.25, 0.4), poles: (0.96, 0.23, 0.05)),

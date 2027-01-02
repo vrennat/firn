@@ -4,7 +4,9 @@
 use super::*;
 use places::{Place, places};
 
-mod nearby;
+pub(super) mod nearby;
+mod travel;
+pub(crate) use travel::Travel;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
@@ -26,6 +28,12 @@ impl Target {
     }
 }
 
+pub(crate) struct RiderMark {
+    pub delta: DVec2,
+    pub jacket: [u8; 3],
+    pub online: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct MountainMap {
     pub from_title: bool,
@@ -44,7 +52,9 @@ pub(crate) struct MountainMap {
     ignore_zoom: bool,
     /// A visual bearing for this run only. Never a spawn or a saved pin.
     pub waypoint: Option<DVec2>,
+    pub skiers: Vec<RiderMark>,
     pub ascent: Option<lifts::Ascent>,
+    pub unloading: bool,
 }
 
 impl MountainMap {
@@ -96,12 +106,42 @@ impl MountainMap {
 }
 
 impl GameSession {
+    /// Network visitors occupy the first slots in the scene. Shared local
+    /// traffic can follow after a gap of unused slots.
+    pub(crate) fn mark_skiers(&mut self, shown: &[crate::character::draw::Shown], visitors: usize) {
+        use crate::character::look::Part;
+        let marks = &mut self.map.skiers;
+        marks.clear();
+        if !self.settings.ui.minimap || self.screen != Screen::Skiing {
+            return;
+        }
+        for (i, skier) in shown.iter().enumerate() {
+            let offset = skier.pose.origin - self.last_snapshot.com;
+            let delta = DVec2::new(offset.x, offset.z);
+            let online = i < visitors;
+            if skier.fade > 0.
+                && delta.is_finite()
+                && (online || delta.length_squared() <= 150. * 150.)
+            {
+                marks.push(RiderMark {
+                    delta,
+                    jacket: skier.look.part(Part::Jacket).dyes[0].srgb(),
+                    online,
+                });
+            }
+        }
+        // Paint locals first, nearest first for the three compass slots.
+        marks.sort_unstable_by(|a, b| {
+            a.online.cmp(&b.online).then_with(|| {
+                a.delta
+                    .length_squared()
+                    .total_cmp(&b.delta.length_squared())
+            })
+        });
+    }
+
     pub(crate) fn mapped_place(&self) -> &'static Place {
         let id = self.ride.place();
-        // Pre-Alderhorn recordings rode seeded variants of Mount Firn.
-        if id.starts_with("expedition-") {
-            return &places()[0];
-        }
         places()
             .iter()
             .find(|p| p.id == id)
@@ -111,6 +151,13 @@ impl GameSession {
     pub(super) fn open_map(&mut self) {
         let bounds = self.ride.hill.bounds();
         let place = self.mapped_place();
+        // A quick return after a drop or lift can leave the previous run's
+        // name over the summit while the player chooses a different line.
+        if let Some((message, _)) = &self.status_banner
+            && place.lines.iter().any(|(name, _)| name == message)
+        {
+            self.status_banner = None;
+        }
         let map = &mut self.map;
         map.target = Target::Run;
         map.origin = DVec2::new(bounds.min_x, bounds.min_z);
@@ -123,6 +170,17 @@ impl GameSession {
             map.waypoint.unwrap_or(here)
         });
         map.zoom = 1.;
+        if map.from_title && place.id == "horseshoe" {
+            let (lo, hi) = place
+                .lines
+                .iter()
+                .flat_map(|(_, line)| line)
+                .fold((place.size, DVec2::ZERO), |(lo, hi), &p| {
+                    (lo.min(p), hi.max(p))
+                });
+            map.point((lo + hi) * 0.5);
+            map.zoom = ((place.size / (hi - lo)).min_element() * 0.64).clamp(1., 2.);
+        }
         map.turn = 0.;
         map.release_first(InputFrame::default(), DVec2::ZERO);
         map.selected = if place.id == TEST_HILL {
@@ -140,7 +198,7 @@ impl GameSession {
             self.expedition
                 .as_ref()
                 .and_then(|e| place.lines.iter().position(|line| line.0 == e.line_name()))
-                .unwrap_or(self.settings.drop_index)
+                .unwrap_or(self.settings.run.drop_index)
                 .min(place.lines.len().saturating_sub(1))
         };
     }
@@ -204,7 +262,7 @@ impl GameSession {
     pub(super) fn start_map_run(&mut self) {
         let index = self.map.selected;
         if self.map.from_title && self.can_start_map_run() {
-            self.settings.drop_index = index.min(self.drop_infos.len().saturating_sub(1));
+            self.settings.run.drop_index = index.min(self.drop_infos.len().saturating_sub(1));
             self.settings_dirty = true;
             self.begin_drop_in();
         } else if self.can_start_map_run()
@@ -377,7 +435,7 @@ impl GameSession {
             } else {
                 self.start_map_run();
             }
-        } else if confirm {
+        } else if confirm || (a.map_mark && !self.choosing_run()) {
             self.mark_map();
         } else {
             let map = &mut self.map;

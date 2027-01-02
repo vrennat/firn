@@ -17,8 +17,9 @@ use crate::{
 };
 use firn_sim::{
     air::Air,
-    snapshot::{RagdollBone, SkierMode, Snapshot},
-    snow::{FINGERS, SkiMark, Sluff, Spray, Thrown},
+    math::{Pose, smoothstep},
+    snapshot::{RagdollBone, SKI_NODES, SkiSnap, SkierMode, Snapshot},
+    snow::{SkiMark, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
 use glam::{DVec2, DVec3, Vec3, Vec4};
@@ -87,8 +88,7 @@ pub struct Particles {
     front: RenderPipeline,
     front_shadow: RenderPipeline,
     tumble: RenderPipeline,
-    sliding: bool,
-    lofting: bool,
+    fronts: u32,
     wake: sluff::Wake,
     drift: RenderPipeline,
     sources: Buffer,
@@ -99,6 +99,7 @@ pub struct Particles {
     /// How large its flakes are, 1 in a storm.
     pub flake: f32,
     pub looks: SprayLooks,
+    pub splash: crate::splash::Splash,
     seeds: Buffer,
     indirect: Buffer,
     /// Corners of the two triangles that every piece is drawn as.
@@ -128,36 +129,52 @@ pub struct Particles {
     count: usize,
     /// Time of the last landing drawn, so a paused frame does not repeat it.
     landed: f64,
+    /// When the fall began whose snow is flying, and when its last snow was thrown.
+    fall: [f64; 2],
 }
 
-/// Who throws the snow, for its light and to keep them in sight.
+/// Who throws the snow, and where they are in it.
 #[derive(Clone, Copy, Debug)]
 pub struct Subject {
     pub hip: DVec3,
-    pub head: DVec3,
     pub velocity: DVec3,
-    /// How far around the line from hip to head the snow in front is thin, m.
-    pub clear: f64,
+    pub skis: [SkiPlace; 2],
+}
+
+/// Where a ski is, so that no grain is drawn coming up through it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SkiPlace {
+    pub pose: Pose,
+    /// Half the length, and how far the ends turn up, m.
+    pub half: f64,
+    pub rise: f64,
+}
+
+impl SkiPlace {
+    fn of(ski: &SkiSnap) -> Self {
+        let ends = [ski.nodes[0], ski.nodes[SKI_NODES - 1]];
+        Self {
+            pose: ski.pose,
+            half: ends.iter().map(|n| n.s.abs()).fold(0., f64::max),
+            rise: ends.iter().map(|n| n.height).fold(0., f64::max),
+        }
+    }
 }
 
 impl Subject {
     pub fn of(s: &Snapshot) -> Self {
-        const STANDING: f64 = 0.16;
-        // Arms and legs point anywhere, and he is in the middle of the snow he throws.
-        const FALLEN: f64 = 0.5;
+        let skis = [0, 1].map(|i| SkiPlace::of(&s.skis[i]));
         if s.mode == SkierMode::Crashed {
             return Self {
                 hip: s.ragdoll[RagdollBone::Pelvis as usize].p,
-                head: s.ragdoll[RagdollBone::Head as usize].p,
                 velocity: s.velocity,
-                clear: FALLEN + (STANDING - FALLEN) * s.rise,
+                skis,
             };
         }
         Self {
             hip: s.com - DVec3::Y * 0.2,
-            head: s.com + DVec3::Y * 0.7,
             velocity: s.velocity,
-            clear: STANDING,
+            skis,
         }
     }
 }
@@ -187,7 +204,7 @@ impl Particles {
         let wave = buffer(d, FRONT as usize * size_of::<u16>(), BufferUsages::INDEX);
         g.queue
             .write_buffer(&wave, 0, bytemuck::cast_slice(&wave_indices()));
-        let params = buffer(d, 13 * size_of::<Vec4>(), BufferUsages::UNIFORM);
+        let params = buffer(d, 19 * size_of::<Vec4>(), BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
         let bins = buffer(d, DEPTH_SLICES * size_of::<u32>(), BufferUsages::STORAGE);
@@ -251,7 +268,7 @@ impl Particles {
         };
         let sources = buffer(
             d,
-            (1 + 3 * (SOURCES + LOADS) + FINGERS * 2) * size_of::<Vec4>(),
+            (1 + 3 * (SOURCES + LOADS) + sluff::ROLLS * 2) * size_of::<Vec4>(),
             BufferUsages::STORAGE,
         );
         let resources = layout(
@@ -347,11 +364,11 @@ impl Particles {
             blown: Default::default(),
             flake: 1.,
             looks: Default::default(),
+            splash: Default::default(),
             sources,
             streams: 0,
             rocks: Vec::new(),
-            sliding: false,
-            lofting: false,
+            fronts: 0,
             wake: Default::default(),
             falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
             shaken: make("shaken", "shaken_paint", &soft_lit, soft.clone(), None, 1),
@@ -424,17 +441,19 @@ impl Particles {
             cursor: 0,
             count: 0,
             landed: f64::NEG_INFINITY,
+            fall: [f64::NEG_INFINITY; 2],
         }
     }
 
     pub fn clear(&mut self) {
         self.powder.clear();
+        self.splash.clear();
         self.wake = Default::default();
-        self.sliding = false;
-        self.lofting = false;
+        self.fronts = 0;
         self.count = 0;
         self.cursor = 0;
         self.landed = f64::NEG_INFINITY;
+        self.fall = [f64::NEG_INFINITY; 2];
     }
 
     pub fn emit(&mut self, q: &Queue, hill: &dyn Terrain, spray: &mut Spray, time: f64) {
@@ -448,7 +467,17 @@ impl Particles {
         items: impl ExactSizeIterator<Item = (f64, Thrown)>,
     ) {
         if items.len() > 0 {
-            self.push(q, hill, &spray::gather(items, FRAME_LIMIT));
+            let mut bursts = spray::gather(items, FRAME_LIMIT);
+            for b in bursts.iter_mut().filter(|b| b.impact) {
+                // A body that slides throws snow all the time. After a pause it hits anew.
+                // Within a frame the throws are not in order.
+                if !(-0.1..0.5).contains(&(b.time - self.fall[1])) {
+                    self.fall[0] = b.time;
+                }
+                self.fall[1] = b.time.max(self.fall[0]);
+                b.fresh = 1. - smoothstep(0.25, 0.5, b.time - self.fall[0]);
+            }
+            self.push(q, hill, &bursts);
         }
     }
 
@@ -464,12 +493,21 @@ impl Particles {
         }
     }
 
-    fn push(&mut self, q: &Queue, hill: &dyn Terrain, bursts: &[Burst]) {
+    /// The splash of a fall into water, and the wake behind the body.
+    pub fn splash(&mut self, q: &Queue, hill: &dyn Terrain, s: &Snapshot) {
+        let bursts = self.splash.follow(s);
+        self.push(q, hill, &bursts);
+    }
+
+    pub fn push(&mut self, q: &Queue, hill: &dyn Terrain, bursts: &[Burst]) {
         let start = bursts.len().saturating_sub(CAP);
         let data: Vec<Seed> = bursts[start..]
             .iter()
-            .map(|b| b.seed(&self.looks, hill))
+            .filter_map(|b| b.seed(&self.looks, hill))
             .collect();
+        if data.is_empty() {
+            return;
+        }
         self.powder.thrown(&data);
         let split = data.len().min(CAP - self.cursor);
         let at = |i: usize| (i * size_of::<Seed>()) as u64;
@@ -495,11 +533,10 @@ impl Particles {
         hill: &crate::ride::Hill,
         eye: DVec3,
         wind: DVec3,
-        hip: DVec3,
         cfg: &Settings,
     ) {
         let mut data = [Vec4::ZERO; 1 + SOURCES * 3];
-        self.streams = fill_drift_sources(&mut self.rocks, hill, eye, wind, hip, cfg, &mut data);
+        self.streams = fill_drift_sources(&mut self.rocks, hill, eye, wind, cfg, &mut data);
         if self.streams > 0 {
             q.write_buffer(
                 &self.sources,
@@ -559,29 +596,33 @@ impl Particles {
         eye: DVec3,
         slide: &Sluff,
         hill: &dyn Terrain,
-        time: f64,
+        s: &Snapshot,
         marks: impl Iterator<Item = (&'a SkiMark, f32)>,
         reset: bool,
     ) {
-        // A full release owns all three fronts and the airborne fines.
-        // Smaller cuts use only the banks and their tumbling grains.
-        self.lofting = slide.mass() > 0.;
         if reset {
             self.wake = Default::default();
         }
-        let wake = self.wake.fronts(hill, eye, time, marks);
-        let data = if self.lofting {
-            slide.fingers.map(|f| {
-                [
-                    (f.position - eye).as_vec3().extend(f.mass as f32),
-                    f.velocity.as_vec3().extend(0.),
-                ]
-            })
+        let sliding = slide.mass() > 0.;
+        let data = if sliding {
+            self.wake.release(slide, s, eye, marks)
+        } else if s.mode == SkierMode::Crashed {
+            self.wake = Default::default();
+            self.fronts = 0;
+            return;
         } else {
-            wake
+            self.wake.fronts(hill, eye, s.time, marks)
         };
-        self.sliding = data.iter().any(|f| f[0].w > 0.);
-        if !self.sliding {
+        let count = if sliding {
+            firn_sim::snow::FINGERS
+        } else {
+            data.len()
+        };
+        self.fronts = data[..count]
+            .iter()
+            .rposition(|f| f[0].w > 0.)
+            .map_or(0, |i| i as u32 + 1);
+        if self.fronts == 0 {
             return;
         }
         q.write_buffer(
@@ -616,6 +657,13 @@ impl Particles {
             .waves(view.eye, time)
             .map(|wave| Vec4::from_array(wave.map(|v| v as f32)));
         let from_eye = |p: DVec3| (p - view.eye).as_vec3();
+        let [a, b] = subject.skis.map(|ski| {
+            [
+                from_eye(ski.pose.p).extend(ski.half as f32),
+                ski.pose.forward().as_vec3().extend(ski.rise as f32),
+                ski.pose.left().as_vec3().extend(0.),
+            ]
+        });
         let data = [
             view.eye.as_vec3().extend(time as f32),
             Vec4::new(
@@ -632,14 +680,19 @@ impl Particles {
             ),
             Vec4::new(wind.x, wind.z, self.blown.x as f32, self.blown.y as f32),
             from_eye(subject.hip).extend(1.),
-            from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
-            view.direction.as_vec3().extend(0.),
+            view.direction.as_vec3().extend(c.snowfall),
             subject.velocity.as_vec3().extend(0.),
             waves[0],
             waves[1],
             waves[2],
             waves[3],
+            a[0],
+            a[1],
+            a[2],
+            b[0],
+            b[1],
+            b[2],
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
@@ -716,13 +769,13 @@ impl Particles {
 
     /// A slide can get well past the near cascade before coming to rest.
     pub fn cast_slide(&self, pass: &mut RenderPass, scene: &BindGroup) {
-        if self.sliding {
+        if self.fronts > 0 {
             pass.set_pipeline(&self.front_shadow);
             pass.set_bind_group(0, scene, &[]);
             pass.set_bind_group(1, &self.empty, &[]);
             pass.set_bind_group(2, &self.drawn, &[]);
             pass.set_index_buffer(self.wave.slice(..), IndexFormat::Uint16);
-            pass.draw_indexed(0..FRONT, 0, 0..FINGERS as u32);
+            pass.draw_indexed(0..FRONT, 0, 0..self.fronts);
         }
     }
 
@@ -734,12 +787,12 @@ impl Particles {
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.set_pipeline(&self.grain);
         pass.draw_indexed_indirect(&self.indirect, 20);
-        if self.sliding {
+        if self.fronts > 0 {
             pass.set_pipeline(&self.rollers);
-            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 144);
+            pass.draw_indexed(0..6, 0, 0..self.fronts * 144);
             pass.set_pipeline(&self.front);
             pass.set_index_buffer(self.wave.slice(..), IndexFormat::Uint16);
-            pass.draw_indexed(0..FRONT, 0, 0..FINGERS as u32);
+            pass.draw_indexed(0..FRONT, 0, 0..self.fronts);
         }
     }
 
@@ -779,9 +832,9 @@ impl Particles {
             pass.set_pipeline(&self.shaken);
             pass.draw_indexed(0..6, 0, 0..self.loads * 3);
         }
-        if self.lofting {
+        if self.fronts > 0 {
             pass.set_pipeline(&self.tumble);
-            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 32);
+            pass.draw_indexed(0..6, 0, 0..self.fronts * 32);
         }
         // The four corners collapse off screen when there is no powder.
         pass.set_pipeline(&self.cloud);
@@ -796,7 +849,6 @@ fn fill_drift_sources(
     hill: &crate::ride::Hill,
     eye: DVec3,
     wind: DVec3,
-    hip: DVec3,
     cfg: &Settings,
     data: &mut [Vec4; 1 + SOURCES * 3],
 ) -> u32 {
@@ -811,24 +863,18 @@ fn fill_drift_sources(
             rocks.push(((o.position - eye).with_y(0.), o.radius));
         }
     });
-    data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
-    // Nested world-locked rings: (tier, cell step m, half-grid count, outer r m, upwind shift m).
-    // Sparser grids feed fewer, longer multi-link snakes and veils that overlap along the flow.
-    let tiers: &[(usize, f64, i32, f64, f64)] = if cfg.medium {
-        &[
-            (0, 5.0, 7, 33., 6.),
-            (1, 15.0, 6, 88., 12.),
-            (2, 34.0, 6, 190., 22.),
-        ]
+    data[0] = Vec4::W * cfg.spindrift;
+    // World-locked grids of increasingly long streams. Each entry gives
+    // the cell size, source radius and upwind shift, in metres.
+    let tiers: [(f64, f64, f64); 3] = if cfg.medium {
+        [(5., 33., 6.), (15., 88., 12.), (34., 190., 22.)]
     } else {
-        &[
-            (0, 4.2, 9, 37., 7.),
-            (1, 12.5, 8, 102., 15.),
-            (2, 28.0, 8, 236., 26.),
-        ]
+        [(4.2, 37., 7.), (12.5, 102., 15.), (28., 236., 26.)]
     };
     let mut streams = 0u32;
-    'tiers: for &(tier, step, radius, outer, upwind) in tiers {
+    'tiers: for (tier, (step, outer, upwind)) in tiers.into_iter().enumerate() {
+        // Cover the whole disc even when the grid centre rounds away from a source.
+        let radius = (outer / step).ceil() as i32;
         let center_x = eye.x - along.x * upwind;
         let center_z = eye.z - along.z * upwind;
         let gx0 = (center_x / step).round() as i32;
@@ -846,7 +892,8 @@ fn fill_drift_sources(
                 let mut rng = firn_sim::math::Pcg32::new(seed_key, (tier as u64) * 17 + 3);
                 let x = (gx as f64 + rng.range(-0.46, 0.46)) * step;
                 let z = (gz as f64 + rng.range(-0.46, 0.46)) * step;
-                if (x - center_x).hypot(z - center_z) > outer {
+                let margin = outer - (x - center_x).hypot(z - center_z);
+                if margin <= 0. {
                     continue;
                 }
                 let rel_y = hill.height(x, z) - eye.y;
@@ -877,7 +924,11 @@ fn fill_drift_sources(
                 }
                 let at = 1 + streams as usize * 3;
                 data[at] = Vec4::new((x - eye.x) as f32, (z - eye.z) as f32, threshold, supply);
-                data[at + 1] = Vec4::new(relief, rng.unit() as f32, rel_y as f32, canopy);
+                // A long strand can still cross the view when its source leaves
+                // the disc. Taper all its links together over the last cell.
+                let open =
+                    smoothstep(0., step, margin) * (1. - smoothstep(0.08, 0.75, canopy.into()));
+                data[at + 1] = Vec4::new(relief, rng.unit() as f32, rel_y as f32, open as f32);
                 // Closest boulder along near streams. Pack the scale tier in w.
                 let mut rock_vec = Vec4::new(0., 0., 0., tier as f32);
                 if tier == 0 {
@@ -961,14 +1012,17 @@ mod tests {
     fn world_locked_drift_spans_all_three_scales() {
         let hill = crate::ride::Hill::Fixture(TestHill::default().into());
         let wind = DVec3::new(3., 0., 13.);
-        let cfg = Settings::default();
+        let cfg = Settings {
+            medium: false,
+            ..Settings::default()
+        };
         let eye_a = DVec3::new(Lane::Powder.centre(), 0., 300.);
         let eye_b = eye_a + DVec3::new(0.9, -0.4, 1.3);
         let mut rocks = Vec::new();
         let mut data_a = [Vec4::ZERO; 1 + SOURCES * 3];
         let mut data_b = [Vec4::ZERO; 1 + SOURCES * 3];
-        let n_a = fill_drift_sources(&mut rocks, &hill, eye_a, wind, eye_a, &cfg, &mut data_a);
-        let n_b = fill_drift_sources(&mut rocks, &hill, eye_b, wind, eye_b, &cfg, &mut data_b);
+        let n_a = fill_drift_sources(&mut rocks, &hill, eye_a, wind, &cfg, &mut data_a);
+        let n_b = fill_drift_sources(&mut rocks, &hill, eye_b, wind, &cfg, &mut data_b);
         assert!(n_a > 45 && (n_a as usize) <= SOURCES);
         assert!(n_b > 45);
 
@@ -1018,16 +1072,29 @@ mod tests {
             );
         }
 
+        // Follow one near strand to the edge of its source disc (37 m
+        // radius, centred 7 m upwind). Its links should fade before culling.
+        let (x, z, _) = world_a[0];
+        let source = DVec3::new(x.into(), 0., z.into());
+        let mut weight = |distance: f64| {
+            let eye = source + wind.normalize() * (distance + 7.);
+            let n = fill_drift_sources(&mut rocks, &hill, eye, wind, &cfg, &mut data_a);
+            data_a[1..1 + n as usize * 3]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .find_map(|s| {
+                    let p = eye + DVec3::new(s[0].x.into(), 0., s[0].y.into());
+                    (s[2].w == 0. && p.distance(source) < 0.001).then_some(s[1].w)
+                })
+        };
+        assert_eq!(weight(32.), Some(1.));
+        assert!((weight(34.9).unwrap() - 0.5).abs() < 0.001);
+        assert!(weight(36.9).unwrap() < 0.002);
+        assert!(weight(37.1).is_none());
+
         assert_eq!(
-            fill_drift_sources(
-                &mut rocks,
-                &hill,
-                eye_a,
-                DVec3::X * 1.5,
-                eye_a,
-                &cfg,
-                &mut data_a
-            ),
+            fill_drift_sources(&mut rocks, &hill, eye_a, DVec3::X * 1.5, &cfg, &mut data_a),
             0
         );
     }
@@ -1046,7 +1113,6 @@ mod tests {
                 &hill,
                 p,
                 Air::of(&presets[preset]).mean,
-                p,
                 &Settings::default(),
             );
             assert_eq!(particles.streams > 0, expected);
@@ -1165,9 +1231,8 @@ mod tests {
     fn placed(g: &Gpu, p: &Particles, hill: &TestHill, at: DVec3, age: f64, hip: DVec3) -> Placed {
         let subject = Subject {
             hip,
-            head: hip + DVec3::Y,
             velocity: DVec3::ZERO,
-            clear: 0.16,
+            skis: Default::default(),
         };
         let eye = at + DVec3::new(0., 2., -4.);
         seen(g, p, hill, [eye, at], age, subject)
@@ -1355,11 +1420,57 @@ mod tests {
         };
         let clear = flakes(&p);
         assert!(clear.len() > 1000);
+        let near = clear.iter().filter(|p| p.length() < 3.).count();
+        eprintln!("{near} of {} flakes within three metres", clear.len());
+        assert!(near * 10 > clear.len());
         throw(&gpu, &mut p, &hill, at, Throw { steps: 1, ..STOP });
         assert_eq!(p.count, 1);
         let after = flakes(&p);
         assert_eq!(clear.len(), after.len());
         assert!(clear == after, "the same flakes moved to a different layer");
+    }
+
+    #[test]
+    fn crosswind_lifts_the_spray_from_a_dry_edge() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut particles = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut measure = |lane: Lane| {
+            let x = lane.centre();
+            let at = DVec3::new(x, hill.height(x, 200.) + 0.2, 200.);
+            throw(&gpu, &mut particles, &hill, at, STOP);
+            let eye = at + DVec3::new(0., 2., -9.);
+            let hip = at - DVec3::X * 4.;
+            let subject = Subject {
+                hip,
+                velocity: DVec3::ZERO,
+                skis: Default::default(),
+            };
+            [-10., 0., 10.].map(|speed| {
+                let wind = Air {
+                    mean: DVec3::X * speed,
+                    ..Air::default()
+                };
+                let shot = in_air(&gpu, &particles, &hill, [eye, at], 0.18, subject, wind);
+                assert!(!shot.puffs.is_empty());
+                let x = shot.puffs.iter().map(|p| p[0].x).sum::<f32>() / shot.puffs.len() as f32;
+                let top = shot.top(&hill);
+                println!("{lane:?}, {speed} m/s crosswind, centre {x:.3} m, top {top:.3} m");
+                (x, top)
+            })
+        };
+        let dry = measure(Lane::Groomed);
+        let ice = measure(Lane::Ice);
+        let [left, still, right] = dry;
+        assert!(left.1.min(right.1) > still.1 + 0.06, "{dry:?}, ice {ice:?}");
+        assert!(
+            left.0 < still.0 - 0.14 && right.0 > still.0 + 0.14,
+            "{dry:?}"
+        );
+        // Ice chips drift, but a crosswind should not loft them like loose snow.
+        for (_, top) in [ice[0], ice[2]] {
+            assert!((top - ice[1].1).abs() < 0.04, "{ice:?}");
+        }
     }
 
     #[test]
@@ -1385,9 +1496,8 @@ mod tests {
         let hip = at - DVec3::X * 4.;
         let subject = Subject {
             hip,
-            head: hip + DVec3::Y,
             velocity: DVec3::ZERO,
-            clear: 0.16,
+            skis: Default::default(),
         };
         let centre = |wind| {
             let shot = in_air(&gpu, &p, &hill, [eye, at], age, subject, wind);
@@ -1579,6 +1689,79 @@ mod tests {
         assert!(on < 0.4 * ski * 0.25, "it rides along: {on} m");
     }
 
+    /// From the helmet one looks down on the top sheets.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn no_grain_comes_up_through_a_ski() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let mut at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        at.y = hill.height(at.x, at.z);
+        let n = hill.surface(at.x, at.z).normal();
+        let along = DVec3::X.cross(n).normalize();
+        let span = 0.014;
+        for slip in [0., 1.5, 4.] {
+            // Both skis throw to the left, the right one towards the other.
+            let velocity = along * 25. + DVec3::X * slip;
+            let skis = [0.15, -0.15].map(|x| SkiPlace {
+                pose: Pose {
+                    p: at + DVec3::X * x,
+                    q: glam::DQuat::from_mat3(&glam::DMat3::from_cols(DVec3::X, n, along)),
+                },
+                half: 0.89,
+                rise: 0.,
+            });
+            let thrown = (-20..=0).flat_map(|i| {
+                skis.map(|ski| {
+                    let time = f64::from(i) * span;
+                    let rim = ski.pose.p + velocity * time + DVec3::X * 0.06 + n * 0.018;
+                    let edge = [rim + along * 0.8, rim - along * 0.8];
+                    let parcel = Parcel {
+                        position: rim,
+                        velocity: along * 9.5 + DVec3::X * (1.3 + 0.82 * slip) + n * 1.2,
+                        mass: 0.05,
+                        density: 300.,
+                        age: 0.,
+                    };
+                    let previous_edge = edge.map(|q| q - velocity * span);
+                    let thrown = Thrown {
+                        parcel,
+                        edge,
+                        previous_edge,
+                        span,
+                    };
+                    (time, thrown)
+                })
+            });
+            p.clear();
+            p.emit_timed(&gpu.queue, &hill, thrown.collect::<Vec<_>>().into_iter());
+            let subject = Subject {
+                hip: at - DVec3::X * 3.,
+                velocity,
+                skis,
+            };
+            let eye = at + DVec3::new(0., 2., -4.);
+            let seen = seen(&gpu, &p, &hill, [eye, at], 0., subject);
+            let mut over = [0; 2];
+            let mut beside = 0;
+            for grain in &seen.grains {
+                let q = seen.eye + Vec3::new(grain[0], grain[1], grain[2]).as_dvec3() - at;
+                // Just above the top sheets.
+                if q.dot(along).abs() > 0.8 || q.dot(n) > 0.05 {
+                    continue;
+                }
+                let on = skis.map(|ski| (q.x - (ski.pose.p.x - at.x)).abs() < 0.05);
+                over[0] += usize::from(on[0]);
+                over[1] += usize::from(on[1]);
+                beside += usize::from(!on[0] && !on[1]);
+            }
+            println!("slip {slip} m/s: {over:?} over the skis, {beside} beside them");
+            assert!(over[0] + over[1] <= beside / 20, "at {slip} m/s");
+            assert!(beside > 20, "{beside} at {slip} m/s");
+        }
+    }
+
     /// Three things a ski does in deep snow, with the speeds and the snow that the simulation has
     /// for them in the player's run of 24 December: running straight, a gentle turn and a slash. All
     /// of them threw the same hedge.
@@ -1615,6 +1798,34 @@ mod tests {
             slash.0 > 2. * gentle.0 && slash.0 > 0.8,
             "{slash:?} {gentle:?}"
         );
+
+        // At speed the shovel can carry a full load even on a straight
+        // ski. Keep that wake near the boots until the ski slides sideways.
+        let n = hill.surface(at.x, at.z).normal();
+        let run = DVec3::X.cross(n).normalize() * 33.;
+        let edge = [at + run * 0.008, at];
+        let mut wake = |slip| {
+            let shovel = Thrown {
+                parcel: Parcel {
+                    position: at,
+                    velocity: run * 0.95 + n * 4.5 + DVec3::X * 3.,
+                    mass: 0.03,
+                    density: 100.,
+                    age: 0.,
+                },
+                edge,
+                previous_edge: edge.map(|q| q - (run + DVec3::X * slip) * 0.014),
+                span: 0.014,
+            };
+            p.clear();
+            p.emit_timed(&gpu.queue, &hill, std::iter::once((0., shovel)));
+            let seen = placed(&gpu, &p, &hill, at, 0.10, at - DVec3::X * 3.);
+            assert!(!seen.puffs.is_empty());
+            seen.top(&hill)
+        };
+        let (tracking, skidding) = (wake(1.5), wake(6.));
+        println!("fast shovel: {tracking:.3} m straight, {skidding:.3} m sliding");
+        assert!(tracking < 0.25 && skidding > tracking + 0.1);
     }
 
     /// Nothing showed that the snow was thrown: it was round tufts of wool.
@@ -1798,9 +2009,8 @@ mod tests {
         throw(&gpu, &mut p, &hill, at, Throw { steps: 40, ..STOP });
         let nobody = Subject {
             hip: at - DVec3::X * 3.,
-            head: at - DVec3::X * 3. + DVec3::Y,
             velocity: DVec3::ZERO,
-            clear: 0.16,
+            skis: Default::default(),
         };
         let eye = at + DVec3::new(0., 2., -4.);
         let far = seen(&gpu, &p, &hill, [eye, at], 0.1, nobody);

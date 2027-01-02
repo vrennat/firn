@@ -58,24 +58,11 @@ impl Link for Wire {
 #[test]
 fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
-    game.settings.drop_index = 3;
-    game.settings.weather_index = 4;
-    game.apply_command(UiCommand::OpenTogether);
+    game.settings.run.drop_index = 3;
+    game.settings.run.weather_index = 4;
     let mut net = None;
     assert!(!game.lobby.update(&mut net, |_| unreachable!()));
-    assert_eq!(
-        game.friends_menu()[0].command,
-        UiCommand::Together(Action::Mountain)
-    );
-    game.step_frame(
-        0.016,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
+    game.apply_command(UiCommand::RideOnline);
     let wire = Wire::at(3);
     assert!(game.lobby.update(&mut net, |way| {
         assert_eq!(*way, Way::Mountain);
@@ -86,7 +73,10 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     game.shared_arrival(link);
     assert_eq!(game.screen, Screen::Together);
     assert_eq!(
-        (game.settings.weather_index, game.settings.drop_index),
+        (
+            game.settings.run.weather_index,
+            game.settings.run.drop_index
+        ),
         (4, 3)
     );
     assert!(wire.outgoing.borrow().is_empty());
@@ -94,7 +84,10 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     game.company = Some(link.frame(&game, 0.1));
     game.shared_arrival(link);
     assert_eq!(
-        (game.settings.weather_index, game.settings.drop_index),
+        (
+            game.settings.run.weather_index,
+            game.settings.run.drop_index
+        ),
         (0, 0)
     );
     assert_eq!(game.lobby.seat, Some(3));
@@ -116,6 +109,7 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     wire.outgoing.borrow_mut().clear();
     wire.queue.borrow_mut().push_back(Event::Rejoining);
     game.company = Some(link.frame(&game, 0.22));
+    assert_eq!(game.company.as_ref().unwrap().line, "Rejoining Alderhorn…");
     game.shared_arrival(link);
     assert!(link.failure().is_none() && link.seat().is_none());
     assert_eq!(link.nearby().count(), 0);
@@ -124,6 +118,10 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     wire.seat.set(8);
     wire.queue.borrow_mut().push_back(Event::Opened);
     game.company = Some(link.frame(&game, 0.23));
+    assert_eq!(
+        game.company.as_ref().unwrap().line,
+        "Online  ·  Only you here"
+    );
     game.shared_arrival(link);
     assert_eq!(game.lobby.seat, Some(8));
     assert_eq!(game.screen, Screen::Skiing);
@@ -131,21 +129,30 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     assert_eq!(game.ride.start().0, start);
     assert_eq!(wire.outgoing.borrow()[0], hello);
     assert!(
-        matches!(Message::read(&wire.outgoing.borrow()[1]), Ok(Message::Skier(m)) if m.time == 0)
+        matches!(Message::read(&wire.outgoing.borrow()[1]), Ok(Message::Skier(m)) if m.time == 230)
+    );
+    wire.receive(3, &hello);
+    assert_eq!(
+        link.frame(&game, 0.24).line,
+        "Online  ·  2 skiers on Alderhorn"
     );
     game.apply_command(UiCommand::SelectWeather(2));
-    assert_eq!(game.settings.weather_index, 0);
+    assert_eq!(game.settings.run.weather_index, 0);
     let store = MemoryStorage::default();
     game.settings_dirty = true;
     game.flush_settings(&store);
     let offline = UserSettings::load(&store);
-    assert_eq!((offline.weather_index, offline.drop_index), (4, 3));
+    assert_eq!((offline.run.weather_index, offline.run.drop_index), (4, 3));
     game.screen = Screen::Together;
     game.apply_command(UiCommand::Together(Action::Disconnect));
+    assert!(game.company.is_none() && game.lobby.public_skiers.is_none());
     assert!(game.lobby.update(&mut net, |_| unreachable!()));
     assert!(net.is_none() && !game.lobby.shared && game.lobby.seat.is_none());
     assert_eq!(
-        (game.settings.weather_index, game.settings.drop_index),
+        (
+            game.settings.run.weather_index,
+            game.settings.run.drop_index
+        ),
         (4, 3)
     );
 }
@@ -154,8 +161,8 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
 fn all_bell_house_starts_are_distinct_and_skiable() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     game.lobby.shared = true;
-    game.settings.weather_index = 0;
-    game.settings.drop_index = 0;
+    game.settings.run.weather_index = 0;
+    game.settings.run.drop_index = 0;
     let mut starts = Vec::new();
     for seat in 1..=CAPACITY as u8 {
         game.lobby.seat = Some(seat);
@@ -185,8 +192,8 @@ fn shared_visitors_have_separate_poses_tracks_and_departures() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     game.lobby.shared = true;
     game.lobby.seat = Some(3);
-    game.settings.weather_index = 0;
-    game.settings.drop_index = 0;
+    game.settings.run.weather_index = 0;
+    game.settings.run.drop_index = 0;
     game.drop_in_sync().unwrap();
     let wire = Wire::at(3);
     let mut net = Net::shared(Box::new(wire.clone()));
@@ -203,8 +210,8 @@ fn shared_visitors_have_separate_poses_tracks_and_departures() {
     let mut visitor = GameSession::new_sync(UserSettings::default(), true).unwrap();
     visitor.lobby.shared = true;
     visitor.lobby.seat = Some(1);
-    visitor.settings.weather_index = 0;
-    visitor.settings.drop_index = 0;
+    visitor.settings.run.weather_index = 0;
+    visitor.settings.run.drop_index = 0;
     visitor.drop_in_sync().unwrap();
     let from = Wire::at(1);
     let mut sender = Net::shared(Box::new(from.clone()));
@@ -212,8 +219,8 @@ fn shared_visitors_have_separate_poses_tracks_and_departures() {
     let mut second = GameSession::new_sync(UserSettings::default(), true).unwrap();
     second.lobby.shared = true;
     second.lobby.seat = Some(2);
-    second.settings.weather_index = 0;
-    second.settings.drop_index = 0;
+    second.settings.run.weather_index = 0;
+    second.settings.run.drop_index = 0;
     second.drop_in_sync().unwrap();
     let from2 = Wire::at(2);
     let mut sender2 = Net::shared(Box::new(from2.clone()));
@@ -299,8 +306,8 @@ fn a_full_mountain_shows_all_fifteen_skiers_and_keeps_surviving_outfits() {
     // motion and snow contact at every gate.
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     game.lobby.shared = true;
-    game.settings.drop_index = 0;
-    game.settings.weather_index = 0;
+    game.settings.run.drop_index = 0;
+    game.settings.run.weather_index = 0;
     let dt = 1. / 60.;
     for seat in 1..CAPACITY as u8 {
         game.lobby.seat = Some(seat);
@@ -389,14 +396,101 @@ fn gate() -> (GameSession, Wire, Net) {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     game.lobby.shared = true;
     game.lobby.seat = Some(3);
-    game.settings.weather_index = 0;
-    game.settings.drop_index = 0;
+    game.settings.run.weather_index = 0;
+    game.settings.run.drop_index = 0;
     game.drop_in_sync().unwrap();
     let wire = Wire::at(3);
     wire.queue.borrow_mut().push_back(Event::Opened);
     let mut link = Net::shared(Box::new(wire.clone()));
     link.frame(&game, 0.);
     (game, wire, link)
+}
+
+#[test]
+fn online_total_counts_seats_once_until_the_connection_ends() {
+    let (mut game, wire, mut net) = gate();
+    let hello = wire.outgoing.borrow()[0].clone();
+    let mut check = |time, expected, total| {
+        game.company = Some(net.frame(&game, time));
+        game.shared_arrival(&net);
+        assert_eq!(game.company.as_ref().unwrap().line, expected);
+        assert_eq!(game.lobby.public_skiers, total);
+    };
+    check(0.1, "Online  ·  Only you here", Some(1));
+    for seat in [1, 1, 3, 7] {
+        wire.receive(seat, &hello);
+    }
+    check(0.2, "Online  ·  3 skiers on Alderhorn", Some(3));
+    wire.receive(1, &Message::Away.bytes());
+    check(0.3, "Online  ·  3 skiers on Alderhorn", Some(3));
+    wire.receive(7, &[]);
+    check(0.4, "Online  ·  2 skiers on Alderhorn", Some(2));
+    wire.receive(1, &[]);
+    check(0.5, "Online  ·  Only you here", Some(1));
+    wire.receive(7, &hello);
+    wire.queue.borrow_mut().push_back(Event::Closed);
+    check(0.6, "Left the mountain", None);
+}
+
+#[test]
+fn a_shared_mountain_contact_needs_an_active_visitor() {
+    for (seat, leave, active, expected) in [
+        (1, false, true, 1),
+        (3, false, true, 0),
+        (1, true, true, 0),
+        (1, false, false, 0),
+    ] {
+        let (mut game, wire, mut net) = gate();
+        wire.receive(seat, &wire.outgoing.borrow()[0]);
+        let mut impacts = 0;
+        for frame in 1..=100 {
+            game.step_frame(
+                0.01,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+            let now = f64::from(frame) * 0.01;
+            if frame % 5 == 0 {
+                // Cross the player's line at 0.85 s from the side.
+                let mut skier = game.ride.snapshot().clone();
+                let by = DVec3::X * (0.85 - now) * 14.;
+                skier.velocity -= DVec3::X * 14.;
+                skier.com += by;
+                skier.pelvis.p += by;
+                skier.upper.p += by;
+                for i in 0..2 {
+                    skier.boots[i].p += by;
+                    skier.skis[i].pose.p += by;
+                }
+                let msg = Message::Skier(Box::new(Moment {
+                    stretch: 1,
+                    time: frame as u32 * 10,
+                    knocks: Default::default(),
+                    skier,
+                }));
+                wire.receive(seat, &msg.bytes());
+            }
+            if leave && frame == 79 {
+                wire.receive(seat, &[]);
+            }
+            net.play_frame(&mut game, now, active, |_| Default::default());
+            impacts += game
+                .ride
+                .pressed()
+                .iter()
+                .filter(|(_, c)| matches!(c, crate::ride::Change::Bump(_)))
+                .count();
+        }
+        assert_eq!(
+            impacts, expected,
+            "seat {seat}, departure {leave}, active {active}"
+        );
+        assert_eq!(
+            game.ride.snapshot().mode == SkierMode::Crashed,
+            expected != 0
+        );
+    }
 }
 
 #[test]
@@ -438,7 +532,7 @@ fn rejoining_keeps_the_photo_paused_and_failure_leaves_the_run_intact() {
 fn an_interrupted_join_waits_for_the_note_and_starts_paused_after_focus_loss() {
     for before_open in [true, false] {
         let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
-        game.settings.weather_index = 0;
+        game.settings.run.weather_index = 0;
         game.apply_command(UiCommand::OpenTogether);
         game.apply_command(UiCommand::Together(Action::Mountain));
         if before_open {
@@ -537,7 +631,7 @@ fn public_tracks_wait_through_private_playback_and_its_final_pose() {
 #[test]
 fn tape_controls_cannot_interrupt_a_public_join() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
-    game.settings.weather_index = 0;
+    game.settings.run.weather_index = 0;
     game.drop_in_sync().unwrap();
     game.start_recording().unwrap();
     game.step_frame(
@@ -746,7 +840,10 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
             ..Default::default()
         },
     );
-    assert_eq!(game.overview_tab, crate::game::OverviewTab::GearAndLight);
+    assert_eq!(
+        game.menus.overview_tab,
+        crate::game::OverviewTab::GearAndLight
+    );
     press(
         &mut game,
         MenuActions {
@@ -754,8 +851,11 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
             ..Default::default()
         },
     );
-    assert_eq!(game.overview_tab, crate::game::OverviewTab::Conditions);
-    let seed = game.settings.custom_weather.seed;
+    assert_eq!(
+        game.menus.overview_tab,
+        crate::game::OverviewTab::Conditions
+    );
+    let seed = game.settings.run.custom_weather.seed;
     game.apply_command(UiCommand::SelectWeather(game.custom_weather_index()));
     press(
         &mut game,
@@ -764,8 +864,8 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
             ..Default::default()
         },
     );
-    assert_eq!(game.settings.weather_index, 0);
-    assert_eq!(game.settings.custom_weather.seed, seed);
+    assert_eq!(game.settings.run.weather_index, 0);
+    assert_eq!(game.settings.run.custom_weather.seed, seed);
     press(
         &mut game,
         MenuActions {
@@ -775,8 +875,9 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
     );
     assert_eq!(game.screen, Screen::Pause);
     game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::GoPlaces);
+    let saved = game.settings.clone();
     game.apply_command(UiCommand::DropTestHill);
+    assert_eq!(game.settings, saved);
     assert_eq!(game.screen, Screen::Overview);
     game.apply_command(UiCommand::SelectDrop(1));
     press(
@@ -788,7 +889,7 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
     );
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.ride.place(), firn_world::HOME);
-    assert_eq!(game.settings.weather_index, 0);
+    assert_eq!(game.settings.run.weather_index, 0);
 }
 
 #[test]
@@ -871,4 +972,137 @@ fn custom_solo_snow_joins_the_same_mountain_and_returns_on_disconnect() {
     game.apply_command(UiCommand::Together(Action::Disconnect));
     assert!(game.lobby.update(&mut net, |_| unreachable!()));
     assert_eq!(game.snow_tune, custom);
+}
+
+#[test]
+fn pad_disconnect_returns_to_solo_conditions() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.settings.run.weather_index = 4;
+    game.settings.run.drop_index = 3;
+    let press = |g: &mut GameSession, a| {
+        g.step_frame(1. / 60., InputFrame::default(), DVec2::ZERO, a);
+    };
+    let down = MenuActions {
+        down: true,
+        ..Default::default()
+    };
+    let yes = MenuActions {
+        confirm: true,
+        ..Default::default()
+    };
+    press(&mut game, down);
+    press(&mut game, yes);
+    let wire = Wire::at(3);
+    let mut net = None;
+    assert!(game.lobby.update(&mut net, |way| {
+        assert_eq!(*way, Way::Mountain);
+        Ok(Net::shared(Box::new(wire.clone())))
+    }));
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    let link = net.as_mut().unwrap();
+    game.company = Some(link.frame(&game, 0.1));
+    game.shared_arrival(link);
+    assert_eq!(game.screen, Screen::Skiing);
+    press(
+        &mut game,
+        MenuActions {
+            pause: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Pause);
+    for _ in 0..game.pause_items().len() {
+        if game.pause_items()[game.menus.pause_focus].command == UiCommand::GoOverview {
+            break;
+        }
+        press(&mut game, down);
+    }
+    press(&mut game, yes);
+    assert_eq!(game.screen, Screen::Overview);
+    press(&mut game, down);
+    assert_eq!(game.settings.run.weather_index, 0);
+    press(
+        &mut game,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    for _ in 0..game.pause_items().len() {
+        if game.pause_items()[game.menus.pause_focus].label == "Main menu" {
+            break;
+        }
+        press(&mut game, down);
+    }
+    press(&mut game, yes);
+    press(&mut game, down);
+    press(&mut game, yes);
+    assert_eq!(game.screen, Screen::Title);
+    for _ in 0..game.title_items().len() {
+        if game.title_items()[game.menus.title_focus].command == UiCommand::OpenTogether {
+            break;
+        }
+        press(&mut game, down);
+    }
+    press(&mut game, yes);
+    assert_eq!(game.screen, Screen::Together);
+    press(&mut game, down);
+    assert_eq!(
+        game.friends_menu()[game.lobby.focus].command,
+        UiCommand::Together(Action::Disconnect)
+    );
+    press(&mut game, yes);
+    assert!(game.lobby.update(&mut net, |_| unreachable!()));
+    game.ride.part();
+    game.company = None;
+    assert!(net.is_none() && !game.lobby.shared);
+    assert_eq!(
+        (
+            game.settings.run.weather_index,
+            game.settings.run.drop_index
+        ),
+        (4, 3)
+    );
+    assert_eq!(game.screen, Screen::Overview);
+    press(&mut game, down);
+    assert_eq!(game.settings.run.weather_index, 5);
+    press(
+        &mut game,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Title);
+}
+
+#[test]
+fn public_trip_from_horseshoe_returns_to_the_chosen_run() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    settings.run.drop_index = 2;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    let notice = &game.title_items()[1].detail;
+    assert!(notice.contains("Takes you to Alderhorn") && notice.contains("Public beta"));
+    assert!(notice.contains("Cloudflare relay"));
+    game.apply_command(UiCommand::RideOnline);
+    let wire = Wire::at(3);
+    let mut net = None;
+    assert!(
+        game.lobby
+            .update(&mut net, |_| Ok(Net::shared(Box::new(wire.clone()))))
+    );
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    let link = net.as_mut().unwrap();
+    game.company = Some(link.frame(&game, 0.1));
+    game.shared_arrival(link);
+    crate::capture::menus::wait_for_place(&mut game).unwrap();
+    assert_eq!(game.ride.place(), firn_world::HOME);
+    game.apply_command(UiCommand::QuitToTitle);
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Disconnect));
+    assert!(game.lobby.update(&mut net, |_| unreachable!()));
+    crate::capture::menus::wait_for_place(&mut game).unwrap();
+    assert_eq!(game.ride.place(), "horseshoe");
+    assert_eq!(game.settings.run.drop_index, 2);
 }

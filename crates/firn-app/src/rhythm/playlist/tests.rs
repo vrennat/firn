@@ -14,12 +14,13 @@ fn opt_in_and_interruptions_preserve_the_players_choice() {
     r.listening = true;
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
     assert_eq!(r.soundtrack_gain(&game, false), None);
-    game.playback.clip = crate::game::playback::ClipState::Saving(0.5);
+    game.replay.playback.clip = crate::game::playback::ClipState::Saving(0.5);
     assert_eq!(r.soundtrack_gain(&game, true), None);
-    game.playback.clip = crate::game::playback::ClipState::Idle;
+    game.replay.playback.clip = crate::game::playback::ClipState::Idle;
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
     game.note_open = true;
-    assert_eq!(r.soundtrack_gain(&game, true), None);
+    assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
+    assert_eq!(r.soundtrack_gain(&game, false), None);
     game.note_open = false;
     game.apply_command(UiCommand::DropTestHill);
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
@@ -127,10 +128,10 @@ fn player_shortcuts_are_only_available_in_menu_and_defer_to_navigation() {
     game.note_open = false;
     r.soundtrack_input(&game, toggle);
     assert!(!r.listening);
-    // Don't leave a stuck Pause button or repeat the error after losing
-    // an output device. Simulate this without opening a real device.
+    // A terminal worker exit still clears Pause. A temporary device
+    // loss keeps the worker and listening intent alive.
     r.soundtrack_input(&game, toggle);
-    r.soundtrack.as_ref().unwrap().simulate_device_loss();
+    r.soundtrack.as_ref().unwrap().simulate_worker_exit();
     r.sync_soundtrack(&mut game, true);
     let start = std::time::Instant::now();
     while r.listening {
@@ -151,8 +152,8 @@ fn player_shortcuts_are_only_available_in_menu_and_defer_to_navigation() {
 #[test]
 fn playback_and_credits_fit_beside_both_menus() {
     let mut g = session();
-    g.settings.reduced_motion = true;
-    g.settings.show_fps = true;
+    g.settings.ui.reduced_motion = true;
+    g.settings.ui.show_fps = true;
     let theme = UiTheme::load_embedded();
     let rhythm = Rhythm::default();
     for pause in [false, true] {
@@ -166,7 +167,7 @@ fn playback_and_credits_fit_beside_both_menus() {
             (vec2(1280., 800.), UiSize::Normal),
             (vec2(3840., 2160.), UiSize::Large),
         ] {
-            g.settings.ui_size = ui;
+            g.settings.ui.ui_size = ui;
             let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
             let scale = UiTheme::scale_for(screen, ui);
             for (device, pad) in [
@@ -211,13 +212,21 @@ fn playback_and_credits_fit_beside_both_menus() {
                             _ => None,
                         })
                     };
+                    if pause && let Some(track) = rect("02") {
+                        let build = rect(&crate::version::SCREEN_LABEL).unwrap();
+                        let fps = rect(&format!("{:>3.0} FPS", g.fps)).unwrap();
+                        assert!(
+                            track.top() >= build.bottom().max(fps.bottom()) + 8. * scale,
+                            "track {track:?} crowds build {build:?} or frame rate {fps:?}"
+                        );
+                    }
                     (
                         action,
                         [
                             "Restart",
                             "Next",
                             "Pause",
-                            "Soundtrack",
+                            if pause { "Soundtrack" } else { "Example" },
                             if pause { "Vertical" } else { "Local music" },
                         ]
                         .map(rect),
@@ -229,6 +238,7 @@ fn playback_and_credits_fit_beside_both_menus() {
                 assert!(prev.right() < next.left() && next.right() < toggle.left());
                 assert!(toggle.bottom() < below.top() && screen.contains_rect(toggle));
                 assert!(screen.contains_rect(heading) && heading.left() > screen.width() * 0.45);
+                assert!(heading.bottom() < prev.top());
                 if device == InputDevice::KeyboardMouse {
                     for (r, expected) in [
                         (prev, Action::Restart),
@@ -245,6 +255,73 @@ fn playback_and_credits_fit_beside_both_menus() {
                         render(vec![egui::Event::PointerMoved(pos)]);
                         render(vec![event(true)]);
                         assert_eq!(render(vec![event(false)]).0, Some(expected));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_seafarer_tracks_get_the_square_art_in_both_players() {
+    let mut game = session();
+    let theme = UiTheme::load_embedded();
+    for pause in [false, true] {
+        if pause {
+            game.apply_command(UiCommand::DropTestHill);
+            game.apply_command(UiCommand::Pause);
+        }
+        for size in [vec2(800., 450.), vec2(1512., 949.)] {
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let ctx = Context::default();
+            for artist in ["Other", "Seafarer", "Other"] {
+                let render = || {
+                    ctx.run_pass(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            panel(
+                                ctx,
+                                &theme,
+                                &game,
+                                InputDevice::KeyboardMouse,
+                                true,
+                                Some((1, "Firn Soundtrack 1a", artist)),
+                                98.,
+                            );
+                        },
+                    )
+                };
+                render().textures_delta.clear();
+                let mut output = render();
+                output.textures_delta.clear();
+                let shapes = output.shapes;
+                let images: Vec<_> = shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                            Some(m.calc_bounds())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(images.len(), usize::from(artist == "Seafarer"));
+                if let Some(r) = images.first() {
+                    assert!(
+                        screen.contains_rect(*r)
+                            && r.width() >= 20.
+                            && (r.width() - r.height()).abs() < 1.
+                    );
+                    for s in &shapes {
+                        if let egui::Shape::Text(t) = &s.shape {
+                            assert!(
+                                !r.intersects(Rect::from_min_size(t.pos, t.galley.size())),
+                                "{:?}",
+                                t.galley.text()
+                            );
+                        }
                     }
                 }
             }

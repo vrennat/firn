@@ -4,9 +4,8 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::SimEvent;
-use firn_sim::snow::SnowTuning;
 use firn_sim::weather::presets;
-use firn_world::{World, mountains};
+use firn_world::rehearsal;
 use glam::DVec3;
 
 /// A line each: x, z, heading east and south, speed, and the stick and left
@@ -17,10 +16,8 @@ const STOPS: &str = include_str!("hard_stops.txt");
 /// to come off within half a second of the press.
 #[test]
 fn a_hard_stop_at_speed_keeps_the_skis_on() {
-    let mut world = World::build(&mountains()[0]).expect("Mount Firn");
     let icy = presets().into_iter().find(|p| p.name == "Boilerplate");
-    world.apply_conditions(&icy.expect("Boilerplate"), &SnowTuning::default());
-    let world = &world;
+    let world = &rehearsal::world(&icy.expect("Boilerplate"));
     let stop = |line: &str, side: f64, ski: SkiPreset| {
         let parts: Vec<&str> = line.split(' ').collect();
         let [x, z, east, south, speed] = [0, 1, 2, 3, 4].map(|i| parts[i].parse().unwrap());

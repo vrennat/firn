@@ -4,7 +4,7 @@
 //! (16.67 ticks/frame), and run-to-run spread across firm snow, deep powder,
 //! boilerplate ice, repeated tracks, and tile-boundary crossings with sample sizes.
 //!
-//! `--spikes --runs 5` also replays robot-mountain-links on the first mountain.
+//! `--spikes --runs 5` also replays robot-mountain-links on the mountain.
 //! Compare p50 and max for the same input in evidence/bench/*_ticks.csv.
 //! Frames are zero-based and negative during capture warm-up. Run the standard
 //! benchmark separately for aggregate timings without diagnostic bookkeeping.
@@ -393,10 +393,9 @@ fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
     const FRAMES: usize = WARM + 600;
     let trial = Trial::named("links-firm").unwrap();
     let preset = &firn_sim::weather::presets()[0];
-    let mut world = World::build(&firn_world::mountains()[0])?;
+    let mut world = World::build(firn_world::home())?;
     world.apply_conditions(preset, &Default::default());
-    let z = 2800.;
-    let x = world.mountain().piste_x(z).ok_or("no piste")?;
+    let (x, z) = world.mountain().route(0).nth(700).ok_or("no run")?;
     let n = world.surface(x, z).normal();
     let down = DVec3::new(n.x, 0., n.z).normalize_or(DVec3::Z);
     let spawn = Spawn {

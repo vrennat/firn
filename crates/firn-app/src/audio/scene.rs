@@ -22,8 +22,10 @@ impl SoundState {
     ) {
         let mut glide = [0_f64; 2];
         let mut scrape = [0_f64; 2];
+        let mut ahead = [0_f64; 2];
         let (sin, cos) = f64::from(self.head_yaw).sin_cos();
         let right = DVec3::new(-cos, 0., sin);
+        let forward = DVec3::new(sin, 0., cos);
         for (presence, s) in others {
             if presence <= 0. || s.mode != firn_sim::snapshot::SkierMode::Skiing || s.grind.on {
                 continue;
@@ -34,6 +36,7 @@ impl SoundState {
                 continue;
             }
             let pan = off.dot(right) / d.max(1.2);
+            let bearing = off.dot(forward) / d.max(1.2);
             let approaching = off.dot(own.velocity - s.velocity) / d.max(1.);
             let speed = (s.velocity.length() / 22.).min(1.25);
             // Distance rolls off gradually at arm's length. A closing
@@ -53,6 +56,7 @@ impl SoundState {
                 for (i, side) in [-1., 1.].into_iter().enumerate() {
                     let at = energy * (1. + 0.93 * side * pan);
                     glide[i] += at;
+                    ahead[i] += at * bearing;
                     scrape[i] += at * rough * rough;
                 }
             }
@@ -60,6 +64,7 @@ impl SoundState {
         let level = |power: f64| power.max(0.).sqrt().min(1.) as f32;
         self.listener.glide = glide.map(level);
         self.listener.scrape = scrape.map(level);
+        self.listener.ahead = std::array::from_fn(|i| (ahead[i] / glide[i].max(1e-6)) as f32);
     }
 
     pub(crate) fn on_hill(
@@ -117,6 +122,9 @@ impl SoundState {
         }
         if state.airborne {
             state.listener.clearance = above_snow(s, &*ride.hill);
+        } else if state.crashed {
+            (state.listener.body_contact, state.listener.body_hardness) =
+                body_slide(s, &*ride.hill);
         }
         // Use the drawn supports even in replays, where the live simulation
         // can be on an entirely different part of the hill.
@@ -132,6 +140,33 @@ impl SoundState {
         }
         state
     }
+}
+
+/// Estimate how much of the skier is rubbing the ground from the
+/// recorded pose. The replay can be far from the live simulation.
+fn body_slide(s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) -> (f32, f32) {
+    let mut area = 0.;
+    let mut largest = 0.;
+    let mut at = s.com;
+    let radii = firn_sim::crash::CrashTuning::default().radii;
+    for (part, radius) in s.ragdoll.iter().zip(radii) {
+        let p = part.p;
+        let surface = hill.surface(p.x, p.z);
+        let height = (p.y - surface.height) * surface.normal().y - radius;
+        // Leave room for a rolling sleeve and for the ends of a limb.
+        let touch = 1. - firn_sim::math::smoothstep(0., 0.12, height);
+        let patch = radius * radius * touch;
+        area += patch;
+        if patch > largest {
+            at = p;
+            largest = patch;
+        }
+    }
+    if largest == 0. {
+        return (0., 0.);
+    }
+    let contact = (area / 0.045).min(1.).sqrt() as f32;
+    (contact, hill.appearance(at.x, at.z).hardness)
 }
 
 /// A moving nose near either ear matters more than a heavy pile far
@@ -187,6 +222,36 @@ fn encounter(o: &Obstacle, at: DVec3, right: DVec3) -> (usize, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_falling_skier_only_scrapes_on_contact_with_the_ground() {
+        use firn_sim::snow::SnowPreset;
+        use firn_sim::test_hill::Plane;
+        let mut s = Snapshot::default();
+        let hill = Plane::preset(50., SnowPreset::ColdPowder);
+        let r = firn_sim::crash::CrashTuning::default().radii;
+        for part in &mut s.ragdoll {
+            part.p.y = 2.;
+        }
+        // Released skis still touch ice far down the mountain.
+        for ski in &mut s.skis {
+            ski.attached = false;
+            ski.hardness = 1.;
+            ski.load = 340.;
+        }
+        assert_eq!(body_slide(&s, &hill).0, 0.);
+        let cosine = 50_f64.to_radians().cos();
+        s.ragdoll[6].p.y = r[6] / cosine;
+        let hand = body_slide(&s, &hill).0;
+        assert!(hand > 0. && hand < 0.4);
+        for i in [0, 2] {
+            s.ragdoll[i].p.y = r[i] / cosine;
+        }
+        let (full, soft) = body_slide(&s, &hill);
+        assert!(full > 0.95);
+        let hard = body_slide(&s, &Plane::preset(50., SnowPreset::FirmGroomed)).1;
+        assert!(hard > soft);
+    }
 
     #[test]
     fn a_slide_is_local_to_the_listener_and_follows_the_lens() {

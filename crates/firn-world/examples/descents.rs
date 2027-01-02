@@ -1,8 +1,9 @@
 //! A robot skis each suggested line from its drop point to the valley, and gets
 //! up after every fall: `cargo run --release --example descents`.
-//! `PLACE` picks a mountain or park by the name of its file and `WEATHER` a
-//! preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the speeds it aims
-//! for, m/s. `slow` lists the metres down the line where 100 m took over 25 s.
+//! `PLACE=horseshoe` selects Horseshoe instead of Alderhorn.
+//! `PUSH=1` uses the right trigger to push across flats below 7 m/s.
+//! `WEATHER` picks a preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the
+//! speeds it aims for, m/s. `slow` lists the metres down the line where 100 m took over 25 s.
 //! `LINKS=1` follows each connecting way, skiing from the nearest main
 //! run above its entrance to the nearest main run below its exit.
 //! Set `FALLS=1` for the speed, location and contact events at each fall.
@@ -38,6 +39,7 @@ struct Descent {
 fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: Setup) -> Descent {
     let mut sim = Sim::with_tuning(world, start, setup, SkierTuning::default());
     let mut pilot = Pilot::new(Plan::Glide, 2);
+    let push = std::env::var("PUSH").as_deref() == Ok("1");
     let explain = std::env::var("FALLS").as_deref() == Ok("1");
     let mut at = 0;
     let mut out = Descent {
@@ -54,7 +56,11 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
         let (x, z) = place::aim_ahead(path, &mut at, p.x, p.z);
         pilot.plan = Plan::Reach { x, z, speed: pace };
         out.top = out.top.max(s.velocity.length());
-        let input = pilot.drive(&sim, world);
+        let mut input = pilot.drive(&sim, world);
+        if push && s.velocity.length() < 7. && input.slow == 0 {
+            input.go = u16::MAX;
+            input.steer /= 2;
+        }
         sim.step(world, &input);
         out.seconds += TICK;
         out.parts[at / 100] += TICK;
@@ -145,7 +151,10 @@ fn main() {
         let text = std::env::var(name).unwrap_or_else(|_| all.into());
         text.split(',').filter_map(|v| v.parse().ok()).collect()
     };
-    let mountain = place::place();
+    let mountain = match std::env::var("PLACE") {
+        Ok(id) => firn_world::mountain(&id).expect("a known mountain"),
+        Err(_) => place::home(),
+    };
     let mut world = World::build(mountain).expect("mountain");
     let preset = &presets()[list("WEATHER", "2")[0] as usize];
     world.apply_conditions(preset, &SnowTuning::default());

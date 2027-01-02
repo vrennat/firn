@@ -84,7 +84,7 @@ fn photo_uses_the_displayed_ridge_and_restores_both_runs() {
     assert_eq!(g.ride.ground(), ground);
     assert_eq!(g.last_snapshot, snap);
     assert_eq!(photo.camera.view.eye, g.view().eye);
-    assert!(g.replay_tiles.is_none());
+    assert!(g.replay.tiles.is_none());
     g.apply_command(UiCommand::Back);
     assert_eq!(g.screen, Screen::Pause);
     assert_eq!(
@@ -117,7 +117,7 @@ fn scrub_photo_and_movie_use_one_ridge_clock_and_return_to_pause() {
     assert_eq!(g.screen, Screen::Replay);
     assert!(matches!(g.ride.hill, Hill::Descent(_)));
     assert_eq!(g.ride.ground(), ridge);
-    let clip = g.replay_player.as_ref().unwrap().clip();
+    let clip = g.replay.player.as_ref().unwrap().clip();
     assert!(!clip.marks.is_empty());
     assert_eq!(
         clip.snapshots.last().unwrap().snapshot.com,
@@ -148,27 +148,28 @@ fn scrub_photo_and_movie_use_one_ridge_clock_and_return_to_pause() {
     g.apply_command(UiCommand::Photo(Command::Open));
     assert_eq!(g.view().eye, eye);
     assert!(g.photo.as_ref().unwrap().camera.orbit);
-    assert!(g.replay_tiles.is_some());
+    assert!(g.replay.tiles.is_some());
     g.apply_command(UiCommand::Photo(Command::Save));
     g.apply_command(UiCommand::Back);
     assert_eq!(g.screen, Screen::Replay);
     assert_eq!(g.last_view.eye, eye);
     assert_eq!(lights(&g), expected.1);
-    assert!(g.replay_player.as_ref().unwrap().is_paused());
+    assert!(g.replay.player.as_ref().unwrap().is_paused());
     g.apply_command(UiCommand::ReplaySaveClip);
-    assert_eq!(g.playback.clip, ClipState::Requested);
+    assert_eq!(g.replay.playback.clip, ClipState::Requested);
     let (start, _) = g
-        .replay_player
+        .replay
+        .player
         .as_ref()
         .unwrap()
-        .movie_range(60, 12)
+        .run_movie_range(60)
         .unwrap();
     let saved = Bookmark::start(&mut g, start).unwrap();
     g.step_movie(1. / 60.);
     assert_eq!(g.ride.ground(), ridge);
     assert_ne!(lights(&g), expected.1);
     saved.restore(&mut g);
-    g.playback.clip = ClipState::Idle;
+    g.replay.playback.clip = ClipState::Idle;
     assert_eq!(g.last_view.eye, eye);
     assert_eq!(expected, (g.last_snapshot.com, lights(&g)));
     g.apply_command(UiCommand::ExitReplay);
@@ -193,7 +194,11 @@ fn scrub_photo_and_movie_use_one_ridge_clock_and_return_to_pause() {
 fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
     let mut g = GameSession::new_sync(Default::default(), false).unwrap();
     g.apply_command(UiCommand::DropTestHill);
-    g.settings.reduced_motion = false;
+    for _ in 0..24 {
+        g.step_frame(0.025, Default::default(), DVec2::ZERO, Default::default());
+    }
+    g.apply_command(UiCommand::RestartRun);
+    g.settings.ui.reduced_motion = false;
     let mut frames = Exposures::new(g.replay_buffer.history_seconds());
     let mut show = Show::default();
     let chart = Chart::read(&Song {
@@ -220,6 +225,18 @@ fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
     show.mountain(&g, &line, &mut frames);
     assert_eq!(show.exposure(), Some(last.as_slice()));
     g.apply_command(UiCommand::Back);
+    g.apply_command(UiCommand::ChooseReplay);
+    g.apply_command(UiCommand::PreviousRide(0));
+    assert!(g.replay.previous);
+    g.apply_command(UiCommand::ReplayScrub(end));
+    show.mountain(&g, &line, &mut frames);
+    assert!(
+        show.exposure().is_none(),
+        "current lights on a previous ride"
+    );
+    g.apply_command(UiCommand::ExitReplay);
+    show.mountain(&g, &line, &mut frames);
+    assert_eq!(show.exposure(), Some(last.as_slice()));
     g.apply_command(UiCommand::EnterReplay);
     g.apply_command(UiCommand::ReplayScrub(0.1));
     show.mountain(&g, &line, &mut frames);
@@ -227,7 +244,7 @@ fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
     g.apply_command(UiCommand::ReplayScrub(end));
     show.mountain(&g, &line, &mut frames);
     assert_eq!(show.exposure(), Some(last.as_slice()));
-    g.settings.reduced_motion = true;
+    g.settings.ui.reduced_motion = true;
     show.mountain(&g, &line, &mut frames);
     assert!(show.exposure().is_none());
 }
@@ -235,9 +252,9 @@ fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
 #[test]
 fn the_oldest_pose_of_a_full_minute_still_has_its_lighting() {
     let mut pose = Snapshot::default();
-    let mut recording = Recording::new(&pose);
     let (_, rhythm) = run();
     let stage = rhythm.stage.as_ref().unwrap();
+    let mut recording = Recording::new(&pose, stage.recording.still_sky);
     let lights = stage.recording.lights.earliest().unwrap();
     for i in 1..=3720 {
         pose.time = f64::from(i) / 60.;

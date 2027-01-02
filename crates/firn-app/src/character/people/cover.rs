@@ -175,7 +175,10 @@ pub fn make(w: &Wearer) -> Piece {
     let bridge = if whole(w) && !eyewear::sealed(w) {
         // Spreading the sockets also draws out the sides of the bridge.
         let spread = 0.0018 * form.sculpt.extension(3).max(0.);
-        0.0035 * form.sculpt.offset(6).max(0.) + 0.0045 * form.sculpt.offset(7).max(0.) + spread
+        0.0035 * form.sculpt.offset(6).max(0.)
+            + 0.0045 * form.sculpt.offset(7).max(0.)
+            + 0.0018 * form.sculpt.offset(15).max(0.)
+            + spread
     } else {
         0.
     };

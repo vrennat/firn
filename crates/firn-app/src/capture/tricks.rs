@@ -1,12 +1,14 @@
-//! Tricks over the jumps of the park as strips of pictures, one sheet each:
-//! `TRICK=6,4,1,0 VIEW=beside firn --capture trick --out dir --size 360x360`.
+//! Tricks over the jumps of the mountain as strips of pictures, one sheet each:
+//! `TRICK=1,0 VIEW=beside firn --capture trick --out dir --size 360x360`.
 //!
 //! | Variable | Meaning |
 //! | --- | --- |
-//! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
-//! | `PLACE` | Another mountain with jumps than the park |
+//! | `TRICK` | Turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
+//! | `JUMP` | The run and how far down it the jump is, m. The first of Big Air if left out |
+//! | `SPEED` | On the way to the lip, 24 m/s if left out |
 //! | `TAP` | One tap in all of them: when after the lip and how long, s, and how far to the right and forward |
 //! | `VIEW` | A view of the game by name, usually `chase`, or `beside` |
+//! | `LOOK` | Who skis, as for `--capture skier` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: more pictures of each, with the hint to let go and with its name. `known`: for a player who has landed some |
 use super::save;
@@ -21,7 +23,10 @@ use firn_sim::{
     snapshot::{SimEvent, SkierMode},
     weather::presets,
 };
-use firn_world::park::stunt::{Robot, Stunt};
+use firn_world::{
+    leaps,
+    stunt::{Robot, Stunt},
+};
 use glam::DVec3;
 use std::path::Path;
 
@@ -39,13 +44,22 @@ pub(super) fn run(
     };
     let every = (number("EVERY", 0.0833)? / DT).round().max(1.) as usize;
     let beside = set("VIEW").is_some_and(|v| v == "beside");
-    let place = crate::find_mountain(set("PLACE").as_deref().unwrap_or("park"))?;
+    let speed = number("SPEED", 24.)?;
+    let jump = set("JUMP").unwrap_or("Big Air,113".into());
+    let place = firn_world::home();
     let snow = Default::default();
     let world = load_or_build(place, &presets()[0], &snow)?;
-    let tracks = world.park().ok_or("no park")?.tracks().to_vec();
-    let start = tracks[0].start();
+    let leap = jump
+        .split_once(',')
+        .and_then(|(run, at)| leaps::on(&world, run, at.parse().ok()?));
+    let leap = leap.ok_or_else(|| format!("JUMP: no jump at {jump}"))?;
+    let start = leap.from;
     let mut ride =
         Ride::real_mountain(world, start, Setup::default(), SkierTuning::default(), snow);
+    if let Some(name) = set("LOOK") {
+        let looks = super::skier::look(&name)?;
+        renderer.wear(looks.first().ok_or("LOOK names nobody")?);
+    }
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
@@ -53,8 +67,8 @@ pub(super) fn run(
         Some(who) => {
             let mut settings = UserSettings::default();
             if who == "known" {
-                settings.flips_landed = TRICKS_LEARNT;
-                settings.spins_landed = TRICKS_LEARNT;
+                settings.ui.flips_landed = TRICKS_LEARNT;
+                settings.ui.spins_landed = TRICKS_LEARNT;
             }
             let mut game = GameSession::new_sync(settings, true)?;
             game.apply_command(UiCommand::DropTestHill);
@@ -64,38 +78,37 @@ pub(super) fn run(
     };
     let tap = set("TAP").unwrap_or_default();
     let tap: Vec<f64> = tap.split(',').filter_map(|v| v.parse().ok()).collect();
-    let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
+    let tricks = set("TRICK").ok_or("set TRICK=spin,flip")?;
     for text in tricks.split(';') {
         let read =
             |text: &str| -> Vec<f64> { (text.split(',').filter_map(|v| v.parse().ok())).collect() };
         let (turns, hand) = text.split_once('/').unwrap_or((text, ""));
         let (n, hand) = (read(turns), read(hand));
-        let (&[lane, part, spin, flip], until) = match n.len() {
-            4 | 5 => (n[..4].try_into().expect("four"), n.get(4)),
-            _ => return Err(format!("{text}: expected lane,part,spin,flip")),
+        let (spin, flip, until) = match n[..] {
+            [spin, flip] => (spin, flip, None),
+            [spin, flip, until] => (spin, flip, Some(until)),
+            _ => return Err(format!("{text}: expected spin,flip")),
         };
         let grabs = [Grab::Safety, Grab::Mute, Grab::Tail, Grab::TruckDriver];
         let grab = (hand.first()).and_then(|n| grabs.get((*n as usize).checked_sub(1)?));
         let grab = grab.map(|grab| (*grab, hand.get(1).copied().unwrap_or(99.)));
-        let (lane, part) = (lane as usize - 1, part as usize - 1);
-        let track = tracks.get(lane).ok_or("no such lane")?.clone();
         let stunt = Stunt {
             spin,
             flip,
             holds: until.is_none(),
-            until: until.copied().unwrap_or_default(),
+            until: until.unwrap_or_default(),
             grab,
             told: None,
             taps: match tap[..] {
                 [at, long, right, ahead] => [([right, ahead], [at, long]), Default::default()],
                 _ => Default::default(),
             },
-            pace: 1.,
+            speed,
             pop: true,
             push: 0.,
         };
-        let mut robot = Robot::new(&track, part, stunt);
-        let spawn = robot.spawn(&track, part);
+        let mut robot = Robot::new(&leap, stunt);
+        let spawn = robot.spawn();
         ride.restart(Some(spawn));
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
@@ -111,7 +124,7 @@ pub(super) fn run(
             for e in &s.events {
                 if let SimEvent::Trick { trick, landed } = e {
                     if let Some((game, _)) = &mut hud {
-                        game.trick_note = Some((*trick, *landed, 1.5));
+                        game.segment.trick_note = Some((*trick, *landed, 1.5));
                     }
                     eprintln!(
                         "{text}: {trick:?} {landed:?} at picture {:?}",
@@ -175,7 +188,7 @@ pub(super) fn run(
         }
         let name = text.replace([',', '.', '/'], "_").replace('-', "m");
         if let Some((game, _)) = &mut hud {
-            game.trick_note = None;
+            game.segment.trick_note = None;
             game.hints = Default::default();
         }
         sheet.save(&out.join(format!("trick-{name}.png")))?;

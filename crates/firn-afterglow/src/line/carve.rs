@@ -27,12 +27,20 @@ impl Carves {
         let slip = (l.load * l.slip_angle.abs() + r.load * r.slip_angle.abs()) / load.max(1.);
         let right = hand > 0.;
         let sign = hand.signum();
+        // The edge angles are in the skis' frame. When the tails lead,
+        // the opposite edge supports the same turn in the direction of travel.
+        let tips = l.pose.forward() * l.load + r.pose.forward() * r.load;
+        let edge_sign = if tips.dot(s.velocity) < 0. {
+            -sign
+        } else {
+            sign
+        };
         if s.mode != SkierMode::Skiing
             || s.grind.on
             || load < 90.
             || hand.abs() < 0.12
-            || angle * sign < 0.06
-            || s.control.edge_target * sign <= 0.
+            || angle * edge_sign < 0.06
+            || s.control.edge_target * edge_sign <= 0.
             || slip > 0.32
         {
             self.edge = None;

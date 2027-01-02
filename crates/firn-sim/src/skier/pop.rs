@@ -22,27 +22,12 @@ pub struct PopTuning {
     /// A stick past the first is a flick up. A stick that springs back swings a
     /// little past the middle, and that is none. Seconds after a crouch in which it
     /// still pops, and seconds after the lip in which a crouch still counts.
-    ///
-    /// Runs from before 24 December have no such numbers. There letting go popped.
-    #[serde(default = "no_flick")]
     pub flick: [f64; 3],
-}
-
-fn no_flick() -> [f64; 3] {
-    [0.0; 3]
 }
 
 impl Default for PopTuning {
     fn default() -> Self {
-        Self {
-            least: 0.55,
-            fill: 0.35,
-            push: 0.3,
-            strength: 3.5,
-            speed: 4.4,
-            stick: [0.5, 0.3],
-            flick: [0.4, 0.25, 0.1],
-        }
+        super::SkierTuning::default().pop
     }
 }
 
@@ -88,7 +73,6 @@ impl Pop {
         };
         self.begun = false;
         self.spent &= body > 0.5 * up;
-        let flicks = up > 0.0;
         if !grounded && self.late == 0.0 {
             self.loaded = 0.0;
         } else if crouch > t.stick[0] {
@@ -97,15 +81,15 @@ impl Pop {
                 self.loaded = fmin(fmax(self.loaded, t.least) + more, 1.0);
             }
             self.wait = soon;
-        } else if self.loaded > 0.0 && (flicks && body > up || !flicks && crouch < t.stick[1]) {
+        } else if self.loaded > 0.0 && body > up {
             self.worth = self.loaded;
             self.left = t.push;
             self.loaded = 0.0;
             self.begun = true;
-            self.spent = flicks;
-        } else if flicks && crouch > t.stick[1] {
+            self.spent = true;
+        } else if crouch > t.stick[1] {
             self.wait = soon;
-        } else if flicks && self.wait == 0.0 {
+        } else if self.wait == 0.0 {
             self.loaded = 0.0;
         }
         let popping = if self.left > 0.0 { self.worth } else { 0.0 };
@@ -238,20 +222,5 @@ mod tests {
         assert_eq!(step(released).extend, released);
         step(0.0);
         assert_eq!(step(1.0).extend, 1.0);
-    }
-
-    #[test]
-    fn old_runs_pop_as_they_did() {
-        use serde::de::value::{Error, MapDeserializer};
-
-        // A recorded tuning from before flicks. Rails recognise it by the zero threshold.
-        let fields = MapDeserializer::<_, Error>::new([("push", 0.3)].into_iter());
-        let old = PopTuning::deserialize(fields).unwrap();
-        assert_eq!(old.flick[0], 0.0);
-        let let_go = |i| if i < 400 { -1.0 } else { 0.0 };
-        assert!(run_with(&old, let_go, |_| true) > 0.9);
-        assert_eq!(run_with(&old, let_go, |i| i < 390), 0.0);
-        let hold = |i| if i < 400 { -1.0 } else { -old.stick[1] };
-        assert_eq!(run_with(&old, hold, |_| true), 0.0);
     }
 }

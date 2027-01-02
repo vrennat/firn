@@ -8,20 +8,20 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use firn_sim::math::Pcg32;
-use firn_sim::sim::{Setup, Sim, Spawn};
+use firn_sim::sim::{Setup, Sim};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::Landed;
-use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::Habits;
 use firn_sim::walls::stunt::{Stunt, Stunter, Told, attempt};
 use firn_sim::weather::presets;
-use firn_world::World;
+use firn_world::{World, rehearsal};
 use glam::DVec3;
 
 #[allow(dead_code)]
 #[path = "../../firn-sim/examples/knobs/mod.rs"]
 mod knobs;
+mod place;
 
 fn number(name: &str, usual: f64) -> f64 {
     std::env::var(name).map_or(usual, |v| v.parse().expect("a number"))
@@ -70,11 +70,7 @@ fn tell(sim: &Sim, stick: f64, world: &World) {
 }
 
 fn main() {
-    let place = firn_world::mountain("halfmoon").expect("a place");
-    let mut world = World::build(place).unwrap();
-    let weather = number("WEATHER", 2.0) as usize;
-    world.apply_conditions(&presets()[weather], &SnowTuning::default());
-    let drop = world.drop_points()[number("DROP", 1.0) as usize - 1].clone();
+    let world = rehearsal::world(&presets()[number("WEATHER", 2.0) as usize]);
     let setup = Setup {
         ski: match std::env::var("SKI").as_deref() {
             Ok("carver") => SkiPreset::Carver,
@@ -84,13 +80,12 @@ fn main() {
         ..Setup::default()
     };
     let sim = |speed: f64| {
-        let spawn = Spawn {
-            x: drop.position.x,
-            z: drop.position.z,
-            heading: drop.facing.with_y(0.0).normalize_or(DVec3::Z),
-            speed,
-        };
-        Sim::with_tuning(&world, spawn, setup, knobs::tuned())
+        Sim::with_tuning(
+            &world,
+            place::spillway(&world, speed),
+            setup,
+            knobs::tuned(),
+        )
     };
     let usual = Stunt::default();
     let stunt = Stunt {
@@ -113,7 +108,7 @@ fn main() {
             seed: k as u64,
             ..Habits::default()
         };
-        (stunt, sim(2.5 + rng.range(-1.0, 1.0)), habits)
+        (stunt, sim(8.3 + rng.range(-0.5, 0.5)), habits)
     };
     let every = number("TRACE", 0.0) as u64;
     if every > 0 {

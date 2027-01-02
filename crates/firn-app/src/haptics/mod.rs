@@ -9,15 +9,17 @@
 //! - `gilrs_sink` (not on macOS or `wasm32`): `gilrs` force-feedback backend for Windows/Linux.
 
 pub mod config;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_arch = "wasm32", test))]
 mod dualsense;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use dualsense::browser as trigger_link;
 #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
 mod gilrs_sink;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod mix;
+mod prefs;
 pub mod sink;
-mod support;
 pub mod triggers;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -35,6 +37,7 @@ pub use config::{DEFAULT_HAPTICS_RON, HapticsConfig};
 pub use gilrs_sink::GilrsSink;
 #[cfg(target_os = "macos")]
 pub use macos::MacOsSink;
+pub use prefs::Prefs;
 pub use sink::{HapticsController, HapticsSink};
 
 /// Constructs the default platform haptics sink.

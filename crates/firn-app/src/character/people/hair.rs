@@ -1,5 +1,5 @@
 //! Hair: a cap on the skull that ends in a soft hairline, bunches that lie on it in
-//! layers, and tails that hang from the bones of the hair.
+//! layers, and what hangs on the locks of `character/hair.rs`.
 
 use super::body::{Form, Hold, SIDES};
 use super::field::{bump, curve, hash, mix, noise, step};
@@ -10,11 +10,11 @@ use super::net::slope;
 use super::scalp::{MIDDLE, Scalp, around};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover, face, pack};
-use crate::character::hair::{Drape, Rim};
+use crate::character::hair::{self, Cut as Locks, Feel};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::{Bone, Skeleton};
 use firn_sim::ski::{SkiPreset, SkiShape};
-use glam::{DVec3, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
@@ -29,7 +29,7 @@ const LOCS: u8 = 7;
 const BALD: u8 = 8;
 
 /// What hangs past the collar goes around the coat.
-const HANGING: &[Part] = &[
+pub const HANGING: &[Part] = &[
     Part::Hair,
     Part::Headwear,
     Part::Face,
@@ -37,9 +37,6 @@ const HANGING: &[Part] = &[
     Part::Pack,
     Part::Gloves,
 ];
-
-/// What [`draped`] depends on beside the body.
-pub const DRAPED: &[Part] = HANGING;
 
 pub const KIND: Kind = Kind {
     styles: &[
@@ -80,10 +77,7 @@ pub const KIND: Kind = Kind {
             like: BALD,
         },
     ],
-    pieces: &[
-        (&[Part::Hair, Part::Headwear, Part::Face], make),
-        (HANGING, hanging),
-    ],
+    pieces: &[(HANGING, make), (HANGING, hanging)],
     paint,
 };
 
@@ -344,23 +338,104 @@ fn leaf(
     }
 }
 
-/// Where the bones of the hair turn, and how far above and below it bends, mm.
-const LINKS: [(Bone, f32, f32); 3] = [
-    (Bone::Hair0, 42., 56.),
-    (Bone::Hair1, -52., 58.),
-    (Bone::Hair2, -150., 60.),
-];
+/// The locks of a haircut as lines, mm on the head, and how the mesh hangs on them.
+struct Lay(Vec<Vec<Vec3>>);
 
-/// What the head and the bones of the hair hold of hair that hangs, by its height.
-fn hang(p: Vec3) -> Hold {
-    let mut share = [(Bone::Head, 1.); 4];
-    for (i, (bone, y, bend)) in LINKS.into_iter().enumerate() {
-        let below = step(y + bend, y - bend, p.y);
-        share[i].1 *= 1. - below;
-        share[i + 1] = (bone, below);
+impl Lay {
+    fn new(w: &Wearer, scalp: &Scalp) -> Self {
+        // What hangs behind is in the hood when that is up.
+        if cover::whole(w) || w.style(Part::Headwear) == hats::HOOD {
+            return Self(vec![]);
+        }
+        let hat = hats::worn(w);
+        // Around the head from ear to ear, straight down.
+        let around = |top: f32, end: f32| {
+            let line = |j: i32| {
+                let a = 180. + 35. * j as f32;
+                let down = |k: i32| {
+                    let y = mix(top, end, k as f32 / 3.);
+                    let (on, n) = scalp.on(spot(scalp, a, y.max(58.)));
+                    let n = Vec3::new(n.x, 0., n.z).normalize_or(n);
+                    Vec3::new(on.x, y, on.z) + n * 11.
+                };
+                (0..=3).map(down).collect()
+            };
+            (-3..=3).map(line).collect()
+        };
+        Self(match w.style(Part::Hair) {
+            LONG => {
+                let line = |j: i32| {
+                    let u = j as f32 * 0.31;
+                    let down = |k: i32| behind(w, scalp, u, mix(0.13, 0.97, k as f32 / 5.), 0.).0;
+                    (0..=5).map(down).collect()
+                };
+                (-3..=3).map(line).collect()
+            }
+            PONYTAIL => {
+                const PARTS: usize = 24;
+                let spine = spine(w, PARTS);
+                let line = |j: u32| {
+                    let (s, c) = (j as f32 * TAU / 5. + 0.5).sin_cos();
+                    let down = |k: usize| {
+                        let i = 2 + k * (PARTS - 2) / 6;
+                        let ahead = spine[(i + 1).min(PARTS)] - spine[i - 1];
+                        let side = ahead.cross(Vec3::X).normalize_or(Vec3::Z);
+                        let far = fat(w, i as f32 / PARTS as f32).max(6.) * 0.6;
+                        spine[i] + (Vec3::X * s + side * c) * far
+                    };
+                    (0..=6).map(down).collect()
+                };
+                (0..5).map(line).collect()
+            }
+            BRAIDS => SIDES
+                .map(|side| {
+                    let line = plait(w, scalp, side, 32);
+                    let line = (0..=8).map(|k| line[(4 + k * 7 / 2).min(32)]);
+                    line.collect()
+                })
+                .into(),
+            BOB => around(66., -16.),
+            // From under the strap of the goggles.
+            LOCS if hat => around(36., -40.),
+            LOCS => around(66., -40.),
+            CURLS => around(66., -12.),
+            _ => vec![],
+        })
     }
-    // Only what is behind the ears swings with them.
-    HEAD.mix(Hold::of(&share), step(8., -62., p.z))
+
+    /// What holds hair at `p`: the head above the locks, then the links next to it of those
+    /// that are near.
+    fn hold(&self, p: Vec3) -> Hold {
+        let mut first = hair::FIRST;
+        let mut pull = vec![];
+        for line in &self.0 {
+            let links = line.len() - 1;
+            let on = |k: usize| {
+                let along = line[k + 1] - line[k];
+                let t = ((p - line[k]).dot(along) / along.length_squared()).clamp(0., 1.);
+                (k, t, p.distance_squared(line[k] + along * t))
+            };
+            let near = (0..links).map(on).min_by(|a, b| a.2.total_cmp(&b.2));
+            if let Some((k, t, far)) = near {
+                let near = (far + 9.).powi(-2);
+                let own = first + k;
+                let (other, share) = match (k, t < 0.5) {
+                    (0, true) => (Bone::Head.idx(), step(0., 0.5, t)),
+                    (_, true) => (own - 1, 0.5 + t),
+                    _ if k + 1 == links => (own, 1.),
+                    _ => (own + 1, 1.5 - t),
+                };
+                pull.extend([(own, share * near), (other, (1. - share) * near)]);
+            }
+            first += links;
+        }
+        // Shares, not how near they are in all.
+        let sum: f32 = pull.iter().map(|p| p.1).sum();
+        if sum <= 0. {
+            return HEAD;
+        }
+        Hold::places(pull.into_iter().map(|(b, s)| (b, s / sum)))
+    }
 }
 
 /// How long a lock hangs free at `p`, for the wind in `skier.wgsl`: from `top` mm down.
@@ -382,6 +457,7 @@ fn make(w: &Wearer) -> Piece {
         return Piece::default();
     }
     let scalp = Scalp::new(w.form);
+    let lay = Lay::new(w, &scalp);
     let mut out = Piece::default();
     let close = |thick| Cut {
         from: CROWN,
@@ -403,9 +479,9 @@ fn make(w: &Wearer) -> Piece {
             }
         }
         PONYTAIL | BRAIDS => combed(w, &scalp, &mut out),
-        BOB | LONG => parted(w, &scalp, &mut out),
-        CURLS => curls(w, &scalp, &mut out),
-        LOCS => locs(w, &scalp, &mut out),
+        BOB | LONG => parted(w, &scalp, &lay, &mut out),
+        CURLS => curls(w, &scalp, &lay, &mut out),
+        LOCS => locs(w, &scalp, &lay, &mut out),
         _ => short(w, &scalp, &mut out),
     }
     tucked(w, &scalp, out)
@@ -418,41 +494,43 @@ fn hanging(w: &Wearer) -> Piece {
         return out;
     }
     let scalp = Scalp::new(w.form);
-    // What hangs behind is in the hood when that is up.
     let hood = w.style(Part::Headwear) == hats::HOOD;
+    let lay = Lay::new(w, &scalp);
     match w.style(Part::Hair) {
-        LONG if !hood => fall(w, &scalp, &mut out),
-        PONYTAIL if !hood => tail(w, &mut out),
-        BRAIDS if !hood => braids(w, &scalp, &mut out),
+        LONG if !hood => fall(w, &scalp, &lay, &mut out),
+        PONYTAIL if !hood => tail(w, &lay, &mut out),
+        BRAIDS if !hood => braids(w, &scalp, &lay, &mut out),
         _ => return out,
     }
     tucked(w, &scalp, out)
 }
 
-/// The line that hair behind the head follows down the back, from its root on, where it
-/// lies on the jacket and is not held by a pack.
-fn lies(w: &Wearer) -> Option<Vec<Vec3>> {
-    if w.style(Part::Headwear) == hats::HOOD || cover::whole(w) {
-        return None;
-    }
-    match w.style(Part::Hair) {
-        LONG if !pack::worn(w) => {
-            let scalp = Scalp::new(w.form);
-            let down = |i: u8| behind(w, &scalp, 0., f32::from(i) / 24., 0.).0;
-            Some((0..=24).map(down).collect())
-        }
-        PONYTAIL => Some(spine(w, 24)),
-        _ => None,
-    }
-}
-
-/// Where hair behind the head turns, if it is made as it lies on the jacket. For the bones
-/// that swing it.
-pub(in crate::character) fn draped(look: &Look) -> Option<Drape> {
+/// The locks of the hair in `look` that swing, if there are any.
+pub(in crate::character) fn locks(look: &Look) -> Option<Locks> {
     let look = look.sanitized().drawn();
-    if ![LONG, PONYTAIL].contains(&look.part(Part::Hair).style) {
-        return None;
-    }
+    let feel = |stiff, [bend, fold]: [f64; 2], calm, air, apart, back| Feel {
+        limp: false,
+        stiff,
+        bend,
+        fold,
+        calm,
+        air,
+        apart,
+        back,
+    };
+    let feel = match look.part(Part::Hair).style {
+        LONG => feel([110., 14.], [160., 0.50], 2.6, 0.60, 1.25, true),
+        PONYTAIL => feel([130., 14.], [220., 0.50], 2.2, 0.70, 1.3, true),
+        BRAIDS => Feel {
+            limp: true,
+            ..feel([40., 10.], [160., 0.75], 3.0, 0.75, 9., true)
+        },
+        BOB => feel([260., 110.], [200., 0.45], 5., 0.70, 1.3, false),
+        LOCS => feel([110., 36.], [240., 0.45], 3.4, 0.80, 1.5, false),
+        // Each springs back.
+        CURLS => feel([420., 260.], [200., 0.45], 6., 0.70, 1.3, false),
+        _ => return None,
+    };
     let ski = SkiShape::preset(SkiPreset::default());
     let w = Wearer {
         form: &Form::of(look.body, look.features(), look.sculpt),
@@ -461,39 +539,19 @@ pub(in crate::character) fn draped(look: &Look) -> Option<Drape> {
         ski: &ski,
         coat: &OnceLock::new(),
         styles: look.parts.map(|choice| choice.style),
-        needs: DRAPED,
+        needs: HANGING,
     };
-    let line = lies(&w)?;
-    let head = w.skeleton.bind[Bone::Head.idx()].p.as_vec3();
-    let root = line[0].y.min(LINKS[0].1);
-    let turns = [root, LINKS[1].1, LINKS[2].1, -228.].map(|y| {
-        let next = line.iter().position(|p| p.y <= y);
-        let next = next.unwrap_or(line.len() - 1).max(1);
-        let [a, b] = [line[next - 1], line[next]];
-        let on = a.lerp(b, ((a.y - y) / (a.y - b.y).max(1e-3)).clamp(0., 1.));
-        let on = w.form.sized_head(head::at(Vec3::new(0., on.y, on.z))) - head;
-        [on.y.into(), on.z.into()]
-    });
-    let rim = w.coat().rim(w.form).map(|(p, thick, hold)| {
-        // As near as it is made, or as half of it is thick.
-        let from = (head - p).as_dvec3();
-        let on = turns.map(|[y, z]| DVec3::new(0., from.y + y, from.z + z));
-        let between = on.windows(2).map(|ab| ab[0].midpoint(ab[1]));
-        let near = between.chain(on).map(DVec3::length);
-        let half = if w.style(Part::Hair) == LONG {
-            0.018
-        } else {
-            0.010
-        };
-        let room = near.fold(f64::from(thick) + half, f64::min);
-        Rim { p, hold, room }
-    });
-    Some(Drape { turns, rim })
-}
-
-/// Whether two plaits hang on the bones of the hair.
-pub fn plaited(look: &Look) -> bool {
-    KIND.styles[usize::from(look.part(Part::Hair).style)].like == BRAIDS
+    let lay = Lay::new(&w, &Scalp::new(w.form)).0;
+    let sized = |line: Vec<Vec3>| {
+        let line = line.into_iter();
+        line.map(|p| w.form.sized_head(head::at(p))).collect()
+    };
+    (!lay.is_empty()).then(|| Locks {
+        locks: lay.into_iter().map(sized).collect(),
+        feel,
+        pack: pack::worn(&w),
+        hood: w.coat().folded_hood(w.form),
+    })
 }
 
 /// How much a strap finds under it, mm. Hair gives way.
@@ -684,7 +742,7 @@ fn downward(p: Vec3, a: f32) -> Vec3 {
 
 /// The hair on a head that is parted: down to the jaw for a bob, behind the ears where the
 /// rest hangs behind.
-fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+fn parted(w: &Wearer, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     let fine = detail(w) == Detail::Close;
     let bob = w.style(Part::Hair) == BOB;
     *out = cap(
@@ -702,7 +760,7 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     );
     let whole = out.corners.len();
     if bob {
-        curtain(detail(w), scalp, out);
+        curtain(detail(w), scalp, lay, out);
     }
     let (parts, share) = match detail(w) {
         Detail::Close => (8, 1.),
@@ -764,11 +822,7 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     blunt: if bob { 0.7 } else { 0.35 },
                 };
                 let stops = bunch.stops(scalp, parts);
-                if bob {
-                    leaf(&stops, 0.24, seed, fine, &swinging, out);
-                } else {
-                    leaf(&stops, 0.24, seed, fine, &hang, out);
-                }
+                leaf(&stops, 0.24, seed, fine, &|p| lay.hold(p), out);
             }
         }
     }
@@ -799,14 +853,21 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 falls: 74.,
                 blunt: 0.7,
             };
-            leaf(&bunch.stops(scalp, parts), 0.24, seed, fine, &swinging, out);
+            leaf(
+                &bunch.stops(scalp, parts),
+                0.24,
+                seed,
+                fine,
+                &|p| lay.hold(p),
+                out,
+            );
         }
     }
     free(&mut out.corners[whole..], 66.);
 }
 
 /// The inner layer of hair that is cut at the jaw, so that one does not look through it.
-fn curtain(detail: Detail, scalp: &Scalp, out: &mut Piece) {
+fn curtain(detail: Detail, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     let (cols, rows) = match detail {
         Detail::Close => (30, 6),
         Detail::Near => (18, 4),
@@ -824,6 +885,7 @@ fn curtain(detail: Detail, scalp: &Scalp, out: &mut Piece) {
                 let q = Vec3::new(on.x, y, on.z)
                     + flat * (if inside { 2. } else { 8. } - 9. * step(40., -10., y));
                 let mut c = hair(q, if inside { -flat } else { flat });
+                c.hold = lay.hold(q);
                 c.cloth = Vec2::new(a.to_radians() * 0.09, y * 0.001);
                 c.open = if inside { 0.25 } else { 0.7 };
                 out.push(c);
@@ -982,7 +1044,7 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
 
 /// Curls: a full head of round clumps that lie against each other, with the strands wound
 /// in each, and ringlets where it ends: over the forehead, the ears and the neck.
-fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+fn curls(w: &Wearer, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     let hat = hats::worn(w);
     let detail = detail(w);
     // Farther off they are larger.
@@ -1123,7 +1185,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             .collect();
         out.cord(&line, cols, |p, n, at| {
             let q = (p - head::at(Vec3::ZERO)) * 1000.;
-            let mut c = Corner::new(p, n, Slot::Hair, swinging(q));
+            let mut c = Corner::new(p, n, Slot::Hair, lay.hold(q));
             c.cloth = Vec2::new(at.x + own(8), at.y * 0.5);
             let away = scalp.on(q).1;
             c.open = mix(0.42, 1., step(-0.7, 0.7, n.dot(away)));
@@ -1136,7 +1198,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
 }
 
 /// Locs down to the jaw and the neck, from a parting.
-fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+fn locs(w: &Wearer, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     *out = cap(
         w,
         scalp,
@@ -1150,13 +1212,13 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             grid: None,
         },
     );
-    let whole = out.corners.len();
     let (many, parts, cols, fat) = match detail(w) {
         Detail::Close => (10, 7, 4, 1.2),
         Detail::Near => (9, 5, 3, 1.5),
         Detail::Middle => (6, 4, 3, 1.8),
         Detail::Far => (4, 3, 3, 2.8),
     };
+    let hat = w.style(Part::Headwear);
     let mut seed = 900;
     // The upper ones do not come out of a hat. The last go down the back from the crown.
     for row in 0..if hats::worn(w) { 2 } else { 4 } {
@@ -1224,7 +1286,16 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     .collect();
                 out.cord(&path, cols, |p, n, at| {
                     let q = (p - head::at(Vec3::ZERO)) * 1000.;
-                    let mut c = Corner::new(p, n, Slot::Hair, swinging(q));
+                    // Keep the band of hair under the goggle strap fixed,
+                    // including the span between rings on a coarse cut.
+                    let length = hats::bare(hat, p).min((36. - q.y) * 0.001).max(0.);
+                    let mut c = Corner::new(
+                        p,
+                        n,
+                        Slot::Hair,
+                        HEAD.mix(lay.hold(q), step(0., 0.024, length)),
+                    );
+                    c.loose = length * 1.5;
                     // Wound: the strands run around it at a slant.
                     c.cloth = Vec2::new(at.x + at.y * 0.8 + own(9), at.y * 0.6);
                     c.open = mix(0.55, 1., step(-0.3, 0.7, n.dot((q - MIDDLE).normalize())));
@@ -1235,12 +1306,6 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             }
         }
     }
-    free(&mut out.corners[whole..], 64.);
-}
-
-/// Hair to the jaw stays with the head but for its ends.
-fn swinging(p: Vec3) -> Hold {
-    HEAD.mix(hang(p), 0.45 * step(60., -20., p.y))
 }
 
 /// Where a place on the head, mm, is on the 1.80 m skier as the coat has it.
@@ -1312,7 +1377,7 @@ fn behind(w: &Wearer, scalp: &Scalp, u: f32, v: f32, lift: f32) -> (Vec3, Vec3) 
 
 /// Long hair behind the shoulders: a sheet that leaves the back of the head, with locks on
 /// it. It ends over a pack.
-fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+fn fall(w: &Wearer, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     let fine = detail(w) == Detail::Close;
     // A pack holds the hood against the neck, and the hair in it.
     let short = pack::worn(w);
@@ -1322,11 +1387,7 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         if short {
             return HEAD.mix(held, step(45., -30., p.y));
         }
-        // At the ears, turn with the head. Below the collar the whole
-        // width trails together. Leaving the edges on the head would
-        // blow them a second time in the shader during a shoulder check.
-        let ear = step(45., 105., p.x.abs()) * step(-105., -15., p.y);
-        HEAD.mix(hang(p), 1. - 0.5 * ear)
+        lay.hold(p)
     };
     let sheet = |u: f32, v: f32, lift: f32| behind(w, scalp, u, v, lift);
     let (cols, rows) = match detail(w) {
@@ -1472,7 +1533,7 @@ fn spine(w: &Wearer, parts: usize) -> Vec<Vec3> {
 
 /// A ponytail: it leaves the head at the band, a little upward, and falls of its own weight
 /// as a bunch of locks that end one after the other. Under a hat it is tied at the nape.
-fn tail(w: &Wearer, out: &mut Piece) {
+fn tail(w: &Wearer, lay: &Lay, out: &mut Piece) {
     let fine = detail(w) == Detail::Close;
     let tie = tied(w);
     let parts = match w.detail {
@@ -1482,7 +1543,7 @@ fn tail(w: &Wearer, out: &mut Piece) {
         Detail::Far => 4,
     };
     let spine = spine(w, parts);
-    let hold = |p: Vec3| HEAD.mix(hang(p), step(tie.z + 2., tie.z - 20., p.z));
+    let hold = |p: Vec3| lay.hold(p);
     let cols = match w.detail {
         Detail::Close => 10,
         Detail::Near => 8,
@@ -1559,17 +1620,35 @@ fn tied(w: &Wearer) -> Vec3 {
     if hats::worn(w) { LOW_TIE } else { TIE }
 }
 
-/// Two plaits from behind the ears over the shoulders to the chest.
-fn braids(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
-    let form = w.form;
-    let outside = |p: Vec3, room: f32| {
-        let mut p = p;
+/// The middle of a plait from behind the ear over the shoulder to the chest, mm: `rows + 1`
+/// places.
+fn plait(w: &Wearer, scalp: &Scalp, side: f32, rows: usize) -> Vec<Vec3> {
+    let outside = |mut p: Vec3, room: f32| {
         for _ in 0..4 {
-            let (d, n, _) = slope(&|p| w.coat().away(p), on_coat(form, p), 0.004);
+            let (d, n, _) = slope(&|p| w.coat().away(p), on_coat(w.form, p), 0.004);
             p += n * (room - d).max(0.) * 1000.;
         }
         p
     };
+    let (root, n) = scalp.on(spot(scalp, 141., 42.));
+    let stops = [
+        root - n * 5.,
+        Vec3::new(60., 4., -57.),
+        Vec3::new(68., -26., -38.),
+        Vec3::new(84., -64., 12.),
+        Vec3::new(92., -112., 84.),
+        Vec3::new(88., -180., 122.),
+        Vec3::new(84., -250., 134.),
+    ];
+    let stops = stops.map(|p| {
+        let p = p * Vec3::new(side, 1., 1.);
+        if p.y < -40. { outside(p, 0.012) } else { p }
+    });
+    path(&stops, rows + 1)
+}
+
+/// Two plaits from behind the ears over the shoulders to the chest.
+fn braids(w: &Wearer, scalp: &Scalp, lay: &Lay, out: &mut Piece) {
     let (rows, cols) = match detail(w) {
         Detail::Close => (34, 6),
         Detail::Near => (17, 3),
@@ -1577,32 +1656,8 @@ fn braids(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         Detail::Far => (5, 3),
     };
     for side in SIDES {
-        let line = path(
-            &[
-                {
-                    let (p, n) = scalp.on(spot(scalp, 141., 42.));
-                    p - n * 5.
-                },
-                Vec3::new(60., 4., -57.),
-                Vec3::new(68., -26., -38.),
-                Vec3::new(84., -64., 12.),
-                Vec3::new(92., -112., 84.),
-                Vec3::new(88., -180., 122.),
-                Vec3::new(84., -250., 134.),
-            ]
-            .map(|p| {
-                let p = p * Vec3::new(side, 1., 1.);
-                if p.y < -40. { outside(p, 0.012) } else { p }
-            }),
-            rows + 1,
-        );
-        // Both bend at the collar. Each end then hangs on its own bone.
-        // Spread the lift evenly so the middle cannot double back on itself.
-        let bone = if side > 0. { Bone::Hair1 } else { Bone::Hair2 };
-        let hold = |p: Vec3| {
-            HEAD.mix(Hold::one(Bone::Hair0), step(26., -58., p.y))
-                .mix(Hold::one(bone), (-p.y / 250.).clamp(0., 1.))
-        };
+        let line = plait(w, scalp, side, rows);
+        let hold = |p: Vec3| lay.hold(p);
         let strands = if w.detail.small() { 3 } else { 1 };
         for k in 0..strands {
             let own: Vec<(Vec3, f32)> = (0..=rows)

@@ -30,7 +30,7 @@ pub struct SnapshotSlot {
 impl SnapshotSlot {
     /// Overwrites everything but the events, which keep their capacity.
     #[inline]
-    fn write_from(&mut self, record_time: f64, segment_id: u32, src: &Snapshot) {
+    pub(crate) fn write_from(&mut self, record_time: f64, segment_id: u32, src: &Snapshot) {
         self.record_time = record_time;
         self.segment_id = segment_id;
         // By name and without `..`, so that a new field cannot be forgotten here.
@@ -388,7 +388,7 @@ impl ReplayBuffer {
         }
     }
 
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn history_seconds(&self) -> f64 {
         self.duration_s
     }
@@ -629,6 +629,17 @@ impl ReplayBuffer {
         self.freeze(None)
     }
 
+    pub(crate) fn recorded_seconds(&self) -> f64 {
+        self.snapshots
+            .get(0)
+            .map_or(0., |first| self.record_time - first.record_time)
+    }
+
+    /// When the last tick wasn't due for sampling, it is still in the spare slot.
+    pub(crate) fn freeze_recorded(&self) -> ReplayClip {
+        self.freeze_through(&self.skipped.snapshot)
+    }
+
     /// Include the terminal pose so events after the last sample remain reachable.
     pub(crate) fn freeze_through(&self, current: &Snapshot) -> ReplayClip {
         let tail = self
@@ -788,7 +799,11 @@ pub fn snapshot_anchor(snap: &Snapshot) -> DVec3 {
 }
 
 /// Interpolates between two adjacent slots using [`Snapshot::mix`], snapping cleanly across cuts.
-fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> SampledFrame {
+pub(crate) fn interpolate_pair(
+    a: &SnapshotSlot,
+    b: &SnapshotSlot,
+    record_time: f64,
+) -> SampledFrame {
     let dt = b.record_time - a.record_time;
     let alpha = if dt > 1e-9 {
         ((record_time - a.record_time) / dt).clamp(0.0, 1.0)

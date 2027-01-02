@@ -123,6 +123,9 @@ impl Ragdoll {
             if a >= SKI && b >= SKI && !(self.attached[0] || self.attached[1]) {
                 continue;
             }
+            if !self.solid(a) || !self.solid(b) {
+                continue;
+            }
             let (one, two) = (&self.bodies[a], &self.bodies[b]);
             let size = |i: usize| {
                 if i >= SKI {
@@ -190,5 +193,51 @@ impl Ragdoll {
         two.pose.p += n * (push / two.mass);
         one.pose.q = joints::rotate(one.pose.q, ra * (-push * ia));
         two.pose.q = joints::rotate(two.pose.q, rb * (push * ib));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ski::{SkiPreset, SkiShape};
+    use glam::DMat3;
+
+    #[test]
+    fn a_loose_ski_bounces_off_the_body_instead_of_flying_through() {
+        for side in [0, 1] {
+            for (part, speed) in [(0, 6.), (2, 6.), (2, 12.), (3, 6.)] {
+                let ski = SKI + side;
+                let mut rag = Ragdoll::equipped(
+                    &trial::cases()[0].start,
+                    &SkiShape::preset(SkiPreset::UltraCompact),
+                );
+                rag.attached[side] = false;
+                for b in &mut rag.bodies {
+                    (b.velocity, b.spin) = (DVec3::ZERO, DVec3::ZERO);
+                }
+                // Flat across the back, and on its way in.
+                let at = rag.bodies[part].pose;
+                let back = -at.forward();
+                let ahead = at.q * DVec3::X;
+                rag.bodies[ski].pose = Pose::new(
+                    at.p + back * 0.4,
+                    DQuat::from_mat3(&DMat3::from_cols(back.cross(ahead), back, ahead)),
+                );
+                rag.bodies[ski].velocity = -back * speed;
+                let room = rag.tune.width(ski) + rag.tune.width(part);
+                let mut least = f64::INFINITY;
+                for _ in 0..150 {
+                    rag.solve(0.001);
+                    let [x, y] = [ski, part].map(|i| axis(&rag.bodies[i], i, false, &rag.board));
+                    let (s, t) = closest(x, y);
+                    least = least.min(x[0].lerp(x[1], s).distance(y[0].lerp(y[1], t)));
+                }
+                let name = (side, part, speed);
+                assert!(least < room, "{name:?} never met it");
+                assert!(least > 0.5 * room, "{name:?}: {least:.3} of {room:.3} m");
+                let past = (rag.bodies[ski].pose.p - rag.bodies[part].pose.p).dot(back);
+                assert!(past > 0., "{name:?} came out {past:.3} m on the other side");
+            }
+        }
     }
 }

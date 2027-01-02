@@ -17,6 +17,8 @@ struct Options {
     white: vec4f,
     // Photo Mode only: plane in metres, f-stop, peaking and disc rotation.
     photo: vec4f,
+    // Corner transmission, red/blue offsets and slope of the focus plane.
+    finish: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> cfg: Options;
@@ -355,11 +357,16 @@ struct Whole {
     return Whole(q.p, q.uv, cfg.film.x * exp2(stops()) * cfg.white.rgb, vec3f(sun, ghost));
 }
 
+// Inverse depth is affine in screen coordinates for a tilted plane.
+fn photoDepth(uv: vec2f) -> f32 {
+    return cfg.photo.x / max(.05, 1. + cfg.finish.w * (uv.y - .5));
+}
+
 // Reverse Z is .06 / forward metres. Defocus follows the difference in
 // reciprocal distances. Ease off at landscape distances and measure the disc
 // in fractions of picture height so the preview and full still agree.
 fn photoBlur(q: Whole, size: vec2f, z: f32, color: vec3f) -> vec3f {
-    let focus = cfg.photo.x;
+    let focus = photoDepth(q.uv);
     let scale = min(focus, 12.);
     let pixels = size.y / (60. * cfg.photo.y);
     let radius = min(1.2, abs(z / .06 - 1. / focus) * scale) * pixels;
@@ -381,7 +388,8 @@ fn photoBlur(q: Whole, size: vec2f, z: f32, color: vec3f) -> vec3f {
         let uv = q.uv + dir * r / size;
         let pixel = clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1);
         let other = textureLoad(depth, pixel, 0);
-        let reach = abs(other / .06 - 1. / focus) * scale * pixels;
+        let otherFocus = photoDepth(uv);
+        let reach = abs(other / .06 - 1. / otherFocus) * min(otherFocus, 12.) * pixels;
         let w = smoothstep(r - .35, r + .35, reach);
         sum += textureSampleLevel(source, linear, uv, 0).rgb * w;
         weight += w;
@@ -392,8 +400,8 @@ fn photoBlur(q: Whole, size: vec2f, z: f32, color: vec3f) -> vec3f {
 
 // Trace the plane where it crosses geometry. A thin line shows on smooth
 // snow, with nearby high-contrast detail picked out on the jacket and skis.
-fn peakFocus(c: vec3f, z: f32) -> vec3f {
-    let error = 1. - cfg.photo.x * z / .06;
+fn peakFocus(c: vec3f, z: f32, uv: vec2f) -> vec3f {
+    let error = 1. - photoDepth(uv) * z / .06;
     let slope = fwidth(error);
     let width = clamp(1.3 * slope, .004, .026);
     let line = 1. - smoothstep(.15 * width, width, abs(error));
@@ -403,6 +411,10 @@ fn peakFocus(c: vec3f, z: f32) -> vec3f {
     let ink = mix(vec3f(.06, 1., .63), vec3f(0., .32, .23), smoothstep(.2, .7, luma));
     let strength = mix(.14, .68, smoothstep(.00025, .003, slope));
     return mix(c, ink, max(strength * line, .85 * band * edge));
+}
+
+fn replayRadius(distance: f32) -> f32 {
+    return min(abs(distance - cfg.dof.x) / max(distance, .5) * cfg.dof.y, 6.);
 }
 
 // Everything that happens to the light between the mountain and the picture. Alpha is
@@ -433,9 +445,17 @@ fn developed(q: Whole) -> vec4f {
     if cfg.photo.y > 0. {
         c = photoBlur(q, size, z, c);
     } else if cfg.dof.y > 0.001 && cfg.photo.x == 0. {
-        let focus = cfg.dof.x;
         let lin_d = 0.06 / max(z, 1e-5);
-        let coc = clamp(abs(lin_d - focus) / max(lin_d, 0.5) * cfg.dof.y, 0.0, 6.0);
+        var coc = replayRadius(lin_d);
+        // The colour is already resolved. A thin ski can occupy three
+        // samples while the first depth still belongs to the far slope.
+        let subject = center.a >= 0. && center.a < .999;
+        if subject && coc > .4 {
+            for (var i = 1; i < 4; i++) {
+                let d = .06 / max(textureLoad(depth, texel, i), 1e-5);
+                coc = min(coc, replayRadius(d));
+            }
+        }
         if coc > 0.4 {
             // Replay blur is measured in display pixels. A six-pixel blur on
             // a half-size scene would otherwise cover twelve after enlargement.
@@ -449,13 +469,20 @@ fn developed(q: Whole) -> vec4f {
                 let uv = clamp(q.uv + off, vec2f(0.0), vec2f(1.0));
                 let tz = textureLoad(depth, clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1), 0);
                 let td = 0.06 / max(tz, 1e-5);
-                let tcoc = clamp(abs(td - focus) / max(td, 0.5) * cfg.dof.y, 0.0, 6.0);
-                // Prevent blurred background from bleeding across an in-focus foreground edge.
-                let w = select(saturate(tcoc / max(coc, 0.5)), 1.0, td < lin_d);
-                acc += textureSampleLevel(source, linear, uv, 0).rgb * w;
+                let tcoc = replayRadius(td);
+                let tap = textureSampleLevel(source, linear, uv, 0);
+                // A filtered tap can straddle the silhouette even when
+                // its nearest depth is snow. Keep that colour out of the
+                // background blur. Negative alpha belongs to spray.
+                let crosses = center.a >= .999 && tap.a >= 0. && tap.a < .999;
+                let weight = select(saturate(tcoc / max(coc, 0.5)), 1., td < lin_d);
+                let w = select(weight, 0., crosses);
+                acc += tap.rgb * w;
                 wsum += w;
             }
             c = acc / wsum;
+        } else if subject && cfg.picture.y > 0. && cfg.more.z == 1. {
+            c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y);
         }
     } else if center.a > .99 && span > .75 && reproject.w > 0. {
         // Two looks for every five pixels of the way, or fewer of a long one. Each pixel
@@ -501,6 +528,15 @@ fn developed(q: Whole) -> vec4f {
         c = mix(c, max(exp2(around.a), .45) * vec3f(1.02, 1.08, 1.2) + .06, .5 * stuck);
     }
     let d = q.uv - .5;
+    if cfg.finish.x > 0. {
+        let radius2 = saturate(4. * dot(d * size, d * size) / dot(size, size));
+        let shift = d * radius2;
+        // The offsets describe the correction. Reverse them to simulate the glass.
+        let red = textureSampleLevel(source, linear, q.uv - shift * cfg.finish.y, 0).r;
+        let blue = textureSampleLevel(source, linear, q.uv - shift * cfg.finish.z, 0).b;
+        c += clamp(vec3f(red - center.r, 0., blue - center.b), vec3f(-.14), vec3f(.14));
+        c *= mix(1., cfg.finish.x, radius2 * radius2);
+    }
     // A small wide-angle lens loses light and registration at the edge.
     // Keep the centre sharp, including on a small internal render target.
     let rim = cfg.more.y * smoothstep(.08, .50, dot(d,d));
@@ -514,7 +550,7 @@ fn developed(q: Whole) -> vec4f {
     }
     c = max(c * q.gain * (1. - cfg.film.w * dot(d, d)), vec3f(0.));
     c = textureSampleLevel(film, linear, (31. * c / (1. + c) + .5) / 32., 0).xyz;
-    if cfg.photo.z > 0. { c = peakFocus(c, z); }
+    if cfg.photo.z > 0. { c = peakFocus(c, z, q.uv); }
     return vec4f(c, (2. * (1. - still) + fast) / 3.);
 }
 

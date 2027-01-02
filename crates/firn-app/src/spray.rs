@@ -86,6 +86,10 @@ pub struct SprayLooks {
     pub wet: Look,
     pub hoar: Look,
     pub rock: Look,
+    /// A lake that somebody falls into.
+    pub water: Look,
+    /// The loose snow behind the finish of an Expedition leg.
+    pub heap: Look,
     pub landing: LandingLook,
 }
 
@@ -145,6 +149,20 @@ pub struct Burst {
     pub spread: f64,
     /// Thrown by a body or a landing, in all directions.
     pub impact: bool,
+    /// How much it belongs to the moment the body hits the snow, 0 to 1.
+    pub fresh: f64,
+    pub matter: Matter,
+}
+
+/// What is thrown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Matter {
+    /// The snow that lies there.
+    Ground,
+    /// Water of a lake.
+    Lake,
+    /// Loose snow of a heap.
+    Heap,
 }
 
 impl Burst {
@@ -157,10 +175,12 @@ impl Burst {
             thrown,
             spread: 0.,
             impact,
+            fresh: 0.,
+            matter: Matter::Ground,
         }
     }
 
-    pub fn seed(&self, looks: &SprayLooks, hill: &dyn Terrain) -> Seed {
+    pub fn seed(&self, looks: &SprayLooks, hill: &dyn Terrain) -> Option<Seed> {
         let Thrown {
             parcel,
             edge,
@@ -177,8 +197,24 @@ impl Burst {
         // Demo turns can leave a gap of several metres between casts.
         let jumped = edge[0].distance(previous_edge[0]) > 0.25 + 60. * span;
         let before = if jumped { edge } else { previous_edge };
-        let l = looks.blend(&hill.appearance(middle.x, middle.z), parcel.density);
-        let normal = hill.surface(middle.x, middle.z).normal();
+        // A sliding body can scuff bare rock. Read the cover at the
+        // contact, before the parcel is lifted out of the surface.
+        let own = match self.matter {
+            Matter::Ground => None,
+            Matter::Lake => Some(looks.water),
+            Matter::Heap => Some(looks.heap),
+        };
+        let (l, normal, cover) = if let Some(look) = own {
+            (look, DVec3::Y, 1.)
+        } else {
+            let surface = hill.appearance(middle.x, middle.z);
+            let cover = 1. - surface.weight(SurfaceKind::Rock);
+            if surface.depth <= 0. || cover <= 0. {
+                return None;
+            }
+            let normal = hill.surface(middle.x, middle.z).normal();
+            (looks.blend(&surface, parcel.density), normal, cover)
+        };
         let heavy = parcel.mass as f32 / l.full.max(1e-6);
         let axis = (edge[0] - edge[1]).normalize_or_zero();
         // Powder at the leading end rides with the ski. Measure that
@@ -205,17 +241,17 @@ impl Burst {
             let share = l.run + (1. - l.run) * cut.max(ride);
             (share, effort(share * local))
         };
-        let load = share * local.min(1.);
+        let load = cover * share * local.min(1.);
         // The simulation throws all snow about as fast. A little snow brushed aside stays low, and
         // much of it, cut hard, piles up and is flung high.
         let along = axis * parcel.velocity.dot(axis);
         let velocity = along + (parcel.velocity - along) * f64::from(throw);
         let v3 = |p: DVec3| (p + lift).as_vec3();
-        [
+        Some([
             v3(edge[0]).extend(self.time as f32),
             v3(edge[1]).extend(load.sqrt()),
             v3(before[0]).extend(span as f32),
-            v3(before[1]).extend(f32::from(self.impact) - ride),
+            v3(before[1]).extend(f32::from(self.impact) + self.fresh as f32 - ride),
             // A heavy load makes the sheet thicker once all copies are in use.
             velocity
                 .as_vec3()
@@ -225,7 +261,7 @@ impl Burst {
             Vec4::new(l.fan, l.rise, l.scatter, l.glitter),
             Vec4::new(l.wet, l.life, self.spread as f32, l.dense),
             normal.as_vec3().extend(l.roll),
-        ]
+        ])
     }
 }
 
@@ -310,7 +346,7 @@ pub fn landing(s: &Snapshot, looks: &SprayLooks, hill: &dyn Terrain) -> Vec<Burs
     }
     let mut out = Vec::new();
     for ski in s.skis.iter().filter(|ski| ski.attached) {
-        let shape = SkiShape::preset(ski::preset(ski).unwrap_or_default());
+        let shape = SkiShape::preset(ski.preset.unwrap_or_default());
         let forward = ski.pose.q * DVec3::Z;
         let up = hill.surface(ski.pose.p.x, ski.pose.p.z).normal();
         let left = up.cross(forward).normalize_or(DVec3::X);
@@ -372,6 +408,8 @@ pub fn landing(s: &Snapshot, looks: &SprayLooks, hill: &dyn Terrain) -> Vec<Burs
                 },
                 spread: 0.12 * speed,
                 impact: false,
+                fresh: 0.,
+                matter: Matter::Ground,
             });
         }
     }
@@ -564,6 +602,26 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_throws_snow_only_where_the_face_has_cover() {
+        use firn_sim::snow::{SnowColumn, SnowPreset, SnowTuning};
+        use firn_sim::test_hill::Plane;
+
+        let looks = SprayLooks::default();
+        let (_, thrown) = blow(0., DVec3::Y * 6., 0.2);
+        let burst = Burst::new(1., thrown);
+        let seed = |column: &SnowColumn| {
+            let hill = Plane::new(69., column, &SnowTuning::default());
+            burst.seed(&looks, &hill)
+        };
+        assert!(seed(&SnowColumn::default()).is_none());
+        let powder = SnowPreset::ColdPowder;
+        let thin = seed(&powder.column(0.02)).unwrap()[1].w;
+        let deep = seed(&powder.column(0.50)).unwrap()[1].w;
+        assert!(thin > 0. && thin < deep);
+        assert_eq!(deep, 1.);
+    }
+
+    #[test]
     fn blows_of_a_fall_join_without_losing_snow_or_push() {
         let blows: Vec<_> = (0..180)
             .map(|i| {
@@ -670,7 +728,8 @@ mod tests {
             let edge = [at + forward * 0.8, at];
             let (_, mut thrown) = blow(0., forward * 5.7 + DVec3::X * aside + n * 1.4, 0.4);
             (thrown.edge, thrown.previous_edge, thrown.span) = (edge, edge, 0.014);
-            Burst::new(1., thrown).seed(&looks, &hill)[1].w.powi(2)
+            let seed = Burst::new(1., thrown).seed(&looks, &hill).unwrap();
+            seed[1].w.powi(2)
         };
         // Sideways speed at 15 m/s without slip, and with 4 m/s of it.
         let (straight, turning) = (load(0.83), load(4.1));
@@ -685,7 +744,7 @@ mod tests {
         let n = hill.surface(at.x, at.z).normal();
         let forward = DVec3::X.cross(n).normalize();
         let edge = [at + forward * 0.25, at];
-        let kind = |thrown| Burst::new(1., thrown).seed(&looks, &hill)[3].w;
+        let kind = |thrown| Burst::new(1., thrown).seed(&looks, &hill).unwrap()[3].w;
         for speed in [15., -15.] {
             let run = forward * speed;
             let (_, mut thrown) = blow(0., run * 0.95 + n * 2., 0.02);

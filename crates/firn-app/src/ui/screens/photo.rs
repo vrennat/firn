@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     camera::photo::FOV,
-    game::photo::{APERTURES, Command, FAR, Plane},
+    game::photo::{APERTURES, Command, FAR, LensChoice, Plane},
     ui::prompts::{ActionRow, paint_badge},
 };
 
@@ -30,7 +30,8 @@ pub(super) fn draw(
     let s = scale
         .min(screen.width() / 1056.)
         .min(screen.height() / 450.);
-    let size = vec2(1024., 86.) * s;
+    let lens_row = if photo.focus.tools { 0. } else { 40. * s };
+    let size = vec2(1024., 86.) * s + vec2(0., lens_row);
     let panel = Rect::from_center_size(
         screen.center_bottom() - vec2(0., size.y * 0.5 + 8. * s),
         size,
@@ -54,7 +55,7 @@ pub(super) fn draw(
     if tools && cursor.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
     }
-    let replay = session.replay_player.as_ref();
+    let replay = session.replay.player.as_ref();
     let view = camera.view;
     let pad = session.pad_style();
     let controls = [
@@ -143,7 +144,52 @@ pub(super) fn draw(
             ui.set_min_size(size);
             let p = ui.painter().clone();
             p.rect_filled(panel, 8., theme.bar_bg());
-            let top = Rect::from_min_size(panel.min, vec2(size.x, size.y * 0.5));
+            if !tools {
+                let y = panel.top() + lens_row * 0.5;
+                let start = pos2(panel.left() + 22. * s, y);
+                let w = paint_badge(&p, theme, start, PromptGlyph::PhotoLens, device, pad, s);
+                p.text(
+                    start + vec2(w + 8. * s, 0.),
+                    Align2::LEFT_CENTER,
+                    "Lens",
+                    FontId::proportional(15. * s),
+                    theme.text_primary(),
+                );
+                for (i, lens) in LensChoice::ALL.into_iter().enumerate() {
+                    let center = pos2(panel.left() + (214. + 105. * i as f32) * s, y);
+                    let rect = Rect::from_center_size(center, vec2(101., 30.) * s);
+                    let hit = ui
+                        .interact(rect, ui.scope_id().with(("lens", i)), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let selected = photo.lens == lens;
+                    if selected || hit.hovered() {
+                        p.rect_filled(
+                            rect,
+                            5.,
+                            if selected {
+                                theme.panel_hi()
+                            } else {
+                                theme.well()
+                            },
+                        );
+                    }
+                    p.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        lens.label(),
+                        FontId::proportional(15. * s),
+                        if selected {
+                            theme.accent()
+                        } else {
+                            theme.text_primary()
+                        },
+                    );
+                    if hit.clicked() {
+                        return Photo(FitLens(lens));
+                    }
+                }
+            }
+            let top = Rect::from_min_size(panel.min + vec2(0., lens_row), vec2(size.x, 43. * s));
             let y = top.center().y;
             let left = |x: f32| top.left() + x * s;
             let mode = if tools {
@@ -344,8 +390,8 @@ fn thirds(ctx: &egui::Context, screen: Rect) {
 #[test]
 fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    game.settings.reduced_motion = true;
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.reduced_motion = true;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     game.apply_command(UiCommand::DropTestHill);
     for _ in 0..90 {
         game.step_frame(
@@ -360,6 +406,8 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     let size = vec2(960., 540.);
     let click = |game: &mut GameSession, name| click_label(&ctx, game, size, name);
     click(&mut game, "Photo mode");
+    click(&mut game, "Tilt 50");
+    assert_eq!(game.photo.as_ref().unwrap().lens, LensChoice::Tilt);
     click(&mut game, "Orbit skier");
     click(&mut game, "Grid");
     click(&mut game, "Focus");
@@ -388,7 +436,7 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     assert_eq!(game.screen, Screen::Pause);
     click(&mut game, "Watch replay");
     click(&mut game, "Pause");
-    let start = game.replay_player.as_ref().unwrap().clip().start_time();
+    let start = game.replay.player.as_ref().unwrap().clip().start_time();
     game.apply_command(UiCommand::ReplayScrub(start + 0.375));
     click(&mut game, "Photo");
     assert!(game.photo.is_some());
@@ -396,7 +444,7 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     assert!(lines.iter().any(|(s, _)| s == "0.375 s"));
     click(&mut game, "Back to replay");
     assert_eq!(game.screen, Screen::Replay);
-    let player = game.replay_player.as_ref().unwrap();
+    let player = game.replay.player.as_ref().unwrap();
     assert!(player.is_paused());
     assert_eq!(player.replay_time(), start + 0.375);
 }
@@ -405,7 +453,7 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
 #[test]
 fn focus_tools_fit_the_large_hud_and_leave_the_center_clear() {
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     game.apply_command(UiCommand::DropTestHill);
     game.apply_command(UiCommand::Pause);
     game.apply_command(UiCommand::Photo(Command::Open));

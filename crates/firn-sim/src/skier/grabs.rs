@@ -1,4 +1,4 @@
-//! Grabs: in the air the right stick puts a hand on a ski, and holding it holds on.
+//! Grabs. A bumper picks the hand, the stick picks the reach. Keys can ask for a pose directly.
 //!
 //! The simulated skier has no arms. What it does have goes along for real: the legs
 //! fold and the chest and hips bend until a hand can be there, which also makes a turn
@@ -7,17 +7,43 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::input::Buttons;
 use crate::math::{clamp, fabs, fmax};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GrabHand {
+    Left,
+    Right,
+}
+
+impl GrabHand {
+    fn pick(self, side: f64, body: f64, threshold: f64) -> Grab {
+        if fmax(fabs(side), fabs(body)) < threshold {
+            return Grab::Safety;
+        }
+        if fabs(body) >= fabs(side) {
+            if body > 0. {
+                Grab::TruckDriver
+            } else {
+                Grab::Tail
+            }
+        } else if (side > 0.) == (self == Self::Left) {
+            Grab::Mute
+        } else {
+            Grab::Safety
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Grab {
-    /// Stick down: a hand on the ski of its own side, by the boot.
+    /// A hand on the ski of its own side, by the boot.
     Safety,
-    /// To the left: the right hand across to the left ski, with the skis crossed.
+    /// A hand across to the opposite ski, with the skis crossed.
     Mute,
-    /// To the right: the right hand behind the back on the tail.
+    /// A hand behind the back on the tail.
     Tail,
-    /// Up: both hands on the skis ahead of the boots, legs out in front.
+    /// Both hands on the skis ahead of the boots, legs out in front.
     TruckDriver,
 }
 
@@ -68,22 +94,7 @@ pub struct GrabTuning {
 
 impl Default for GrabTuning {
     fn default() -> Self {
-        Self {
-            stick: [0.6, 0.35],
-            room: 0.4,
-            least: 0.2,
-            quick: 5.0,
-            shape: [
-                [0.62, 0.70, 0.30],
-                [0.56, 0.70, 0.35],
-                [0.60, 0.45, 0.05],
-                [0.62, 0.80, 0.45],
-            ],
-            arms: 1.0,
-            caught: 0.5,
-            legs: 0.5,
-            opens: 2.0,
-        }
+        super::SkierTuning::default().tricks.grab
     }
 }
 
@@ -94,6 +105,7 @@ pub struct Hands {
     /// The stick was near the middle since the skier left the snow or let go.
     ready: bool,
     pub now: Option<Grab>,
+    pub hand: Option<GrabHand>,
     held: f64,
     /// The one held longest so far, and how long, s.
     best: Option<(Grab, f64)>,
@@ -122,6 +134,7 @@ impl Hands {
         &mut self,
         t: &GrabTuning,
         [side, body]: [f64; 2],
+        buttons: Buttons,
         air: Option<f64>,
         dt: f64,
     ) -> Option<Grab> {
@@ -137,15 +150,30 @@ impl Hands {
             };
             return done;
         };
+        let hand = match (
+            buttons.has(Buttons::GRAB_LEFT),
+            buttons.has(Buttons::GRAB_RIGHT),
+        ) {
+            (true, false) => Some(GrabHand::Left),
+            (false, true) => Some(GrabHand::Right),
+            _ => None,
+        };
         let push = fmax(fabs(side), fabs(body));
-        if push < t.stick[1] {
+        let free = buttons.has(Buttons::NO_GRAB);
+        if self.hand != hand || free || hand.is_none() && push < t.stick[1] {
             self.ready = true;
+            self.hand = None;
             self.now = None;
-        } else if push > t.stick[0] && self.ready && left > t.room {
+        }
+        if !free && self.ready && left > t.room && (hand.is_some() || push > t.stick[0]) {
             self.ready = false;
-            self.now = Some(Grab::asked(side, body));
+            self.hand = hand;
+            self.now = Some(hand.map_or_else(
+                || Grab::asked(side, body),
+                |h| h.pick(side, body, t.stick[0]),
+            ));
             self.shape = self.now;
-            self.held = 0.0;
+            self.held = 0.;
         }
         if let Some(grab) = self.now {
             self.held += dt;
@@ -166,9 +194,9 @@ mod tests {
         let mut hands = Hands::default();
         for i in 0..(secs / dt) as usize {
             let time = i as f64 * dt;
-            hands.step(&t, stick(time), Some(secs - time), dt);
+            hands.step(&t, stick(time), Buttons::default(), Some(secs - time), dt);
         }
-        hands.step(&t, [0.0; 2], None, dt)
+        hands.step(&t, [0.0; 2], Buttons::default(), None, dt)
     }
 
     #[test]
@@ -190,5 +218,30 @@ mod tests {
         assert_eq!(fly(2.0, |_| [0.0, -1.0]), None);
         let tap = |t: f64| [0.0, if (0.3..0.4).contains(&t) { -1.0 } else { 0.0 }];
         assert_eq!(fly(2.0, tap), None);
+    }
+
+    #[test]
+    fn bumpers_select_the_grabbing_hand_and_keep_it_through_a_shifty() {
+        let tuning = GrabTuning::default();
+        for (hand, button, across) in [
+            (GrabHand::Left, Buttons::GRAB_LEFT, 1.),
+            (GrabHand::Right, Buttons::GRAB_RIGHT, -1.),
+        ] {
+            let mut hands = Hands::default();
+            for (stick, kind) in [
+                ([0., 0.], Grab::Safety),
+                ([-across, 0.], Grab::Safety),
+                ([across, 0.], Grab::Mute),
+                ([0., -1.], Grab::Tail),
+                ([0., 1.], Grab::TruckDriver),
+            ] {
+                hands.step(&tuning, stick, button, Some(2.), 0.01);
+                assert_eq!((hands.now, hands.hand), (Some(kind), Some(hand)));
+                hands.step(&tuning, [across, 0.], button, Some(2.), 0.01);
+                assert_eq!(hands.now, Some(kind));
+                hands.step(&tuning, stick, Buttons::NO_GRAB, Some(2.), 0.01);
+                assert!(hands.now.is_none());
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | `HZ` | Frames a second. 125 if left out |
 //! | `FROM`, `TO` | Seconds of the run to write down |
-//! | `NOW` | Set: with the gains of this build in place of those of the day |
+//! | `NOW` | Set: with the stock gains in place of those in the log |
 use crate::{
     character::{Animator, Bone},
     runlog::Run,

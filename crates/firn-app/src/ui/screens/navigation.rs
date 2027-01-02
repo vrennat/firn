@@ -10,8 +10,247 @@ use crate::{
 fn session() -> GameSession {
     let mut settings = UserSettings::default();
     settings.choose_place(TEST_HILL);
-    settings.reduced_motion = true;
+    settings.ui.reduced_motion = true;
     GameSession::new_sync(settings, false).unwrap()
+}
+
+#[test]
+fn private_trick_message_uses_only_the_friend_label_and_respects_quiet_motion() {
+    use crate::{
+        game::lobby::Friend,
+        net::{Company, Landing},
+    };
+    use firn_sim::skier::{Grab, Trick};
+    let mut game = session();
+    game.apply_command(UiCommand::DropTestHill);
+    game.settings.ui.ui_size = UiSize::Large;
+    game.settings.run.skier_name = "Local".into();
+    game.company = Some(Company {
+        line: "With a friend".into(),
+        at: None,
+    });
+    game.lobby.friend = Some(Friend::default());
+    let size = vec2(800., 450.);
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    let ctx = egui::Context::default();
+    let trick = Trick {
+        flips: -1,
+        spins: 4,
+        grab: Some(Grab::Safety),
+    };
+    let painted_at = |g: &mut GameSession, phase: f32, landed| {
+        g.lobby.friend.as_mut().unwrap().landing = Some(Landing {
+            trick,
+            landed,
+            phase,
+        });
+        painted(&ctx, g, size, vec![]).0
+    };
+    let frame = |g: &mut GameSession, phase: f32, name: &str, grade: &str, landed| {
+        let labels = painted_at(g, phase, landed);
+        let line = |label: &str| labels.iter().find(|(t, _)| t == label).unwrap().1;
+        let title = line(&format!("{name}   /   {grade}"));
+        let body = line(&trick.name());
+        assert!(screen.contains_rect(title.union(body)));
+        assert!(title.bottom() <= body.top() + 1.);
+        assert!(
+            !labels
+                .iter()
+                .any(|(s, _)| s.contains("Local") || s == "With a friend")
+        );
+        title
+    };
+    frame(&mut game, 0., "Your friend", "Bail", Landed::Bail);
+    let who = "WWWWWWWWWWWWWWWW";
+    game.lobby.friend.as_mut().unwrap().name = who.into();
+    for quiet in [false, true] {
+        game.settings.ui.reduced_motion = quiet;
+        let first = frame(&mut game, 0., who, "Clean", Landed::Clean);
+        let rest = frame(&mut game, 0.5, who, "Clean", Landed::Clean);
+        assert_eq!(first == rest, quiet);
+    }
+    frame(&mut game, 0.5, who, "Sketchy", Landed::Sketchy);
+    for (shared, note) in [(true, false), (false, true)] {
+        game.lobby.shared = shared;
+        game.note_open = note;
+        let labels = painted_at(&mut game, 0.5, Landed::Clean);
+        assert!(
+            !labels
+                .iter()
+                .any(|(t, _)| t.contains(who) || t == &trick.name())
+        );
+    }
+}
+
+#[test]
+fn skier_name_stays_local_when_changing_and_sharing_outfits() {
+    use crate::{
+        game::wardrobe::{Dress, Row, Tab},
+        settings::MemoryStorage,
+    };
+    let mut game = session();
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    game.settings.ui.ui_size = UiSize::Large;
+    let before = game.settings.look.code();
+    game.apply_command(UiCommand::OpenWardrobe);
+    click_label(&ctx, &mut game, size, "Set name");
+    assert!(game.name_editor.is_some());
+    let type_in = |game: &mut GameSession, name: &str| {
+        painted(&ctx, game, size, vec![egui::Event::Paste(name.into())]);
+    };
+    let press = |game: &mut GameSession, text: &str| {
+        let line = painted(&ctx, game, size, vec![])
+            .0
+            .into_iter()
+            .find(|(t, _)| t == text)
+            .unwrap();
+        click_at(&ctx, game, size, line.1.center());
+    };
+    type_in(&mut game, "  Zoë   O’Neill\nother line");
+    press(&mut game, "Save");
+    assert!(game.name_editor.is_none());
+    assert_eq!(game.settings.run.skier_name, "Zoë O’Neill");
+    assert_eq!(game.settings.look.code(), before);
+    assert!(game.settings_dirty);
+    let store = MemoryStorage::default();
+    game.settings.save(&store).unwrap();
+    assert_eq!(UserSettings::load(&store), game.settings);
+    let dress = |game: &mut GameSession, cmd| game.apply_command(UiCommand::Dress(cmd));
+    dress(&mut game, Dress::RandomAll);
+    dress(&mut game, Dress::Undo);
+    assert_eq!(game.settings.look.code(), before);
+    dress(&mut game, Dress::Tab(Tab::Looks));
+    click_label(&ctx, &mut game, size, "Zoë O’Neill");
+    assert!(game.name_editor.is_some());
+    game.name_input(MenuActions {
+        back: true,
+        ..Default::default()
+    });
+    painted(&ctx, &mut game, size, vec![]);
+    dress(&mut game, Dress::Tab(Tab::Body));
+    let name = Tab::Body
+        .rows()
+        .iter()
+        .position(|&r| r == Row::Name)
+        .unwrap();
+    dress(&mut game, Dress::Focus(name));
+    game.apply_command(UiCommand::ConfirmWardrobe);
+    type_in(&mut game, " XX");
+    press(&mut game, "Cancel");
+    assert_eq!(game.settings.run.skier_name, "Zoë O’Neill");
+    for note in [true, false] {
+        game.note_open = note;
+        let visible = |t: &str| t.contains("O’Neill");
+        assert_eq!(
+            painted(&ctx, &mut game, size, vec![])
+                .0
+                .iter()
+                .any(|(t, _)| visible(t)),
+            !note
+        );
+        assert_eq!(game.title_items().iter().any(|m| visible(&m.detail)), !note);
+        assert_eq!(game.pause_items().iter().any(|m| visible(&m.detail)), !note);
+    }
+}
+
+#[test]
+fn cancelling_a_skier_name_beats_a_simultaneous_save_click() {
+    use crate::game::wardrobe::Dress;
+    let mut game = session();
+    game.apply_command(UiCommand::OpenWardrobe);
+    game.apply_command(UiCommand::Dress(Dress::Name));
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    painted(&ctx, &mut game, size, vec![egui::Event::Text("Noa".into())]);
+    let texts = painted(&ctx, &mut game, size, vec![]).0;
+    assert!(texts.iter().any(|(t, _)| t == "Noa"));
+    let pos = texts
+        .into_iter()
+        .find(|(t, _)| t == "Save")
+        .unwrap()
+        .1
+        .center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    painted(
+        &ctx,
+        &mut game,
+        size,
+        vec![egui::Event::PointerMoved(pos), button(true)],
+    );
+    let cancel = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    painted(&ctx, &mut game, size, vec![cancel.clone(), button(false)]);
+    assert!(game.name_editor.is_none());
+    assert!(game.settings.run.skier_name.is_empty());
+    for (events, expected) in [
+        (vec![cancel], ""),
+        (vec![egui::Event::Text("a".into())], "Noa"),
+    ] {
+        game.apply_command(UiCommand::Dress(Dress::Name));
+        painted(&ctx, &mut game, size, vec![egui::Event::Text("No".into())]);
+        game.name_input(MenuActions {
+            action_y: true,
+            ..Default::default()
+        });
+        painted(&ctx, &mut game, size, events);
+        assert!(game.name_editor.is_none());
+        assert_eq!(game.settings.run.skier_name, expected);
+    }
+}
+
+#[test]
+fn skier_name_accepts_a_controller_and_a_blank_save() {
+    use crate::game::wardrobe::Dress;
+    let ctx = egui::Context::default();
+    let mut game = session();
+    game.apply_command(UiCommand::OpenWardrobe);
+    let open = |g: &mut GameSession| g.apply_command(UiCommand::Dress(Dress::Name));
+    let confirm = MenuActions {
+        confirm: true,
+        ..Default::default()
+    };
+    let save = MenuActions {
+        action_y: true,
+        ..Default::default()
+    };
+    let erase = MenuActions {
+        action_x: true,
+        ..Default::default()
+    };
+    open(&mut game);
+    game.name_input(confirm);
+    game.name_input(MenuActions {
+        right: true,
+        ..Default::default()
+    });
+    game.name_input(confirm);
+    game.name_input(erase);
+    game.name_input(MenuActions {
+        down: true,
+        ..Default::default()
+    });
+    game.name_input(confirm);
+    game.name_input(save);
+    painted(&ctx, &mut game, vec2(800., 450.), vec![]);
+    assert_eq!(game.settings.run.skier_name, "Al");
+    open(&mut game);
+    game.name_input(erase);
+    game.name_input(erase);
+    game.name_input(save);
+    painted(&ctx, &mut game, vec2(800., 450.), vec![]);
+    assert!(game.settings.run.skier_name.is_empty());
+    assert!(game.name_editor.is_none());
 }
 
 fn ski(game: &mut GameSession, frames: usize) {
@@ -26,11 +265,38 @@ fn ski(game: &mut GameSession, frames: usize) {
 }
 
 #[test]
+fn title_credits_seafarer_above_the_mountain_and_menu() {
+    let mut game = session();
+    for size in [vec2(960., 540.), vec2(1280., 720.), vec2(1920., 1080.)] {
+        for ui in [UiSize::Small, UiSize::Normal, UiSize::Large] {
+            game.settings.ui.ui_size = ui;
+            let ctx = egui::Context::default();
+            painted(&ctx, &mut game, size, vec![]);
+            let lines = painted(&ctx, &mut game, size, vec![]).0;
+            let bounds = |label: &str| {
+                lines
+                    .iter()
+                    .find(|(s, _)| s.starts_with(label))
+                    .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
+                    .1
+            };
+            let credit = bounds("Music by");
+            assert!(lines.iter().any(|(text, _)| text == "Music by"));
+            let place = bounds("Practice");
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(credit));
+            assert!((credit.left() - place.left()).abs() < 1.);
+            assert!(credit.bottom() < place.top());
+            assert!(place.bottom() < bounds("Ride solo").top());
+        }
+    }
+}
+
+#[test]
 fn screenshots_identify_the_build_without_covering_other_readouts() {
     let mut game = session();
     let ctx = egui::Context::default();
-    game.settings.ui_size = UiSize::Large;
-    game.settings.hud = HudMode::Off;
+    game.settings.ui.ui_size = UiSize::Large;
+    game.settings.ui.hud = HudMode::Off;
     let check = |game: &mut GameSession| {
         for size in [vec2(960., 540.), vec2(1440., 900.)] {
             let texts = painted(&ctx, game, size, vec![]).0;
@@ -51,7 +317,7 @@ fn screenshots_identify_the_build_without_covering_other_readouts() {
     game.begin_drop_in();
     ski(&mut game, 80);
     check(&mut game);
-    game.settings.show_fps = true;
+    game.settings.ui.show_fps = true;
     game.company = Some(crate::net::Company {
         line: "Together".into(),
         at: None,
@@ -75,13 +341,13 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     let mut game = session();
     let storage = MemoryStorage::default();
     let ctx = egui::Context::default();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, vec2(960., 540.), text);
     click(&mut game, "Mountain map");
     click(&mut game, "Run setup");
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Powder.name());
-    assert_eq!(game.gear_row, crate::game::GearRow::Skis);
+    assert_eq!(game.menus.gear_row, crate::game::GearRow::Skis);
     click(&mut game, "Park");
     let poles = game.settings.look.part(Part::Poles);
     assert_eq!(Part::Poles.styles()[usize::from(poles.style)].name, "Park");
@@ -95,10 +361,10 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     )));
     click(&mut game, "Undo");
     click(&mut game, "Done");
-    assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+    assert_eq!(game.menus.gear_row, crate::game::GearRow::Poles);
     assert_eq!(game.settings.look.part(Part::Poles), poles);
     click(&mut game, "Night");
-    assert_eq!(game.gear_row, crate::game::GearRow::Light);
+    assert_eq!(game.menus.gear_row, crate::game::GearRow::Light);
     let move_across = |game: &mut GameSession, right| {
         game.step_frame(
             1. / 60.,
@@ -112,13 +378,13 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
         );
     };
     move_across(&mut game, true);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Dawn);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Dawn);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
     move_across(&mut game, false);
     click(&mut game, "Drop in");
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Night);
     ski(&mut game, 10);
     game.focus_lost();
     let at = game.ride.snapshot().tick;
@@ -128,7 +394,7 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     click(&mut game, SkiPreset::Carver.name());
     move_across(&mut game, false);
     assert_eq!(game.settings.ski, SkiPreset::FlatTail);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Night);
     click(&mut game, "Low Sun");
     click(&mut game, "None");
     assert!(!game.settings.look.has_poles());
@@ -139,34 +405,49 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.ride.snapshot().tick, at);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Night);
     assert_eq!(game.settings.look.part(Part::Poles), poles);
 }
 
 #[test]
 fn the_selected_skis_follow_the_player_from_the_picker_into_replay() {
     use firn_sim::{input::InputFrame, ski::SkiShape};
-    for preset in [
+    for (from_skier, preset) in [
         SkiPreset::UltraCompact,
         SkiPreset::TwinTip,
         SkiPreset::FlatTail,
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|pair| [(true, pair), (false, pair)])
+    {
         let mut game = session();
-        game.settings.ui_size = UiSize::Large;
+        game.settings.ui.ui_size = UiSize::Large;
         let ctx = egui::Context::default();
         let click = |g: &mut GameSession, label| click_label(&ctx, g, vec2(960., 540.), label);
-        click(&mut game, "Mountain map");
-        click(&mut game, "Run setup");
-        click(&mut game, "Skis & light");
+        let path = if from_skier {
+            ["Skier", "Gear", "Skis"]
+        } else {
+            ["Mountain map", "Run setup", "Skis & light"]
+        };
+        for label in path {
+            click(&mut game, label);
+        }
+        let look = game.settings.look;
         click(&mut game, preset.name());
         assert_eq!(game.settings.ski, preset);
-        click(&mut game, "Drop in");
+        assert_eq!(game.settings.look, look);
+        if from_skier {
+            click(&mut game, "Done");
+            click(&mut game, "Ride solo");
+        } else {
+            click(&mut game, "Drop in");
+        }
         assert_eq!(game.screen, Screen::Skiing);
         assert_eq!(game.ride.sim().unwrap().setup.ski, preset);
         for _ in 0..42 {
             game.step_frame(
                 1. / 60.,
-                InputFrame::default().with_feet(0.3, -0.2, 0.4),
+                InputFrame::default().with_pressure(0.3),
                 glam::DVec2::ZERO,
                 MenuActions::default(),
             );
@@ -174,7 +455,7 @@ fn the_selected_skis_follow_the_player_from_the_picker_into_replay() {
         let live = game.last_snapshot.skis;
         game.apply_command(UiCommand::EnterReplay);
         ski(&mut game, 3);
-        let replay = &game.last_replay_frame.as_ref().unwrap().snapshot;
+        let replay = &game.replay.frame.as_ref().unwrap().snapshot;
         let shape = SkiShape::preset(preset);
         for foot in live.iter().chain(&replay.skis) {
             assert_eq!(foot.preset, Some(preset));
@@ -189,7 +470,7 @@ fn picker_actions_fit_for_keyboard_and_both_controller_layouts() {
     use crate::ui::prompts::PadStyle;
     let mut game = session();
     game.apply_command(UiCommand::GoOverview);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     for (device, pad) in [
         (InputDevice::KeyboardMouse, PadStyle::Xbox),
         (InputDevice::Gamepad, PadStyle::Xbox),
@@ -236,20 +517,20 @@ fn guide_returns_to_controls_settings_then_title() {
     click(&mut game, "Settings");
     click(&mut game, "Controls");
     click(&mut game, "View controls");
-    assert_eq!(game.guide, Guide::Skiing);
+    assert_eq!(game.menus.guide, Guide::Skiing);
     click(&mut game, "Basics");
-    assert_eq!(game.guide, Guide::Basics);
+    assert_eq!(game.menus.guide, Guide::Basics);
     click(&mut game, "Tricks & rails");
-    assert_eq!(game.guide, Guide::Tricks);
+    assert_eq!(game.menus.guide, Guide::Tricks);
     click(&mut game, "Camera & menus");
-    assert_eq!(game.guide, Guide::Camera);
+    assert_eq!(game.menus.guide, Guide::Camera);
     click(&mut game, "Done");
     assert!(matches!(game.screen, Screen::Settings { .. }));
-    assert_eq!(game.options_tab, OptionsTab::Controls);
+    assert_eq!(game.menus.options_tab, OptionsTab::Controls);
     click(&mut game, "Done");
     assert_eq!(game.screen, Screen::Title);
     assert_eq!(
-        game.title_items()[game.title_focus].command,
+        game.title_items()[game.menus.title_focus].command,
         UiCommand::OpenSettings
     );
 }
@@ -259,7 +540,7 @@ fn sharing_is_optional_and_closes_back_on_the_same_outfit() {
     let mut game = session();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
     let code = game.settings.look.code();
@@ -297,7 +578,7 @@ fn share_outfit_stays_in_its_grid_cell_and_can_be_reached_sideways() {
         (vec2(1512., 949.), UiSize::Normal),
         (vec2(2560., 1440.), UiSize::Large),
     ] {
-        game.settings.ui_size = ui_size;
+        game.settings.ui.ui_size = ui_size;
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         let frame = |game: &mut GameSession| {
@@ -355,7 +636,7 @@ fn skier_keeps_the_grid_column_and_worn_look_on_reentry() {
     let mut game = session();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
     click(&mut game, "Arcade");
@@ -386,7 +667,7 @@ fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
     let mut game = session();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
     click(&mut game, "Face");
@@ -427,7 +708,7 @@ fn wardrobe_shapes(
             ..Default::default()
         },
         |ctx| {
-            let scale = UiTheme::scale_for(screen, game.settings.ui_size);
+            let scale = UiTheme::scale_for(screen, game.settings.ui.ui_size);
             theme.apply_to_ctx(ctx, scale);
             draw_screen(ctx, &theme, game, device, scale);
         },
@@ -440,13 +721,17 @@ fn wardrobe_shapes(
 #[test]
 fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
     use crate::{
-        game::wardrobe::{Dress, FacePage, Row, Tab},
+        game::wardrobe::{Dress, FacePage, Feature, Row, Tab},
         ui::prompts::PadStyle,
     };
     let mut game = session();
     game.apply_command(UiCommand::OpenWardrobe);
     game.transition_t = 1.;
-    game.settings.look.sculpt.0.fill(1);
+    let look = &mut game.settings.look;
+    look.sculpt.0.fill(1);
+    for later in [Feature::NoseLength, Feature::NoseTip] {
+        later.set(look, 1);
+    }
     for (size, ui_size) in [
         (vec2(800., 450.), UiSize::Large),
         (vec2(960., 540.), UiSize::Large),
@@ -455,7 +740,7 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
         (vec2(2560., 1440.), UiSize::Normal),
         (vec2(3440., 1440.), UiSize::Large),
     ] {
-        game.settings.ui_size = ui_size;
+        game.settings.ui.ui_size = ui_size;
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         for (device, pad) in [
             (InputDevice::KeyboardMouse, PadStyle::Xbox),
@@ -521,7 +806,7 @@ fn base_face_previews_and_their_names_select_the_same_shape() {
         game::wardrobe::{Dress, Row},
     };
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.settings.look.sculpt.0[0] = 6;
     let original = game.settings.look;
     let ctx = egui::Context::default();
@@ -566,7 +851,7 @@ fn base_face_previews_and_their_names_select_the_same_shape() {
 fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
     let mut game = session();
     let ctx = egui::Context::default();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let size = vec2(800., 450.);
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
@@ -592,10 +877,9 @@ fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
 
 #[test]
 fn sculpt_drag_reaches_every_jaw_position_and_undo_restores_inheritance() {
-    use crate::character::look::Sculpt;
     let mut game = session();
     let ctx = egui::Context::default();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let size = vec2(800., 450.);
     let screen = Rect::from_min_size(Pos2::ZERO, size);
     click_label(&ctx, &mut game, size, "Skier");
@@ -625,7 +909,7 @@ fn sculpt_drag_reaches_every_jaw_position_and_undo_restores_inheritance() {
             _ => None,
         })
         .expect("jaw slider");
-    let at = |step: u8| pos2(line.left() + line.width() * f32::from(step - 1) / 24., y);
+    let at = |step: u8| pos2(line.left() + line.width() * f32::from(step - 1) / 48., y);
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -638,9 +922,9 @@ fn sculpt_drag_reaches_every_jaw_position_and_undo_restores_inheritance() {
     };
     send(&mut game, vec![egui::Event::PointerMoved(at(1))]);
     send(&mut game, vec![button(at(1), true)]);
-    for step in (1..=Sculpt::LAST).rev() {
+    for step in (1..=49).rev() {
         send(&mut game, vec![egui::Event::PointerMoved(at(step))]);
-        assert_eq!(game.settings.look.sculpt.level(0), step);
+        assert_eq!(game.settings.look.sculpt.place(0), Some(step as i8 - 25));
     }
     send(&mut game, vec![button(at(1), false)]);
     click_label(&ctx, &mut game, size, "Undo");
@@ -654,7 +938,7 @@ fn sculpt_pointer_steps_and_resets_the_focused_feature() {
     let before = game.settings.look;
     let ctx = egui::Context::default();
     let size = vec2(800., 450.);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
     click(&mut game, "Face");
@@ -708,7 +992,7 @@ fn mountain_map_route_buttons_and_mark_obey_the_dialog() {
     let size = vec2(960., 540.);
     let click = |game: &mut GameSession, label| click_label(&ctx, game, size, label);
     // The map number and the route entry both preview the run.
-    let drop = game.settings.drop_index;
+    let drop = game.settings.run.drop_index;
     let badges: Vec<_> = painted(&ctx, &mut game, size, vec![])
         .0
         .into_iter()
@@ -724,7 +1008,7 @@ fn mountain_map_route_buttons_and_mark_obey_the_dialog() {
     assert_eq!(cmd, UiCommand::MapRun(2));
     game.apply_command(cmd);
     assert_eq!(game.map.selected, 2);
-    assert_eq!(game.settings.drop_index, drop);
+    assert_eq!(game.settings.run.drop_index, drop);
     let lane = &game.mapped_place().lines[4].0;
     click(&mut game, lane);
     assert_eq!(game.map.selected, 4);
@@ -759,21 +1043,21 @@ fn replay_controls_and_map_cancel_are_clickable() {
     click(&mut game, "Watch replay");
     assert_eq!(game.screen, Screen::Replay);
     click(&mut game, "Pause");
-    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    assert!(game.replay.player.as_ref().unwrap().is_paused());
     ski(&mut game, 1);
     click(&mut game, "Slow");
-    assert!(game.replay_player.as_ref().unwrap().manual_slow_motion());
+    assert!(game.replay.player.as_ref().unwrap().manual_slow_motion());
     click(&mut game, "Auto speed");
-    assert!(!game.replay_player.as_ref().unwrap().manual_slow_motion());
+    assert!(!game.replay.player.as_ref().unwrap().manual_slow_motion());
     click(&mut game, "Free orbit");
-    assert!(game.replay_player.as_ref().unwrap().is_free_orbit());
+    assert!(game.replay.player.as_ref().unwrap().is_free_orbit());
     click(&mut game, "Follow");
-    assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
+    assert!(!game.replay.player.as_ref().unwrap().is_free_orbit());
     click(&mut game, "Exit");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.last_snapshot.time, paused_at);
     assert_eq!(
-        game.pause_items()[game.pause_focus].command,
+        game.pause_items()[game.menus.pause_focus].command,
         UiCommand::EnterReplay
     );
     click(&mut game, "Mountain map");
@@ -786,7 +1070,7 @@ fn replay_controls_and_map_cancel_are_clickable() {
     click(&mut game, "Back");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(
-        game.pause_items()[game.pause_focus].command,
+        game.pause_items()[game.menus.pause_focus].command,
         UiCommand::EnterMountainMap
     );
     click(&mut game, "Watch replay");
@@ -832,7 +1116,7 @@ fn replay_gets_out_of_the_way_and_the_first_input_still_works() {
             ..Default::default()
         },
     );
-    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    assert!(game.replay.player.as_ref().unwrap().is_paused());
     ski(&mut game, 180);
     assert!(visible(&mut game, vec![]));
     let lines = painted(&ctx, &mut game, size, vec![]).0;
@@ -843,7 +1127,7 @@ fn replay_gets_out_of_the_way_and_the_first_input_still_works() {
     let seek = click_at(&ctx, &mut game, size, pos2(size.x * 0.6, y));
     assert!(matches!(seek, UiCommand::ReplayScrub(_)));
     game.apply_command(seek);
-    let player = game.replay_player.as_ref().unwrap();
+    let player = game.replay.player.as_ref().unwrap();
     assert!(player.is_paused());
     assert!((player.clip().start_time()..player.clip().end_time()).contains(&player.replay_time()));
     click_label(&ctx, &mut game, size, "Play");
@@ -859,8 +1143,8 @@ fn replay_gets_out_of_the_way_and_the_first_input_still_works() {
     assert!(visible(&mut game, vec![]));
     click_label(&ctx, &mut game, size, "Free orbit");
     click_label(&ctx, &mut game, size, "View");
-    assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
-    assert!(game.replay_camera.is_some());
+    assert!(!game.replay.player.as_ref().unwrap().is_free_orbit());
+    assert!(game.replay.camera.is_some());
 }
 
 #[test]
@@ -881,7 +1165,7 @@ fn pointer_can_get_up_after_a_fall() {
 fn slope_warning_only_appears_while_skiing_uphill() {
     let mut game = session();
     // Exercise the wider three-digit speed and label, regardless of the default.
-    game.settings.units = crate::settings::Units::Metric;
+    game.settings.ui.units = crate::settings::Units::Metric;
     game.begin_drop_in();
     // The groomed lane falls 15° toward +Z here, with a flat runout past z=576.
     game.last_snapshot.com = DVec3::new(20., 0., 100.);
@@ -926,15 +1210,15 @@ fn slope_warning_only_appears_while_skiing_uphill() {
     clear(&mut game, DVec3::ZERO, SkierMode::Skiing);
     clear(&mut game, up, SkierMode::Airborne);
     clear(&mut game, up, SkierMode::Crashed);
-    game.slide = Some(Default::default());
+    game.segment.slide = Some(Default::default());
     clear(&mut game, up, SkierMode::Skiing);
-    game.slide = None;
+    game.segment.slide = None;
     game.last_snapshot.com.z = 610.;
     clear(&mut game, up, SkierMode::Skiing);
     game.last_snapshot.com.z = 100.;
-    game.settings.hud = HudMode::Off;
+    game.settings.ui.hud = HudMode::Off;
     clear(&mut game, up, SkierMode::Skiing);
-    game.settings.hud = HudMode::Minimal;
+    game.settings.ui.hud = HudMode::Minimal;
     game.camera.set_mode(CamMode::Scout);
     clear(&mut game, up, SkierMode::Skiing);
 }
@@ -954,7 +1238,7 @@ fn skiing_switch_only_changes_the_stance_after_the_start_hints_fade() {
     }
     ski(&mut game, 293);
     let before = frame(&mut game);
-    let unit = game.settings.units.speed(0.).1;
+    let unit = game.settings.ui.units.speed(0.).1;
     let speed_y =
         |labels: &[(String, Rect)]| labels.iter().find(|(s, _)| s == unit).unwrap().1.bottom();
     assert!(!has(&before, "Brake"));
@@ -997,7 +1281,7 @@ fn a_pin_confirmed_in_the_corner_replaces_the_drop_in_controls() {
     use firn_sim::input::{Buttons, InputFrame};
     let mut game = session();
     let ctx = egui::Context::default();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.begin_drop_in();
     ski(&mut game, 20);
     game.step_frame(
@@ -1019,11 +1303,11 @@ fn a_pin_confirmed_in_the_corner_replaces_the_drop_in_controls() {
     assert!(flag.top() > 460. && flag.right() < hold.left() && hold.right() < 960.);
     assert!(rect(&pin, "Brake").is_none());
     assert!(rect(&pin, "R").is_some());
-    game.settings.button_hints = false;
+    game.settings.ui.button_hints = false;
     let quiet = frame(&mut game);
     assert!(rect(&quiet, "Pin set").is_some());
     assert!(rect(&quiet, "Hold to return").is_none());
-    game.settings.button_hints = true;
+    game.settings.ui.button_hints = true;
     game.apply_command(UiCommand::RestartRun);
     ski(&mut game, 24);
     let again = frame(&mut game);
@@ -1036,7 +1320,7 @@ fn skiing_with_pin() -> GameSession {
     use firn_sim::input::{Buttons, InputFrame};
 
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.begin_drop_in();
     ski(&mut game, 20);
     game.step_frame(
@@ -1063,6 +1347,19 @@ fn pause_run_setup_cancels_without_losing_the_pin_or_applies_at_a_fresh_start() 
     let snow = game.weather_presets[1].name.clone();
     let ctx = egui::Context::default();
     let click = |g: &mut GameSession, label| click_label(&ctx, g, vec2(960., 540.), label);
+    for label in ["Skier", "Gear", "Skis", "Ski type"] {
+        click(&mut game, label);
+    }
+    assert_eq!(game.screen, Screen::Overview);
+    assert_eq!(game.menus.overview_tab, OverviewTab::GearAndLight);
+    click(&mut game, SkiPreset::Powder.name());
+    assert_eq!(game.settings.ski, SkiPreset::Powder);
+    assert_eq!(game.ride.sim().unwrap().setup, setup);
+    click(&mut game, "Cancel");
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.settings, settings);
+    assert_eq!(game.ride.snapshot(), &before);
+    assert_eq!(game.ride.pin(), Some(pin));
     let edit = |g: &mut GameSession| {
         click(g, "Run setup");
         assert_eq!(g.screen, Screen::Overview);
@@ -1089,8 +1386,8 @@ fn pause_run_setup_cancels_without_losing_the_pin_or_applies_at_a_fresh_start() 
     assert_eq!(game.ride.snapshot().tick, 0);
     assert_eq!(game.ride.pin(), Some(pin));
     assert_eq!(game.ride.sim().unwrap().setup.ski, SkiPreset::Powder);
-    assert_eq!(game.settings.weather_index, 1);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.run.weather_index, 1);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Night);
 }
 
 #[test]
@@ -1098,7 +1395,7 @@ fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused()
     let mut game = skiing_with_pin();
     let pin = game.ride.pin().unwrap();
     game.apply_command(UiCommand::Pause);
-    game.pause_focus = 1;
+    game.menus.pause_focus = 1;
     let tick = game.ride.snapshot().tick;
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
@@ -1133,20 +1430,59 @@ fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused()
     assert_eq!(game.ride.pin(), None);
     assert!(frame(&mut game).iter().any(|(t, _)| t == "Restart run"));
     assert_eq!(
-        game.pause_items()[game.pause_focus].command,
+        game.pause_items()[game.menus.pause_focus].command,
         UiCommand::RestartRun
     );
     click_label(&ctx, &mut game, size, "Undo pin removal");
     assert_eq!(game.ride.pin(), Some(pin));
     assert_eq!(game.ride.snapshot().tick, tick);
     assert_eq!(game.screen, Screen::Pause);
-    assert_eq!(game.pause_focus, 1);
+    assert_eq!(game.menus.pause_focus, 1);
+}
+
+#[test]
+fn long_next_song_fits_beside_the_results_with_or_without_a_countdown() {
+    let mut game = session();
+    game.settings.ui.ui_size = UiSize::Large;
+    game.begin_drop_in();
+    let next = "A long ride through the quietest part of the forest and all the way to the river";
+    game.finish_song(crate::game::Results {
+        title: "First light".into(),
+        artist: "Three chairs".into(),
+        score: 12400,
+        best: Some(9800),
+        moves: 75,
+        chain: 20,
+        seconds: 180.,
+        next: Some(next.into()),
+        wait: 0.,
+        countdown: Some(3.),
+    });
+    game.transition_t = 1.;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    painted(&ctx, &mut game, size, vec![]);
+    for prefix in ["In 3 s", "A long ride"] {
+        let labels = painted(&ctx, &mut game, size, vec![]).0;
+        let bounds = |prefix: &str| {
+            labels
+                .iter()
+                .find(|(s, _)| s.starts_with(prefix))
+                .unwrap()
+                .1
+        };
+        let detail = bounds(prefix);
+        assert!(detail.right() <= size.x * 0.45);
+        assert!(detail.top() > bounds("Next song").bottom());
+        assert!(detail.bottom() < bounds("Choose a song").top());
+        game.results.as_mut().unwrap().countdown = None;
+    }
 }
 
 #[test]
 fn pause_exits_fit_above_the_footer_and_main_menu_keeps_firn_open() {
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.begin_drop_in();
     game.focus_lost();
     let ctx = egui::Context::default();
@@ -1165,7 +1501,10 @@ fn pause_exits_fit_above_the_footer_and_main_menu_keeps_firn_open() {
     assert_eq!(game.screen, Screen::Pause);
     click(&mut game, "Cancel");
     assert_eq!(game.screen, Screen::Pause);
-    assert_eq!(game.pause_items()[game.pause_focus].label, "Quit Firn");
+    assert_eq!(
+        game.pause_items()[game.menus.pause_focus].label,
+        "Quit Firn"
+    );
     click(&mut game, "Main menu");
     assert_eq!(game.confirm, Some(Confirm::Leave));
     painted(&ctx, &mut game, size, vec![]);
@@ -1186,7 +1525,7 @@ fn pause_exits_fit_above_the_footer_and_main_menu_keeps_firn_open() {
 #[test]
 fn pause_help_returns_to_same_row_and_preserves_the_run() {
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
     game.begin_drop_in();
@@ -1195,13 +1534,13 @@ fn pause_help_returns_to_same_row_and_preserves_the_run() {
     let tick = game.last_snapshot.tick;
     let alpha = game.hints.opacity;
     click_label(&ctx, &mut game, size, "Help");
-    assert_eq!(game.guide, Guide::Basics);
+    assert_eq!(game.menus.guide, Guide::Basics);
     click_label(&ctx, &mut game, size, "Camera & menus");
     ski(&mut game, 100);
     click_label(&ctx, &mut game, size, "Done");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(
-        game.pause_items()[game.pause_focus].command,
+        game.pause_items()[game.menus.pause_focus].command,
         UiCommand::OpenControls
     );
     assert_eq!(game.last_snapshot.tick, tick);
@@ -1214,8 +1553,8 @@ fn replay_becoming_available_preserves_the_get_up_target() {
     let mut game = session();
     game.begin_drop_in();
     game.last_snapshot.mode = SkierMode::Crashed;
-    game.settings.ui_size = UiSize::Large;
-    game.settings.button_hints = false;
+    game.settings.ui.ui_size = UiSize::Large;
+    game.settings.ui.button_hints = false;
     for (device, pad) in [
         (InputDevice::Gamepad, PadStyle::Xbox),
         (InputDevice::Gamepad, PadStyle::PlayStation),
@@ -1225,7 +1564,7 @@ fn replay_becoming_available_preserves_the_get_up_target() {
         let ctx = egui::Context::default();
         let size = vec2(960., 540.);
         let frame = |game: &mut GameSession, age| {
-            game.crash_timer = age;
+            game.segment.crash_timer = age;
             painted_by(&ctx, game, size, vec![], |ctx, theme, game, scale| {
                 draw_screen(ctx, theme, game, device, scale)
             })
@@ -1250,7 +1589,7 @@ fn replay_becoming_available_preserves_the_get_up_target() {
 #[test]
 fn display_choices_keep_the_build_in_feedback_and_menus() {
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
@@ -1265,9 +1604,9 @@ fn display_choices_keep_the_build_in_feedback_and_menus() {
     click(&mut game, "Display");
     click(&mut game, "Menus");
     click(&mut game, "Detailed");
-    assert!(game.settings.show_fps && !game.settings.fps_only);
+    assert!(game.settings.ui.show_fps && !game.settings.ui.fps_only);
     click(&mut game, "FPS");
-    assert!(game.settings.show_fps && game.settings.fps_only);
+    assert!(game.settings.ui.show_fps && game.settings.ui.fps_only);
     assert!(visible(&mut game, stamp));
     click(&mut game, "Done");
     game.begin_drop_in();
@@ -1304,7 +1643,7 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
         (vec2(3840., 2160.), UiSize::Normal),
     ] {
         let ctx = egui::Context::default();
-        game.settings.ui_size = ui_size;
+        game.settings.ui.ui_size = ui_size;
         for (up, label) in [(true, "Performance overlay"), (false, "Fullscreen")] {
             game.step_frame(
                 1. / 60.,
@@ -1316,8 +1655,8 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
                     ..Default::default()
                 },
             );
-            let focus = game.options_focus;
-            let id = game.options_tab.options()[focus];
+            let focus = game.menus.options_focus;
+            let id = game.menus.options_tab.options()[focus];
             assert_eq!(id.label(), label);
             painted(&ctx, &mut game, size, vec![]);
             let (texts, _) = painted(&ctx, &mut game, size, vec![]);
@@ -1346,8 +1685,8 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
             );
             click_label(&ctx, &mut game, size, "Cancel");
             assert!(game.confirm.is_none());
-            assert_eq!(game.options_focus, focus);
-            assert_eq!(game.settings.ui_size, ui_size);
+            assert_eq!(game.menus.options_focus, focus);
+            assert_eq!(game.settings.ui.ui_size, ui_size);
         }
     }
 }
@@ -1356,9 +1695,26 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
 fn settings_labels_and_preview_controls_fit_at_playing_sizes() {
     use crate::ui::prompts::PadStyle;
     let mut game = session();
-    game.settings.reduced_motion = false;
-    game.settings.show_fps = true;
+    game.settings.ui.reduced_motion = false;
+    game.settings.ui.show_fps = true;
     game.fps = 144.;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        game.settings.window.vsync = Some(false);
+        game.pacing = Some(crate::pace::Report {
+            goal: crate::pace::Goal {
+                refresh: 1. / 540.,
+                sync: false,
+                limit: crate::settings::FrameRate::Display,
+            },
+            frame: 1. / 144.,
+            work: [0.; 2],
+            waited: 0.,
+            room: 1. / 540.,
+            size: 1.,
+            held_by: None,
+        });
+    }
     game.apply_command(UiCommand::OpenSettings);
     game.transition_t = 1.;
     for (size, ui_size) in [
@@ -1369,7 +1725,7 @@ fn settings_labels_and_preview_controls_fit_at_playing_sizes() {
         (vec2(3440., 1440.), UiSize::Large),
         (vec2(3840., 2160.), UiSize::Normal),
     ] {
-        game.settings.ui_size = ui_size;
+        game.settings.ui.ui_size = ui_size;
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         for (device, pad) in [
             (InputDevice::KeyboardMouse, PadStyle::Xbox),
@@ -1393,7 +1749,7 @@ fn settings_labels_and_preview_controls_fit_at_playing_sizes() {
                     game.settings_preview = preview;
                     frame(&mut game);
                     for (i, id) in tab.options().iter().enumerate() {
-                        game.options_focus = i;
+                        game.menus.options_focus = i;
                         let painted = frame(&mut game);
                         assert!(painted.iter().any(|(text, _)| text == id.label()), "{id:?}");
                         for (j, (text, bounds)) in painted.iter().enumerate() {
@@ -1445,12 +1801,12 @@ fn performance_overlay_distinguishes_fixed_scale_from_a_graphics_limit() {
     assert!(rate.contains("Target 120"));
     assert!(detail.unwrap().contains("GPU limit"));
     game.render_cfg.dynamic = false;
-    assert_eq!(fps_lines(&game).1.as_deref(), Some("Scale 75%"));
+    assert_eq!(fps_lines(&game).1.as_deref(), Some("Scale  75%"));
     let goal = &mut game.pacing.as_mut().unwrap().goal;
-    goal.limit = FrameRate::Unlimited;
+    goal.limit = FrameRate::Fps(90);
     goal.sync = false;
-    assert_eq!(fps_lines(&game).0, "120 FPS  ·  Unlimited");
-    game.settings.fps_only = true;
+    assert_eq!(fps_lines(&game).0, "120 FPS  ·  Target 90");
+    game.settings.ui.fps_only = true;
     assert_eq!(fps_lines(&game), ("120 FPS".into(), None));
 }
 
@@ -1459,7 +1815,7 @@ fn settings_notifications_leave_the_preview_controls_clear() {
     let size = vec2(960., 540.);
     let ctx = egui::Context::default();
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.apply_command(UiCommand::OpenSettings);
     game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Camera));
     game.apply_command(UiCommand::ResetOptions(OptionsTab::Camera));
@@ -1496,7 +1852,7 @@ fn preview_keeps_the_chosen_row_on_the_way_to_the_button() {
         painted(&ctx, &mut game, size, vec![egui::Event::PointerMoved(at)]);
     }
     click_label(&ctx, &mut game, size, "Preview");
-    let focused = |game: &GameSession| game.options_tab.options()[game.options_focus];
+    let focused = |game: &GameSession| game.menus.options_tab.options()[game.menus.options_focus];
     assert_eq!(focused(&game), OptionId::Camera);
     painted(&ctx, &mut game, size, vec![]);
     let (texts, _) = painted(&ctx, &mut game, size, vec![]);
@@ -1522,7 +1878,7 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
     use crate::settings::{CameraPreset, Resolution};
     let size = vec2(960., 540.);
     let mut game = session();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.apply_command(UiCommand::DropTestHill);
     ski(&mut game, 60);
     game.apply_command(UiCommand::Pause);
@@ -1535,13 +1891,13 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
     assert!(game.settings_preview);
     let eye = game.view().eye;
     click(&mut game, "Helmet");
-    assert_eq!(game.settings.camera, CameraPreset::First);
+    assert_eq!(game.settings.view.camera, CameraPreset::First);
     assert_ne!(game.view().eye, eye);
     click(&mut game, "Drone");
     assert_eq!(game.camera.mode, CamMode::Drone);
     click(&mut game, "Settings");
     assert!(!game.settings_preview);
-    assert_eq!(game.options_focus, 0);
+    assert_eq!(game.menus.options_focus, 0);
     let (texts, _) = painted(&ctx, &mut game, size, vec![]);
     let at = texts
         .iter()
@@ -1550,12 +1906,38 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
         .1
         .center();
     assert_eq!(click_at(&ctx, &mut game, size, at), UiCommand::None);
-    assert_eq!(game.options_focus, 0);
+    assert_eq!(game.menus.options_focus, 0);
     click(&mut game, "Reduced motion");
-    assert!(!game.settings.reduced_motion);
+    assert!(!game.settings.ui.reduced_motion);
     click(&mut game, "Display");
-    click(&mut game, "75%");
-    assert_eq!(game.settings.resolution, Resolution::Percent75);
+    let scale = |g: &mut GameSession, fraction: f32| {
+        let words = painted(&ctx, g, size, vec![]).0;
+        let label = words.iter().find(|(t, _)| t == "Render scale").unwrap().1;
+        let s = (size.x / 896.).min(size.y / 525.);
+        let auto = words.iter().find(|(t, _)| t == "Auto").unwrap().1;
+        let at = pos2(
+            auto.center().x + (-405. + 286. * fraction) * s,
+            label.center().y,
+        );
+        let start = at - vec2(48. * s, 0.);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for event in [
+            egui::Event::PointerMoved(start),
+            button(start, true),
+            egui::Event::PointerMoved(at),
+            button(at, false),
+        ] {
+            let (_, cmd) = painted(&ctx, g, size, vec![event]);
+            g.apply_command(cmd);
+        }
+    };
+    scale(&mut game, 0.5);
+    assert_eq!(game.settings.picture.resolution, Resolution::Percent(75));
     let (texts, _) = painted(&ctx, &mut game, size, vec![]);
     assert!(
         texts
@@ -1563,8 +1945,8 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
             .any(|(t, _)| t.contains("720 × 405") && t.contains("960 × 540"))
     );
     click(&mut game, "Preview");
-    click(&mut game, "100%");
-    assert_eq!(game.settings.resolution, Resolution::Full);
+    scale(&mut game, 1.);
+    assert_eq!(game.settings.picture.resolution, Resolution::Percent(100));
     click(&mut game, "Auto");
     assert!(game.render_cfg.dynamic);
     click(&mut game, "Settings");
@@ -1576,8 +1958,8 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
     click(&mut game, "Reset section");
     click(&mut game, "Reset");
     assert!(game.render_cfg.shaded() && game.render_cfg.far_shadows());
-    assert_eq!(game.settings.camera, CameraPreset::Drone);
-    assert_eq!(game.settings.ui_size, UiSize::Large);
+    assert_eq!(game.settings.view.camera, CameraPreset::Drone);
+    assert_eq!(game.settings.ui.ui_size, UiSize::Large);
     click(&mut game, "Done");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.last_snapshot.tick, tick);
@@ -1631,9 +2013,9 @@ fn snow_label_comes_from_the_weighted_skis() {
     assert!(!names(&air, "Powder") && !names(&air, "Skid"));
     game.last_snapshot.mode = SkierMode::Skiing;
     assert!(names(&frame(&mut game), "Powder"));
-    game.slide = Some(Default::default());
+    game.segment.slide = Some(Default::default());
     assert!(!names(&frame(&mut game), "Powder"));
-    game.slide = None;
+    game.segment.slide = None;
     assert!(names(&frame(&mut game), "Powder"));
     game.last_snapshot.mode = SkierMode::Crashed;
     assert!(!names(&frame(&mut game), "Powder"));

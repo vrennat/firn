@@ -144,7 +144,7 @@ impl UiTheme {
 const GLYPH_GAP: f32 = 0.16;
 
 /// Width of a letter of a wordmark, for a height of 1.
-fn glyph_width(upper: char) -> f32 {
+pub(crate) fn glyph_width(upper: char) -> f32 {
     0.62 * match upper {
         'I' | '1' => 0.45,
         'M' | 'W' => 1.15,
@@ -310,13 +310,17 @@ pub fn menu_button(
             FontId::proportional(17. * s),
             ink,
         );
-        p.text(
-            at + vec2(0., 20.) * s,
-            egui::Align2::LEFT_CENTER,
-            sub,
+        let mut job = egui::text::LayoutJob::simple(
+            sub.to_owned(),
             FontId::proportional(13. * s),
-            if active { ink } else { theme.text_muted() },
+            ink,
+            (r.right() - at.x).max(0.),
         );
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let detail = p.layout_job(job);
+        let pos = at + vec2(0., 20. * s - detail.size().y * 0.5);
+        p.galley(pos, detail, ink);
     } else {
         let font = (if active { 22. } else { 19. } * scale).min(r.height() * 0.65);
         p.text(
@@ -392,7 +396,7 @@ pub fn tab_button(
 
 /// Vector stroke segments in normalized `[0, 1] x [0, 1]` glyph space for our
 /// geometric bold-italic display headers.
-fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
+pub(crate) fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
     match ch {
         'A' => &[
             ((0.05, 1.0), (0.5, 0.0)),

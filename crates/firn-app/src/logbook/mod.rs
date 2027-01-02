@@ -27,6 +27,7 @@ use std::{
     },
     time::Instant,
 };
+pub(crate) use writer::unix_ms;
 use writer::{Msg, Sink};
 
 static TILES: AtomicU32 = AtomicU32::new(0);
@@ -45,6 +46,7 @@ pub fn note_texture_resized() {
 
 // Vendor error strings can include device names, paths and peers. Log only our category.
 pub fn error(source: &str) {
+    crate::reports::note_fault(source);
     writer::event(&format!("error source={source}"), false);
 }
 
@@ -57,9 +59,27 @@ pub fn relit(ms: f64, frames: u32) {
     writer::event(&format!("relit ms={ms:.2} frames={frames}"), false);
 }
 
-pub fn audio_open(elapsed: std::time::Duration, retries: u32) {
+/// A stream plays at `rate` samples a second. It opens again when the device changes.
+pub fn audio_open(elapsed: std::time::Duration, retries: u32, rate: u32) {
     let ms = elapsed.as_secs_f64() * 1e3;
-    writer::event(&format!("audio_open ms={ms:.2} retries={retries}"), false);
+    writer::event(
+        &format!("audio_open ms={ms:.2} retries={retries} rate={rate}"),
+        false,
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn audio_started(channel: &'static str, retries: u32, rate: u32) {
+    writer::event(
+        &format!("audio_started channel={channel} retries={retries} rate={rate}"),
+        false,
+    );
+}
+
+/// A landing or a fall in Afterglow, in numbers only.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn afterglow(line: &str) {
+    writer::event(line, false);
 }
 
 /// Which computer this is, as far as the standard library knows.
@@ -103,6 +123,7 @@ pub fn attach_wgpu(device: &wgpu::Device) {
             log::error!("{text}");
             let detail = format::private_text(&text);
             writer::event(&format!("error source={source} text={detail:?}"), false);
+            crate::reports::note_fault(source);
         }
     }));
     device.set_device_lost_callback(|_, _| error("wgpu_device_lost"));
@@ -170,6 +191,10 @@ pub struct Logbook {
     poll: Option<macos::Poll>,
     pub note: Option<Box<note::Note>>,
     saved: std::collections::VecDeque<(Box<note::Note>, std::sync::mpsc::Receiver<bool>)>,
+    /// Whether a saved note is also sent.
+    pub(crate) sends: bool,
+    /// Notes that are saved, for the reporter to take.
+    pub(crate) noted: Vec<crate::reports::Noted>,
     changes: Changes,
     recording: (u64, Option<u128>),
     ground: u64,
@@ -183,6 +208,10 @@ pub struct Logbook {
 }
 
 impl Logbook {
+    pub(crate) fn session_stamp(&self) -> u64 {
+        self.sink.unix
+    }
+
     pub fn open_windowed(
         storage: &FileStorage,
         window: &winit::window::Window,
@@ -222,6 +251,8 @@ impl Logbook {
             writer: Some(writer),
             note: None,
             saved: Default::default(),
+            noted: Vec::new(),
+            sends: false,
             changes: Changes::default(),
             recording: (0, None),
             ground: 0,
@@ -250,34 +281,34 @@ impl Logbook {
         watch!(
             camera = game.camera.mode,
             controller = pad,
-            tier = s.tier,
-            graphics = s.graphics,
-            resolution = s.resolution,
-            frame_rate = s.frame_rate,
-            vsync = s.vsync,
-            fullscreen = s.fullscreen,
-            show_fps = s.show_fps,
-            preset = s.camera,
-            fov = s.fov,
-            motion_blur = s.motion_blur,
-            camera_shake = s.camera_shake,
-            lens_curve = s.lens_curve,
-            lens_snow = s.lens_snow,
-            reduced_motion = s.reduced_motion,
-            hud = s.hud,
-            ui_size = s.ui_size,
-            units = s.units,
-            button_hints = s.button_hints,
-            rumble = s.rumble,
-            look_sensitivity = s.look_sensitivity,
-            invert_x = s.invert_look_x,
-            invert_y = s.invert_look_y,
-            stick_deadzone = s.stick_deadzone,
-            ski_controls = s.ski_controls,
-            adaptive_triggers = s.adaptive_triggers,
+            tier = s.picture.tier,
+            graphics = s.picture.graphics,
+            resolution = s.picture.resolution,
+            frame_rate = s.window.frame_rate,
+            vsync = s.window.vsync,
+            fullscreen = s.window.fullscreen,
+            show_fps = s.ui.show_fps,
+            preset = s.view.camera,
+            fov = s.view.fov,
+            motion_blur = s.view.motion_blur,
+            camera_shake = s.view.camera_shake,
+            lens_curve = s.view.lens_curve,
+            lens_snow = s.view.lens_snow,
+            reduced_motion = s.ui.reduced_motion,
+            hud = s.ui.hud,
+            ui_size = s.ui.ui_size,
+            units = s.ui.units,
+            button_hints = s.ui.button_hints,
+            rumble = s.haptics.rumble,
+            look_sensitivity = s.controls.look_sensitivity,
+            invert_x = s.controls.invert_look_x,
+            invert_y = s.controls.invert_look_y,
+            stick_deadzone = s.controls.stick_deadzone,
+            ski_controls = s.controls.ski_controls,
+            adaptive_triggers = s.haptics.adaptive_triggers,
             ski = s.ski,
-            sun = s.time_of_day,
-            weather = s.weather_index,
+            sun = s.run.time_of_day,
+            weather = s.run.weather_index,
             master = s.volumes.master,
             snow = s.volumes.snow,
             wind = s.volumes.wind,
@@ -304,7 +335,7 @@ impl Logbook {
             self.sink.send(Msg::Line(format!(
                 "{ms} place id={} drop={} load_ms={elapsed} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}\n",
                 game.ride.place(),
-                s.drop_index
+                s.run.drop_index
             )));
         }
     }
@@ -332,7 +363,7 @@ impl Logbook {
             format!(
                 "place={} drop={} again={again} tick={}",
                 game.ride.place(),
-                game.settings.drop_index,
+                game.settings.run.drop_index,
                 game.last_snapshot.tick
             ),
         ));
@@ -363,7 +394,7 @@ impl Logbook {
         let present = self
             .acquired
             .map_or(0., |_| self.clock.elapsed().as_secs_f32() * 1e3);
-        let (stages, ground) = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
+        let (stages, ground) = if game.covers_run() {
             ([0.; 4], [0.; 2])
         } else {
             (renderer.stage_ms, renderer.ground_ms)
@@ -440,8 +471,10 @@ impl Logbook {
             self.poll.take();
             // A failed append may still be waiting for the next input pass.
             while let Some((note, rx)) = self.saved.pop_front() {
-                if rx.recv_timeout(std::time::Duration::from_secs(2)) == Ok(false) {
-                    self.sink.send(Msg::Save(note, None));
+                match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                    Ok(true) => self.noted.push(note.shared()),
+                    Ok(false) => self.sink.send(Msg::Save(note, None)),
+                    _ => {}
                 }
             }
             self.save_note(true);

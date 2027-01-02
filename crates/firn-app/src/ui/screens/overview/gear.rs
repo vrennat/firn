@@ -9,6 +9,9 @@ use crate::{
 use egui::Mesh;
 use firn_sim::ski::SkiShape;
 
+pub(super) const SKI_STRIPE: Color32 = Color32::from_rgb(38, 82, 107);
+pub(super) const SUN: Color32 = Color32::from_rgb(255, 247, 200);
+
 // Shared edges inside a mesh stay solid at fractional DPI. Painting each
 // cross-section as a separate antialiased shape leaves a row of seams.
 fn quad(mesh: &mut Mesh, vertices: [Pos2; 4], inks: [Color32; 4]) {
@@ -56,23 +59,42 @@ fn tile(
 
 // Use the actual planform, including the progressive sidecut and tapered tips.
 fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
-    let px = (rect.height() / 1.95).min(rect.width() / 0.40);
+    // A short window with only the starter kit gives each pair a
+    // wide, shallow slot. Run the tips to the right in that space.
+    let sideways = rect.width() > 1.5 * rect.height();
+    let px = if sideways {
+        (rect.width() / 1.95).min(rect.height() / 0.44)
+    } else {
+        (rect.height() / 1.95).min(rect.width() / 0.40)
+    };
+    let at = |x, y| {
+        if sideways {
+            let c = rect.center();
+            c + vec2(c.y - y, x - c.x)
+        } else {
+            pos2(x, y)
+        }
+    };
+    let (fringe, binding) = if sideways {
+        (vec2(0., 0.78), vec2(0.097, 0.067))
+    } else {
+        (vec2(0.78, 0.), vec2(0.067, 0.097))
+    };
     let twin = shape.rise_tip == shape.rise_tail;
     for side in [-1., 1.] {
         let x = rect.center().x + side * px * 0.112;
         let start = rect.center().y + px * shape.length as f32 * 0.5;
         let edge = |i: usize, sign: f32| {
             let s = shape.length * i as f64 / 36.;
-            pos2(
+            at(
                 x + sign * shape.half_width(s + shape.tail()) as f32 * px * 1.25,
                 start - s as f32 * px,
             )
         };
         let mut mesh = Mesh::default();
-        let fringe = vec2(0.78, 0.);
         for i in 0..36 {
             let dye = if (28..31).contains(&i) || (twin && (5..8).contains(&i)) {
-                Color32::from_rgb(38, 82, 107)
+                SKI_STRIPE
             } else {
                 ink
             };
@@ -86,7 +108,7 @@ fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
         let mid = start + shape.tail() as f32 * px;
         for offset in [-0.119, 0.122] {
             p.rect_filled(
-                Rect::from_center_size(pos2(x, mid - offset * px), vec2(0.067 * px, 0.097 * px)),
+                Rect::from_center_size(at(x, mid - offset * px), binding * px),
                 1.,
                 Color32::from_rgb(3, 19, 40),
             );
@@ -143,7 +165,7 @@ fn light(p: &egui::Painter, rect: Rect, time: TimeOfDay) {
             rad * 1.62,
             Color32::from_rgba_unmultiplied(255, 216, 130, 48),
         );
-        p.circle_filled(sun, rad, Color32::from_rgb(255, 247, 200));
+        p.circle_filled(sun, rad, SUN);
     }
     let ridge = [
         (0., 0.64),
@@ -229,7 +251,7 @@ pub(super) fn draw(
     let light_top = poles_top + heading_h + gap + poles_h + 6. * s;
 
     let heading = |y, title: &str, row| {
-        let focus = session.gear_row == row;
+        let focus = session.menus.gear_row == row;
         let center = pos2(left, y + heading_h * 0.5);
         p.text(
             center,
@@ -291,13 +313,14 @@ pub(super) fn draw(
             rect,
             ("ski", i),
             active,
-            session.gear_row == GearRow::Skis,
+            session.menus.gear_row == GearRow::Skis,
             theme,
             s,
         ) {
             cmd = UiCommand::SelectSki(preset);
         }
-        let inset = rect.shrink2(vec2(5., 7.) * s);
+        let padding = if skis_h < 90. * s { 4. } else { 7. };
+        let inset = rect.shrink2(vec2(5., padding) * s);
         let drawing = Rect::from_min_max(inset.min, inset.max - vec2(0., 29. * s));
         ski(
             p,
@@ -405,7 +428,7 @@ pub(super) fn draw(
             rect,
             ("pole", i),
             usize::from(session.settings.look.part(Part::Poles).style) == i,
-            session.gear_row == GearRow::Poles,
+            session.menus.gear_row == GearRow::Poles,
             theme,
             s,
         ) {
@@ -414,6 +437,17 @@ pub(super) fn draw(
         label(rect, style.name, rect.center().y);
     }
 
+    if session.lobby.shared {
+        heading(light_top, "Shared sky", GearRow::Light);
+        p.text(
+            pos2(left, light_top + heading_h + gap),
+            Align2::LEFT_TOP,
+            "Light and weather change for everyone. See Conditions.",
+            FontId::proportional(15. * s),
+            theme.text_muted(),
+        );
+        return cmd;
+    }
     heading(light_top, "Time of day", GearRow::Light);
     let pitch = (width + gap) / TimeOfDay::ALL.len() as f32;
     for (i, time) in TimeOfDay::ALL.into_iter().enumerate() {
@@ -421,27 +455,33 @@ pub(super) fn draw(
             pos2(left + i as f32 * pitch, light_top + heading_h + gap),
             vec2(pitch - gap, time_h),
         );
-        let active = session.settings.time_of_day == time;
+        let active = session.settings.run.time_of_day == time;
         if tile(
             ui,
             rect,
             ("light", i),
             active,
-            session.gear_row == GearRow::Light,
+            session.menus.gear_row == GearRow::Light,
             theme,
             s,
         ) {
             cmd = UiCommand::SelectTimeOfDay(time);
         }
-        let inset = rect.shrink(4. * s);
+        // Leave the sky enough height for the sun to clear the peaks.
+        let (pad, text_h, caption, hour) = if time_h < 74. * s {
+            (3., 28.5, 23.5, 10.5)
+        } else {
+            (4., 36., 30., 13.)
+        };
+        let inset = rect.shrink(pad * s);
         light(
             p,
-            Rect::from_min_max(inset.min, inset.max - vec2(0., 36. * s)),
+            Rect::from_min_max(inset.min, inset.max - vec2(0., text_h * s)),
             time,
         );
-        label(rect, time.label(), rect.bottom() - 30. * s);
+        label(rect, time.label(), rect.bottom() - caption * s);
         p.text(
-            rect.center_bottom() - vec2(0., 13. * s),
+            rect.center_bottom() - vec2(0., hour * s),
             Align2::CENTER_CENTER,
             time.hour_label(),
             FontId::monospace(12. * s),

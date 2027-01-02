@@ -5,7 +5,7 @@ use crate::{
     weights,
 };
 use firn_sim::{
-    math::{TAU, atan2, cos, sin},
+    math::{TAU, atan2, cos, sin, smoothstep},
     snow::{ContactProfile, SnowColumn, SnowPreset, SnowTuning, SurfaceKind},
     terrain::SiteParams,
     weather::{self, WeatherPreset},
@@ -146,6 +146,66 @@ fn schedule(jobs: &mut [Job], preset: &WeatherPreset, tuning: &SnowTuning, worke
     solve(jobs, preset, tuning)
 }
 
+/// A groomer redistributes the new snow on a landing. Smooth only the
+/// depth, leaving the cut of the jump and the underlying grade intact.
+fn grade_landings(side: &Mountainside, relief: &mut [(f32, f32)]) {
+    // Sample every four metres, tapering to the surrounding cover
+    // across the outer part of the lane.
+    const RADIUS: i32 = 4;
+    let mountain = &side.mountain;
+    let m = side.m();
+    for jump in mountain.jumps() {
+        let Some(entry) = mountain.drops[jump.line]
+            .entry
+            .as_ref()
+            .filter(|e| e.groomed)
+        else {
+            continue;
+        };
+        let ((x, z), (dx, dz)) = mountain.lip(jump);
+        let reach = 5. * jump.ramp;
+        let radius = reach + entry.width;
+        let range = |at: f64| {
+            ((at - radius) * 0.25) as usize..=(((at + radius) * 0.25) as usize).min(m - 1)
+        };
+        let mut changes = Vec::new();
+        for j in range(z) {
+            for i in range(x) {
+                let a = i as f64 * 4. - x;
+                let b = j as f64 * 4. - z;
+                let along = a * dx + b * dz;
+                let cross = (a * dz - b * dx).abs();
+                if !(jump.ramp..reach).contains(&along) || cross >= entry.width {
+                    continue;
+                }
+                let share = smoothstep(jump.ramp, 1.5 * jump.ramp, along)
+                    * smoothstep(reach, reach - jump.ramp, along)
+                    * smoothstep(entry.width, 0.55 * entry.width, cross);
+                let mut depth = 0.;
+                let mut total = 0.;
+                for n in -RADIUS..=RADIUS {
+                    let w = (RADIUS + 1 - n.abs()) as f32;
+                    let offset = f64::from(n) * 4.;
+                    for (index, mix) in weights(
+                        i as f64 * 4. + dx * offset,
+                        j as f64 * 4. + dz * offset,
+                        4.,
+                        m,
+                    ) {
+                        depth += relief[index].0 * (mix as f32 * w);
+                    }
+                    total += w;
+                }
+                let k = j * m + i;
+                changes.push((k, (depth / total - relief[k].0) * share as f32));
+            }
+        }
+        for (k, change) in changes {
+            relief[k].0 += change;
+        }
+    }
+}
+
 /// Lays the snow over the ground. Wind and sluffs carry it into the hollows, so
 /// a deep pack hides bumps that a thin one still shows. Built jumps and wind drifts
 /// keep their shape.
@@ -192,6 +252,35 @@ const FILL_DEPTH: f32 = 0.8;
 const FILL_PASSES: usize = 8;
 
 impl World {
+    /// Fills the short catch on the first Big Air landing. The stored ground, the
+    /// weather and the lip stay as they are. Call it once on freshly laid snow.
+    pub(super) fn grade_landing(&mut self) {
+        // Tests also build small hills under this name, which lack the jump.
+        if self.mountain().id != crate::HOME || self.mountain().size != 5376 {
+            return;
+        }
+        // Metres from the start at (3192, 3740) and rise over the entry
+        // profile. Only add fill between the two zeroes at 128 and 154.
+        const FILL: &[(f64, f64)] = &[
+            (120., 0.),
+            (128., 0.),
+            (136., 0.95),
+            (148., 0.8),
+            (154., 0.),
+            (164., 0.),
+        ];
+        let n = self.side.n();
+        for along in (130..154).step_by(2) {
+            let rise = crate::generate::curve(FILL, along as f64, false);
+            for x in (3174..3212).step_by(2) {
+                let weight = smoothstep(20., 8., (x as f64 - 3192.).abs());
+                let k = (3740 + along) / 2 * n + x / 2;
+                let y = &mut self.grid[k].y;
+                *y = (f64::from(*y) + rise * weight) as f32;
+            }
+        }
+    }
+
     pub fn archetype_count(&self) -> usize {
         self.snow.archetypes
     }
@@ -210,17 +299,9 @@ impl World {
         tuning: &SnowTuning,
         workers: usize,
     ) {
-        self.groom_lanes(tuning);
         let mut found = self.find_sites(preset, tuning);
         schedule(&mut found.jobs, &self.local(preset), tuning, workers);
         self.lay(found);
-    }
-
-    /// The lanes of a park are shaped and groomed whatever the weather.
-    fn groom_lanes(&mut self, tuning: &SnowTuning) {
-        if let Some(park) = &mut self.side.park {
-            park.prepare(tuning);
-        }
     }
 
     /// The weather with bearings counted from where this place has its north.
@@ -331,16 +412,22 @@ impl World {
             let open = beds.map(|b| b.1 as f32).fold(1., f32::min);
             relief.push((p.depth as f32 * open, ripple * open))
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.mountain().id == crate::horseshoe::ID {
+            crate::horseshoe::blend_pack(m, &mut relief);
+        }
+        grade_landings(&self.side, &mut relief);
         settle(&mut self.grid, &self.side, &relief);
+        self.lakes.melt(&self.side, &mut self.grid);
         self.snow = snow;
-        self.settle()
+        self.settle();
+        self.grade_landing();
     }
 
     /// Starts an incremental weather bake that yields bit-for-bit identical snow
     /// to [`Self::apply_conditions`], designed to run across frames on single-threaded
     /// targets such as `wasm32` without freezing the browser tab.
-    pub fn begin_conditions(mut self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
-        self.groom_lanes(&tuning);
+    pub fn begin_conditions(self, preset: WeatherPreset, tuning: SnowTuning) -> WeatherBake {
         let sites = self.find_sites(&preset, &tuning);
         let occupied = sites.jobs.iter().filter(|j| j.site.is_some()).count();
         WeatherBake {

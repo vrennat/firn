@@ -48,6 +48,7 @@ struct Flag {
 #[derive(Clone, Copy, Debug)]
 enum FlagKind {
     Kicker,
+    BigAir,
     Cliff,
     Gate,
     LaterGate,
@@ -67,6 +68,8 @@ fn flag(m: &Marker) -> Flag {
         out: glam::DVec2::from(m.out).as_vec2(),
         kind: if m.cliff {
             FlagKind::Cliff
+        } else if m.tall {
+            FlagKind::BigAir
         } else {
             FlagKind::Kicker
         },
@@ -168,7 +171,7 @@ impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let mats = crate::materials::Materials::new(g);
-        let atlas = crate::impostors::atlas(g, &mats.foliage);
+        let atlas = crate::impostors::atlas(g, &mats.foliage, &mats.drift);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
@@ -182,6 +185,25 @@ impl Objects {
             size_of::<crate::branches::Uniform>(),
             BufferUsages::UNIFORM,
         );
+        // The two cabin parties share their actual wardrobe with the slope.
+        // Match their coats, headwear, build and seated height.
+        use crate::character::look::{Part, presets};
+        let riders = crate::net::local::CABIN_PARTIES.map(|party| {
+            party.map(|index| {
+                let look = presets()[index].look;
+                let dye = |part| glam::Vec3::from(look.part(part).dyes[0].linear());
+                let lift = (look.body.step(0) - 7.5) * 0.009;
+                [
+                    dye(Part::Jacket).extend(lift),
+                    dye(Part::Headwear).extend((look.body.step(1) - 7.5) * 0.004),
+                ]
+            })
+        });
+        let seats = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Cabin passengers"),
+            contents: bytemuck::cast_slice(&riders),
+            usage: BufferUsages::UNIFORM,
+        });
         let tex_arr = BindingType::Texture {
             sample_type: TextureSampleType::Float { filterable: true },
             view_dimension: TextureViewDimension::D2Array,
@@ -199,6 +221,7 @@ impl Objects {
                 tex_arr,
                 filt_samp,
                 uniform(),
+                uniform(),
             ],
         );
         let trees = bind(
@@ -213,6 +236,7 @@ impl Objects {
                 BindingResource::TextureView(&mats.foliage_detail),
                 BindingResource::Sampler(&mats.repeat),
                 brush_buf.as_entire_binding(),
+                seats.as_entire_binding(),
             ],
         );
         let dummy = layout(d, &[]);
@@ -316,7 +340,9 @@ impl Objects {
         let world = ride.hill.world();
         self.flags = (
             ride.ground(),
-            world.map_or(Vec::new(), |w| w.markers().iter().map(flag).collect()),
+            world.map_or(Vec::new(), |w| {
+                w.mountain().markers().map(|m| flag(&m)).collect()
+            }),
         );
         for flag in &mut self.flags.1 {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
@@ -326,6 +352,7 @@ impl Objects {
             ground,
             self.flags.1.iter().enumerate().map(|(idx, f)| {
                 let kind = match f.kind {
+                    FlagKind::BigAir => crate::flags::WorldFlagKind::BigAir,
                     FlagKind::Kicker => crate::flags::WorldFlagKind::Kicker,
                     FlagKind::Cliff => crate::flags::WorldFlagKind::Cliff,
                     FlagKind::Gate => crate::flags::WorldFlagKind::Gate,
@@ -340,6 +367,43 @@ impl Objects {
             }),
         );
     }
+    /// Upright piste markers stand directly under their hits. Leaning
+    /// plants can be touched far from their foot.
+    pub fn brush(&mut self, s: &firn_sim::snapshot::Snapshot, world: Option<&firn_world::World>) {
+        use firn_sim::snapshot::SimEvent::*;
+        for event in &s.events {
+            let (at, amp) = match *event {
+                BranchBrush {
+                    position,
+                    intensity,
+                    ..
+                } => (position, intensity),
+                ObstacleHit {
+                    position,
+                    speed,
+                    rock: false,
+                } => {
+                    let mut pole = None;
+                    if let Some(w) = world {
+                        w.things(position.x, position.z, 0.001, &mut |t| {
+                            if t.model == firn_world::scenery::Model::Pole {
+                                pole = Some(t.position);
+                            }
+                        });
+                    }
+                    if let Some(foot) = pole {
+                        self.branches.slap(foot, speed / 4., s);
+                        continue;
+                    }
+                    (position, speed / 4.)
+                }
+                _ => continue,
+            };
+            let foot = world.and_then(|w| w.foot(at)).unwrap_or(at);
+            self.branches.brush(foot, amp, s.time);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -352,14 +416,10 @@ impl Objects {
         rider: DVec3,
         under: crate::branches::ShoulderContacts,
         skier_vel: DVec3,
-        branch_hits: &[(DVec3, f32)],
         canopy: &crate::branches::Canopy,
         air: &Air,
         time: f64,
     ) {
-        for &(foot, intensity) in branch_hits {
-            self.branches.brush(foot, f64::from(intensity), time);
-        }
         let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
@@ -387,7 +447,7 @@ impl Objects {
             let hidden = planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r);
             // Beside the picture it can still throw a shadow into it.
             let map = first_map(sun, c, r);
-            if hidden && (dist > 245. || map == MAPS.len()) {
+            if hidden && (dist > 320. || map == MAPS.len()) {
                 return;
             }
             let near = if tree {
@@ -396,13 +456,10 @@ impl Objects {
             } else {
                 1.
             };
-            // Small rocks sit on the full-resolution height field. Once
-            // the terrain spacing exceeds their diameter, let the cliff
-            // shader take over before their bases detach from the ground.
             let fade = if tree {
                 near * ((850. - dist) / 100.).clamp(0., 1.)
             } else {
-                ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
+                rock_seen(dist, scale)
             } * seen;
             let spans = versions(tree, dist, scale, fade);
             for (k, (low, high)) in spans.into_iter().enumerate() {
@@ -445,7 +502,8 @@ impl Objects {
         let bent = self.branches.uniform(eye);
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
-        self.scenery.update(g, eye, &planes, sun, rider, air, time);
+        self.scenery
+            .update(g, eye, &planes, sun, rider, &self.branches, air, time);
         let (gates, passed) = &self.route;
         self.world_flags.sync_route(gates, *passed);
         self.world_flags
@@ -461,9 +519,11 @@ impl Objects {
         });
         for flag in self.flags.1.iter().copied().chain(route) {
             let p = (flag.foot - eye).as_vec3();
-            let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
+            let far = crate::flags::marker_range(matches!(flag.kind, FlagKind::BigAir));
+            let fade = ((far - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
                 let (mesh_idx, scale, flex_x) = match flag.kind {
+                    FlagKind::BigAir => (PROPS, 3. / 2.3, springy(2.3)),
                     FlagKind::Kicker | FlagKind::Cliff => (PROPS, 1., springy(2.3)),
                     FlagKind::Gate | FlagKind::LaterGate => (PROPS + 1, 3., -1.),
                 };
@@ -546,6 +606,15 @@ const TREES: [[f32; 2]; 3] = [[17., 23.], [41., 51.], [76., 96.]];
 /// The same for a rock of radius 1 m.
 const ROCKS: [[f32; 2]; 3] = [[20., 24.], [45., 53.], [87., 103.]];
 
+/// How much is seen of a rock of `radius`, m. A small one goes before the mesh of the snow
+/// is coarser than it is wide and no longer meets its foot. A large one sits well on the
+/// coarse snow too and would be seen to appear: it reaches twice as far and comes slowly.
+fn rock_seen(dist: f32, radius: f32) -> f32 {
+    let large = ((radius - 1.4) / 0.3).clamp(0., 1.);
+    let far = radius.mul_add(90., 84.).min(245.) + 245. * large;
+    ((far - dist) / (52. + 100. * large)).clamp(0., 1.)
+}
+
 /// From where to where each of the four versions covers what is drawn of a tree or a rock
 /// `size` large that is seen by `fade`. Two that change over share it between them.
 fn versions(tree: bool, dist: f32, size: f32, fade: f32) -> [(f32, f32); 4] {
@@ -576,13 +645,34 @@ pub fn clear_of(p: glam::Vec3, arm: glam::Vec3, room: f32, soft: f32) -> f32 {
     let (p, arm) = (p.xz(), arm.xz());
     let along = p.dot(arm) / arm.length_squared().max(0.01);
     let gap = p.distance(arm * along.clamp(0., 1.));
-    let ahead = ((along - 0.8) / 0.15).clamp(0., 1.);
+    // The chase arm pulls in near a trunk. The last 15% of a short
+    // arm can pass in one frame. Use the room behind the skier, up to
+    // 1.5 metres, and finish before the low branches fill the view.
+    let length = arm.length().max(0.1);
+    let behind = (1. - along) * length;
+    let ahead = (1. - behind / (0.8 * length).min(1.5)).clamp(0., 1.);
     ((gap - room) / soft).clamp(ahead, 1.)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_large_rocks_reach_far_and_they_come_slowly() {
+        assert_eq!(rock_seen(210., 1.4), 0.);
+        for radius in [1.7, 2.5] {
+            assert_eq!(rock_seen(300., radius), 1.);
+            assert!(rock_seen(400., radius) > 0.);
+            assert_eq!(rock_seen(491., radius), 0.);
+        }
+        for dist in [150., 250., 350., 450.] {
+            for i in 0..18 {
+                let radius = 0.75 + 0.1 * i as f32;
+                assert!(rock_seen(dist, radius) <= rock_seen(dist, radius + 0.1));
+            }
+        }
+    }
 
     #[test]
     fn rock_detail_tracks_angular_size_without_changing_coverage() {
@@ -594,6 +684,36 @@ mod tests {
             assert_eq!(one.iter().filter(|(lo, hi)| hi > lo).count(), 2);
             assert_eq!(one[3].1, 0.75);
         }
+    }
+
+    #[test]
+    fn a_shortening_chase_arm_fades_a_pine_over_several_frames() {
+        // Six successive horizontal offsets from the camera in Chase.
+        let mut last = 1.;
+        for (x, z, dx, dz) in [
+            (-0.01, 2.18, 0.66, 1.64),
+            (-0.12, 1.72, 0.59, 1.45),
+            (-0.22, 1.31, 0.55, 1.32),
+            (-0.31, 0.93, 0.51, 1.21),
+            (-0.39, 0.58, 0.49, 1.13),
+            (-0.47, 0.24, 0.47, 1.07),
+        ] {
+            let p = glam::Vec3::new(x, 0., z);
+            let arm = glam::Vec3::new(dx, 0., dz);
+            let seen = clear_of(p, arm, 2., 0.68);
+            assert!(seen <= last && last - seen < 0.35);
+            last = seen;
+        }
+        assert_eq!(last, 0.);
+    }
+
+    #[test]
+    fn low_needles_clear_the_view_before_the_camera_passes_the_trunk() {
+        let arm = glam::Vec3::new(0., -1.2, 2.8);
+        let seen = |z| clear_of(glam::Vec3::new(1.4, -3.5, z), arm, 3., 0.68);
+        assert_eq!(seen(2.8), 1.);
+        assert!((seen(2.05) - 0.5).abs() < 0.001);
+        assert_eq!(seen(1.25), 0.);
     }
 
     #[test]
@@ -610,7 +730,7 @@ mod tests {
 
     #[test]
     fn a_pair_of_flags_stands_clear_of_every_lip() {
-        let m = &firn_world::mountains()[0];
+        let m = firn_world::home();
         let flags: Vec<_> = m.markers().map(|m| flag(&m)).collect();
         assert_eq!(flags.len(), 2 * m.jumps().len());
         for (jump, pair) in m.jumps().iter().zip(flags.as_chunks::<2>().0) {

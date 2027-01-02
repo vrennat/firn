@@ -1,4 +1,5 @@
 //! The route index, live readout and map key.
+pub(super) mod grade;
 mod routes;
 
 use super::*;
@@ -78,7 +79,7 @@ impl Legend<'_> {
             s,
             ..
         } = *self;
-        let u = g.settings.units;
+        let u = g.settings.ui.units;
         let map = &g.map;
         let v = map.terrain(map.cursor);
         let ground = g.ride.hill.surface(v.x, v.y);
@@ -228,7 +229,7 @@ impl Legend<'_> {
             let f = i as f32 / (steps - 1) as f32;
             let sample = TrailPoint {
                 pos: DVec3::ZERO,
-                speed: 25. * f,
+                speed: g.trail.top_speed() * f,
                 load: 1800. * f,
                 slip: 8. * f,
                 segment: 0,
@@ -241,7 +242,7 @@ impl Legend<'_> {
             );
         }
         if g.overlay != LineOverlay::Plain {
-            let (lo, hi) = g.overlay.range_labels(u);
+            let (lo, hi) = g.overlay.range_labels(u, g.trail.top_speed());
             self.text(strip + vec2(0., 23.) * s, lo, 14., t.text_muted());
             p.text(
                 r.right_bottom() - vec2(0., 11.) * s,
@@ -296,16 +297,11 @@ impl Legend<'_> {
             );
         }
         let place = g.mapped_place();
-        if !place.lifts.is_empty() {
-            let colour = if place.lifts.iter().any(|l| l.gondola) {
-                ink::LIFT
-            } else {
-                Color32::from_gray(110)
-            };
+        if place.lift_key {
             let mid = symbol("Lift");
             let cable = [mid - vec2(9., 0.) * s, mid + vec2(9., 0.) * s];
             p.line_segment(cable, Stroke::new(4. * s, Color32::WHITE));
-            p.line_segment(cable, Stroke::new(2. * s, colour));
+            p.line_segment(cable, Stroke::new(2. * s, ink::LIFT));
             p.line_segment(
                 [mid - vec2(0., 4.) * s, mid + vec2(0., 4.) * s],
                 Stroke::new(2. * s, t.text_muted()),
@@ -341,6 +337,7 @@ impl Legend<'_> {
             return self.control(area, PromptGlyph::Gondola, "Board lift");
         }
         if let Some(world) = g.ride.hill.world()
+            && !world.ropes().is_empty()
             && let Some(station) = world
                 .mountain()
                 .stations

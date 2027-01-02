@@ -4,6 +4,7 @@
 //! corners where the surface bends.
 
 use glam::Vec3;
+use std::collections::BTreeMap;
 
 const NONE: u32 = u32::MAX;
 /// Cells of a block that is skipped as a whole when it is far from the surface.
@@ -339,6 +340,54 @@ impl Skin {
             self.p[i] = p;
         }
         self.pack();
+    }
+
+    /// Puts an edge wherever `along` is 0, so that what bends there, as the
+    /// distance to a line does, stays true inside of every triangle.
+    pub fn crease(&mut self, along: &impl Fn(Vec3) -> f32) {
+        // A corner this close counts as on the line, or slivers would come of it.
+        const ON: f32 = 0.002;
+        let mut side: Vec<f32> = (self.p.iter())
+            .map(|&p| along(p))
+            .map(|d| if d.abs() < ON { 0. } else { d })
+            .collect();
+        let mut between = BTreeMap::new();
+        for t in std::mem::take(&mut self.tris) {
+            // Each triangle as a loop of corners, with new ones where it crosses.
+            let mut halves = [vec![], vec![]];
+            for k in 0..3 {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                let (a, b) = (side[i as usize], side[j as usize]);
+                if a >= 0. {
+                    halves[0].push(i);
+                }
+                if a <= 0. {
+                    halves[1].push(i);
+                }
+                if a * b < 0. {
+                    let mid = *between.entry((i.min(j), i.max(j))).or_insert_with(|| {
+                        let part = a / (a - b);
+                        let [i, j] = [i, j].map(|i| i as usize);
+                        self.p.push(self.p[i].lerp(self.p[j], part));
+                        self.n
+                            .push(self.n[i].lerp(self.n[j], part).normalize_or(self.n[i]));
+                        side.push(0.);
+                        self.p.len() as u32 - 1
+                    });
+                    halves[0].push(mid);
+                    halves[1].push(mid);
+                }
+            }
+            if t.iter().all(|&i| side[i as usize] == 0.) {
+                self.tris.push(t);
+                continue;
+            }
+            for half in halves {
+                for k in 2..half.len() {
+                    self.tris.push([half[0], half[k - 1], half[k]]);
+                }
+            }
+        }
     }
 
     /// Forgets corners that no triangle uses. Gives the old places of the rest.

@@ -19,6 +19,10 @@ type Span = [DVec3; 2];
 const SKI_RADIUS: f64 = 0.06;
 pub(super) const STOP_RADIUS: f64 = SKI_RADIUS + 0.011;
 const MAX_TURN: f64 = 0.86;
+/// Hardest the slide may speed up or turn while getting up, m/s².
+const MAX_SHOVE: f64 = 135.;
+/// How far a ski may turn away from the bark by itself in one frame.
+const MAX_YIELD: f64 = 0.015;
 
 pub(super) fn span(boot: RigidTransform, shape: &SkiShape) -> Span {
     [shape.tail(), shape.tip()].map(|z| boot.point(DVec3::Z * z - ANKLE))
@@ -438,9 +442,7 @@ impl Trunk {
         }
         state.impact += (recoil - state.impact).clamp_length_max(dt * 5.);
         if let Some(out) = stop.try_normalize() {
-            // The first impact already has the recoil of the entire body.
-            let speed = if old[2].is_none() { 2.5 } else { 4. };
-            state.pressure.pos += stop.clamp_length_max(speed * dt);
+            state.pressure.pos += stop.clamp_length_max(2.5 * dt);
             state.pressure.vel -= out * state.pressure.vel.dot(out).min(0.);
         }
         let shift = push + state.pressure.pos;
@@ -448,6 +450,40 @@ impl Trunk {
             state.impact = contacts.edge(shift, state.impact, true);
         }
         shift + state.impact
+    }
+
+    /// The body may not get out of the way in time. Turn a ski the last
+    /// of the way at the boot instead, which does not move the hips.
+    pub(super) fn yield_skis(
+        &self,
+        s: &Snapshot,
+        world: &mut [RigidTransform; BONE_COUNT],
+        shape: &SkiShape,
+        push: DVec3,
+    ) {
+        if s.mode != SkierMode::Crashed || s.rise <= 0. {
+            return;
+        }
+        for (bone, ski) in BOOTS.into_iter().zip(&s.skis) {
+            if !ski.attached {
+                continue;
+            }
+            let boot = &mut world[bone.idx()];
+            for tree in self.nearby().into_iter().flatten() {
+                let base = (boot.p + push - tree.position).with_y(0.) - boot.q * ANKLE;
+                let delta = super::closest(shape, base, boot.q * DVec3::Z);
+                // The shovel is a little wider than the ski it stands for.
+                let need = tree.radius + STOP_RADIUS + 0.004 - delta.length();
+                if need > 0. {
+                    let lever = (delta - base)
+                        .cross(delta.normalize_or_zero())
+                        .dot(self.snow.up);
+                    let yaw = need * lever / (lever * lever + 0.005);
+                    let yaw = yaw.clamp(-MAX_YIELD, MAX_YIELD);
+                    boot.q = DQuat::from_axis_angle(self.snow.up, yaw) * boot.q;
+                }
+            }
+        }
     }
 
     /// A tail can turn away from the bark while the body is still
@@ -504,6 +540,15 @@ impl Trunk {
         };
         let lag = contacts.edge(push, lag, false);
         let lag = contacts.legs(push, lag);
+        let lag = contacts.torso(push, lag, 0.04);
+        // A ski that swings past the middle of a trunk turns this push
+        // round in a single frame. Bring the body along at a pace it could
+        // really move, even if the ski brushes the bark on the way. Only
+        // the head and back stay out whatever it takes.
+        let coasting = self.clearance.velocity * dt;
+        let step = push + lag - previous - coasting;
+        let lag = previous + coasting + step.clamp_length_max(MAX_SHOVE * dt * dt) - push;
+        let lag = contacts.torso(push, lag, 0.005);
         self.clearance.velocity = (push + lag - previous) / dt;
         push + lag
     }

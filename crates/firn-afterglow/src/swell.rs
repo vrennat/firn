@@ -2,13 +2,17 @@
 //! and the solver's own impact estimate. Once the bank sets, leave it there
 //! for the landing, carve away, and every subsequent replay of that instant.
 use super::{LEAD, Slope, chart::Chart};
-use firn_sim::{
-    sim::Sim,
-    snapshot::SkierMode,
-    terrain::{SurfacePoint, Terrain},
-};
+use firn_sim::{sim::Sim, snapshot::SkierMode, terrain::SurfacePoint};
 use glam::{DVec2, Vec3Swizzles, Vec4};
-use std::sync::RwLock;
+use std::{ops::RangeInclusive, sync::RwLock};
+
+/// How much earlier or later than expected a landing on a strong beat may
+/// come. A deeper hollow would be too steep, so a longer wait falls short.
+const STRONG: RangeInclusive<f64> = -0.3..=0.2;
+/// The same either way for any beat. Beyond it lies a break in the song.
+const REACH: f64 = 0.28;
+/// The bank needs this long to move and settle.
+const NOTICE: f64 = 0.44;
 
 #[derive(Clone, Copy, Debug)]
 struct Wave {
@@ -44,24 +48,33 @@ impl Water {
 
 pub struct Swell {
     beats: Vec<f64>,
+    strong: Vec<f64>,
     water: RwLock<Water>,
 }
 
 impl Swell {
     pub fn new(chart: &Chart) -> Self {
+        let strong: Vec<_> = chart.accents.iter().map(|a| a.at + LEAD).collect();
         let beats = if chart.beats.is_empty() {
-            chart.accents.iter().map(|a| a.at + LEAD).collect()
+            strong.clone()
         } else {
             chart.beats.iter().map(|t| t + LEAD).collect()
         };
         Self {
             beats,
+            strong,
             water: RwLock::default(),
         }
     }
 
     pub fn seek(&self, time: f64) {
         self.water.write().unwrap().seek(time);
+    }
+
+    /// Seconds from the nearest beat and from the nearest strong one.
+    /// Positive when `time` is late.
+    pub fn off(&self, time: f64) -> [Option<f64>; 2] {
+        [&self.beats, &self.strong].map(|list| nearest(list, time).map(|beat| time - beat))
     }
 
     pub fn current(&self) -> Vec4 {
@@ -97,16 +110,18 @@ impl Swell {
             return None;
         }
         let contact = s.time + left;
-        let i = self.beats.partition_point(|t| *t < contact);
-        let beat = self.beats[i.saturating_sub(1)..(i + 1).min(self.beats.len())]
-            .iter()
-            .copied()
-            .min_by(|a, b| (a - contact).abs().total_cmp(&(b - contact).abs()))?;
+        // Snow that rises early takes away the time to finish a turn.
+        let open = |beat: &f64| beat - s.time >= NOTICE && !(*beat < contact && s.trick.on);
+        let strong = nearest(&self.strong, contact)
+            .filter(|beat| STRONG.contains(&(beat - contact)))
+            .filter(open);
+        let any = || {
+            nearest(&self.beats, contact)
+                .filter(|beat| (beat - contact).abs() <= REACH)
+                .filter(open)
+        };
+        let beat = strong.or_else(any)?;
         let dt = beat - contact;
-        // Don't chase a distant hit across a break or a quiet passage.
-        if dt.abs() > 0.28 || beat - s.time < 0.44 {
-            return None;
-        }
         let here = s.com.xz();
         if old.w > 0.
             && (here - DVec2::new(old.x as f64, old.y as f64)).length_squared() * (old.w as f64)
@@ -125,10 +140,10 @@ impl Swell {
         }
         let radius = (1.8 * ground_speed).clamp(30., 85.);
         // A steel box and its takeoff are solid. Leave their foundations alone.
-        if hill.rails().iter().any(|rail| {
+        if hill.boxes().iter().any(|rail| {
             p.y + 1.54 * radius >= rail.lip().top.z - 24.
                 && p.y - radius <= rail.at(rail.length()).p.z + 5.
-                && (p.x - hill.arc.x(p.y)).abs() < radius + 12.
+                && crate::slope::off(p.x, hill.arc.x(p.y)).abs() < radius + 12.
         }) {
             return None;
         }
@@ -154,6 +169,14 @@ impl Swell {
             ),
         })
     }
+}
+
+fn nearest(list: &[f64], time: f64) -> Option<f64> {
+    let i = list.partition_point(|t| *t < time);
+    list[i.saturating_sub(1)..(i + 1).min(list.len())]
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - time).abs().total_cmp(&(b - time).abs()))
 }
 
 // Compact support, flat at the centre, with matching value, slope and

@@ -11,7 +11,7 @@ use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, pack};
 use crate::character::look::{Look, Part};
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const SLIM_STYLE: u8 = 2;
@@ -193,6 +193,9 @@ pub struct Trousers {
     cut: &'static Cut,
     seat: Tube,
     leg: [Tube; 2],
+    /// Half of the gap between the legs below the fork, m. Heavy thighs run side by side
+    /// for longer, and the net would stitch them together across a narrow one.
+    gap: f32,
     /// The fleece under a bib that goes on over it.
     bib: Option<Coat>,
     /// The lower leg has a separate band of tougher cloth.
@@ -212,6 +215,7 @@ impl Trousers {
             cut,
             seat: seat(w.form, cut),
             leg: [0, 1].map(|side| leg(w.form, side, cut)),
+            gap: 0.0045 + 0.020 * (w.form.girth - 1.).max(0.),
             bib: None,
             scuff: w.style(Part::Trousers) != SLIM_STYLE,
             far: w.detail == Detail::Far,
@@ -256,8 +260,8 @@ impl Trousers {
         }
         // Below the fork the legs touch, but each is its own: the gap opens from below.
         // Far from the seat, which it would cut in two at the waist.
-        let shut = step(0.730, 0.775, p.y) * 0.0345 + step(0.79, 0.90, p.y) * 0.2;
-        let apart = 0.0045 - shut - p.x.abs();
+        let shut = step(0.730, 0.775, p.y) * (0.0300 + self.gap) + step(0.79, 0.90, p.y) * 0.2;
+        let apart = self.gap - shut - p.x.abs();
         -blend(-d, -apart, 0.022)
     }
 
@@ -322,7 +326,14 @@ impl Trousers {
             } else {
                 40. * bound
             };
-            mix(1. + under + keep, mix(0.15, 0.9, crease), hidden)
+            // The flat front of the trouser wraps around the kneecap
+            // in a tuck. Keep enough rows through the bend to follow it.
+            let front = step(0., 0.045, p.z);
+            let kneecap = match detail {
+                Detail::Close | Detail::Near => 32. * front * bump((p.y - 0.59) / 0.125),
+                Detail::Middle | Detail::Far => 0.,
+            };
+            mix(1. + under + keep + kneecap, mix(0.15, 0.9, crease), hidden)
         });
         skin.rest(&away);
         skin.soften_by(&away, 0.5, 0.014);
@@ -756,18 +767,19 @@ fn bib(w: &Wearer) -> Piece {
     let front = |x: f32, y: f32| settle(&away, Vec3::new(x, y, 0.16), 0.12).0;
     if w.detail.small() {
         // A zip down the front, and a pocket under a flap beside it.
+        // The last stop turns into the cloth. Carry it past the bound edge.
         let zip: Vec<Vec3> = (0..26)
-            .map(|i| front(0.002, 0.905 + 0.0172 * i as f32))
+            .map(|i| front(0., 0.905 + 0.0185 * i as f32))
             .collect();
         upper.band(
             &away,
             &zip,
-            |_| 0.0065,
+            |_| 0.0075,
             0.0040,
             false,
-            |p, n, _| {
+            |p, n, at| {
                 let mut c = corner(p, n);
-                c.second = 0.2;
+                (c.cloth, c.second, c.seam) = (at, 0.2, at.x);
                 c
             },
         );
@@ -805,18 +817,38 @@ fn bib(w: &Wearer) -> Piece {
                 ],
                 if w.detail.small() { 24 } else { 10 },
             );
+            const HALF: f32 = 0.0155;
             upper.band(
                 &under,
                 &brace,
-                |_| 0.0155,
+                |_| HALF,
                 0.0060,
                 false,
                 |p, n, at| {
                     let mut c = Corner::new(p, n, Slot::Trousers, coat::hold(form, p));
                     (c.cloth, c.second, c.trim) = (at, 0.2, 0.2);
+                    if w.detail.small() {
+                        c.seam = HALF + s * at.x;
+                    }
                     c
                 },
             );
+            if w.detail.small() {
+                // A slide on the front of each brace, just above the bib.
+                let (p, n) = settle(&under, brace[3], 0.08);
+                upper.brick(
+                    p + n * 0.008,
+                    Quat::from_rotation_arc(Vec3::Z, n),
+                    Vec3::new(0.020, 0.011, 0.005),
+                    0.002,
+                    |q, m| {
+                        let mut c = Corner::new(q, m, Slot::Trousers, coat::hold(form, q));
+                        c.second = 0.2;
+                        c.trim = q.y - p.y;
+                        c
+                    },
+                );
+            }
         }
     }
     out.add(upper.sized(form));

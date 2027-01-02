@@ -57,7 +57,7 @@ fn look(world: &World, path: &[(f64, f64)], at: usize) -> Stop {
 }
 
 fn main() {
-    let mountain = place::place();
+    let mountain = place::home();
     let mut world = World::build(mountain).expect("mountain");
     world.apply_conditions(&presets()[0], &SnowTuning::default());
     println!(

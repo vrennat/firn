@@ -1,7 +1,7 @@
 //! Falls, one by one and always the same, to look at.
 //!
 //! `RUNS=a.csv,b.csv firn-app --capture falls --out DIR` skis logged runs again and
-//! writes down how each fall in them began, one file for each. Set NOW to use today’s gains, as for `jolts`.
+//! writes down how each fall in them began, one file for each. Set NOW to use the stock gains, as for `jolts`.
 //!
 //! `FALL=DIR/a.ron,DIR/b.ron firn-app --capture fall --out DIR` lets the skier fall
 //! again from there and puts the pictures of a fall on one sheet:
@@ -19,7 +19,6 @@ use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
 use crate::{
     camera::{Mode, View},
     game::WeatherKey,
-    ride::place_of,
     runlog::Run,
 };
 use firn_sim::{
@@ -76,9 +75,9 @@ impl Fall {
             ride.reset_sim(Spawn { x: at.x, ..spawn }, setup, skier, snow);
             return Ok(ride);
         };
-        let place = place_of(&self.place, true);
-        let place = crate::runlog::recorded_place(place).ok_or("unknown place")?;
-        let world = key.recorded_world(&place)?;
+        let place = firn_world::mountain(&self.place)
+            .ok_or_else(|| format!("this fall was on {}, which is not in this game", self.place))?;
+        let world = key.recorded_world(place)?;
         Ok(Ride::real_mountain(world, spawn, setup, skier, snow))
     }
 }
@@ -118,7 +117,7 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
                     let time = s.time;
                     let sim = ride.sim().ok_or("no simulation")?;
                     let fall = Fall {
-                        place: h.recording_place().into(),
+                        place: h.place.clone(),
                         weather: h.mountain()?.map(|(_, key)| key.clone()),
                         setup: h.setup,
                         skier: skier.clone(),

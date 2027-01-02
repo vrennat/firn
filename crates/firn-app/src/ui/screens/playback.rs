@@ -1,4 +1,4 @@
-//! The replay transport. What is on screen and Save clip come first, then the
+//! The replay transport. What is on screen and Save run come first, then the
 //! whole run on one line, then the shortcuts.
 use super::*;
 use crate::{
@@ -69,14 +69,17 @@ pub(super) fn draw_replay(
                 .iter()
                 .any(|e| matches!(e, egui::Event::PointerMoved(_)))
     }) {
-        session.playback.wake();
+        session.replay.playback.wake();
     }
     let at = Layout::new(ctx.content_rect(), scale);
     #[cfg(not(target_arch = "wasm32"))]
-    if session.playback.exporting() {
+    if session.replay.playback.exporting() {
         return clip::draw_export(ctx, theme, session, device, &at);
     }
-    let opacity = session.playback.opacity(session.settings.reduced_motion);
+    let opacity = session
+        .replay
+        .playback
+        .opacity(session.settings.ui.reduced_motion);
     let (command, seeking) = if opacity > 0. {
         draw_transport(ctx, theme, session, device, &at, opacity)
     } else {
@@ -100,7 +103,7 @@ fn draw_transport(
     at: &Layout,
     opacity: f32,
 ) -> (UiCommand, bool) {
-    let Some(player) = &session.replay_player else {
+    let Some(player) = &session.replay.player else {
         return (UiCommand::None, false);
     };
     let s = at.s;
@@ -120,7 +123,11 @@ fn draw_transport(
         ),
         (PromptGlyph::PrevShot, "Previous", UiCommand::ReplayPrevShot),
         (PromptGlyph::NextShot, "Next", UiCommand::ReplayNextShot),
-        (PromptGlyph::ReplayView, "View", UiCommand::ReplayNextView),
+        (
+            PromptGlyph::ReplayView,
+            session.replay_view_action(),
+            UiCommand::ReplayNextView,
+        ),
         (
             PromptGlyph::FreeOrbit,
             if orbit { "Follow" } else { "Free orbit" },
@@ -129,10 +136,22 @@ fn draw_transport(
     ];
     if !orbit {
         actions.push((PromptGlyph::Scrub, "Scrub", UiCommand::None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::game::playback::Trim;
+            let (glyph, label) = match session.replay.playback.trim {
+                Trim::Off => (PromptGlyph::PrevOutfit, "Start trim"),
+                Trim::From(_) => (PromptGlyph::NextOutfit, "End trim"),
+                Trim::Selected { .. } => (PromptGlyph::PrevOutfit, "Clear trim"),
+            };
+            actions.push((glyph, label, UiCommand::ReplayTrim));
+        }
     }
     if paused {
         actions.push((PromptGlyph::ReplayStep, "Frame", UiCommand::None));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    actions.push((PromptGlyph::Feedback, "Note", UiCommand::ReplayNote));
     actions.push((
         PromptGlyph::PhotoMode,
         "Photo",
@@ -145,13 +164,13 @@ fn draw_transport(
     if orbit {
         // The centered volume banner would cover Zoom and Center at 800 px.
         let top = if session.status_banner.is_some() {
-            56. * UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size)
+            56. * UiTheme::scale_for(ctx.content_rect(), session.settings.ui.ui_size)
         } else {
             10. * s
         };
         command = orbit_tools(ctx, theme, device, pad, s, opacity, top);
     }
-    let row = ActionRow::new(ctx, theme, device, pad, &actions, s);
+    let row = ActionRow::new(ctx, theme, device, pad, &actions, s).compact();
     egui::Area::new(egui::Id::unique("replay_transport"))
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -165,12 +184,11 @@ fn draw_transport(
             let right = at.header.right();
             #[cfg(not(target_arch = "wasm32"))]
             let right = {
-                let (left, highlight, full) =
-                    clip::save_buttons(ui, theme, at, device, pad, session.full_replay_duration());
+                let (left, highlight, full) = clip::save_buttons(ui, theme, at, device, session);
                 if full {
                     command = UiCommand::ReplaySaveFullReplay;
                 } else if highlight {
-                    command = UiCommand::ReplaySaveClip;
+                    command = session.highlight_command();
                 }
                 left
             };
@@ -201,8 +219,7 @@ fn draw_transport(
                 title,
                 theme.text_primary(),
             );
-            let moments = &session.playback.moments;
-            let (seek, seeking) = timeline(ui, theme, at, moments, (start, duration, now));
+            let (seek, seeking) = timeline(ui, theme, at, session, (start, duration, now));
             let action = row.draw(ui, at.actions);
             for next in [action, seek] {
                 if command == UiCommand::None {
@@ -258,11 +275,12 @@ fn status(
 ) -> egui::text::LayoutJob {
     let shot = if player.is_free_orbit() {
         "Free orbit"
-    } else if let Some(camera) = &session.replay_camera {
+    } else if let Some(camera) = &session.replay.camera {
         camera.mode.label()
     } else {
         session
-            .last_replay_frame
+            .replay
+            .frame
             .as_ref()
             .map_or("Director", |f| shot_kind_name(f.shot_kind))
     };
@@ -280,7 +298,9 @@ fn status(
     };
     let ink = |color| egui::TextFormat::simple(FontId::proportional(15. * s), color);
     let mut job = egui::text::LayoutJob::default();
-    let caption = session.playback.caption(player.replay_time());
+    let caption = session.replay.playback.caption(player.replay_time());
+    #[cfg(not(target_arch = "wasm32"))]
+    let (caption, shot) = session.friend_status().unwrap_or((caption, shot));
     job.append(caption, 0., ink(theme.text_primary()));
     job.append("   /   ", 0., ink(theme.text_muted()));
     job.append(shot, 0., ink(theme.text_primary()));
@@ -330,9 +350,13 @@ fn timeline(
     ui: &Ui,
     theme: &UiTheme,
     at: &Layout,
-    moments: &[Moment],
+    session: &GameSession,
     (start, duration, now): (f64, f64, f64),
 ) -> (UiCommand, bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let moments = session.timeline_moments();
+    #[cfg(target_arch = "wasm32")]
+    let moments = &session.replay.playback.moments;
     let (s, track) = (at.s, at.track);
     if track.width() < 1. || duration <= 0. {
         return (UiCommand::None, false);
@@ -395,6 +419,23 @@ fn timeline(
                     theme.accent_alert(),
                     Stroke::NONE,
                 ));
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::game::playback::Trim;
+        let (from, to) = match session.replay.playback.trim {
+            Trim::Off => (None, None),
+            Trim::From(t) => (Some(t), None),
+            Trim::Selected { start, end } => (Some(start), Some(end)),
+        };
+        if let Some(first) = from {
+            let (a, b) = (x(first), x(to.unwrap_or(now)));
+            let ink = theme.text_primary();
+            rail(a.min(b), a.max(b), 3., ink);
+            for mark in [from, to].into_iter().flatten() {
+                rail(x(mark) - 1.8 * s, x(mark) + 1.8 * s, 6., ink);
             }
         }
     }

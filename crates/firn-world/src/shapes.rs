@@ -91,8 +91,7 @@ impl Snowscape<'_> {
     }
 }
 
-/// How much wider than the far bank of a creek the near one is. A footbridge
-/// stands on both, so they are alike there.
+/// How much wider the bank of a creek toward the line is than the far one.
 const RAMP: f64 = 2.6;
 
 pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
@@ -167,24 +166,17 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
             }
             Shape::Creek(line, from, to, side, width, depth) => {
                 let mut near = std::collections::BTreeMap::new();
-                let bridges = (scenery.places.iter())
-                    .filter(|p| p.what == Model::Footbridge)
-                    .map(|p| p.at.find(mountain).0);
-                let bridges: Vec<_> = bridges.collect();
                 for at in (from..to).step_by(2) {
                     let along = at as f64;
                     let bend = 0.55 * width * (sin(along / 23.) + 0.6 * sin(along / 9.7 + side));
                     let (p, down) = beside(mountain, line, at, side + bend);
                     let home = DVec2::new(-down.y, down.x) * side.signum();
-                    let bridge = bridges.iter().map(|b| b.distance(p));
-                    let bridge = bridge.fold(f64::MAX, f64::min);
-                    let ramp = lerp(1., RAMP, smoothstep(9., 26., bridge));
                     let end = smoothstep(from as f64, from as f64 + 40., along)
                         * smoothstep(to as f64, to as f64 - 40., along);
-                    land.each(p, ramp * width, |_, k, q| {
+                    land.each(p, RAMP * width, |_, k, q| {
                         // An undercut bank over a flat bed. The one toward the line
                         // is a ramp, so that whoever drops in can ski out again.
-                        let over = (q - p).dot(home).max(0.) * (1. - 1. / ramp);
+                        let over = (q - p).dot(home).max(0.) * (1. - 1. / RAMP);
                         let t = (q - home * over).distance_squared(p) / (width * width);
                         let cut = depth * end * smoothstep(0., 0.62, 1. - t);
                         let best = near.entry(k).or_insert(0_f64);
@@ -202,10 +194,51 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
         let radius = p.what.pad()? * p.size;
         Some((p.at.find(mountain).0, radius))
     });
-    let ends = scenery.lifts.iter().flat_map(|l| [l.from, l.to]);
-    let stations = ends.map(|at| (at.into(), Model::Station.pad().unwrap_or(0.)));
-    for (at, radius) in houses.chain(stations) {
+    for (at, radius) in houses {
         level(&lines, at, radius, land);
+    }
+    let radius = Model::Station.pad().unwrap();
+    for lift in &scenery.lifts {
+        let along = (DVec2::from(lift.to) - DVec2::from(lift.from)).normalize_or(DVec2::Y);
+        for (point, terminal) in [(lift.from, lift.from_station), (lift.to, lift.to_station)] {
+            let at = point.into();
+            if terminal.model() != Model::Station {
+                level(&lines, at, radius, land);
+                continue;
+            }
+            // Blend the approach over 18 m. Keep two fifths of the hillside
+            // grade through the ski lane so an uphill approach cannot hit a
+            // sharp lip. Flatten more of the bank under the cabin floors.
+            let floor = land.ground(at);
+            // A gentle approach can end right against a cliff. Carry its
+            // grade through the drive, then blend back into the cliff on
+            // the short side. Keep this strip clear of marked runs.
+            let rise = floor - land.ground(at - along * 12.);
+            let bank = land.ground(at + along * 12.) - floor;
+            let cliff = point == lift.to && rise.abs() < 3. && bank.abs() > 10.;
+            let reach = if cliff { 29. } else { radius * 4. };
+            land.each(at, reach, |land, k, p| {
+                let side = along.perp_dot(p - at).abs();
+                let cut = 1. - 0.4 * smoothstep(6., 0., side);
+                let free = open(&lines, p);
+                let t = smoothstep(4., 0., p.distance(at) / radius) * cut * free;
+                let mut y = lerp(f64::from(land.h[k]), floor, t);
+                if cliff {
+                    let z = along.dot(p - at);
+                    // Ease a climb well before the drive. Where the
+                    // ground falls away, extending that same bench
+                    // uphill would put a second lip at its entrance.
+                    let entry = if bank > 0. {
+                        smoothstep(27., 19., -z)
+                    } else {
+                        smoothstep(14., 8., -z)
+                    };
+                    let lane = entry * smoothstep(16., 6., z) * smoothstep(10., 4., side);
+                    y = lerp(y, floor + rise / 12. * z, lane * free);
+                }
+                land.h[k] = y as f32;
+            });
+        }
     }
 }
 

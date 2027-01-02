@@ -39,8 +39,13 @@ impl Hold {
         Self::strongest(pull)
     }
 
+    /// The same for places in the mesh by their number, as those of the hair.
+    pub fn places(pull: impl Iterator<Item = (usize, f32)>) -> Self {
+        Self::strongest(pull.map(|(b, s)| (b as u8, s)))
+    }
+
     fn strongest(pull: impl Iterator<Item = (u8, f32)>) -> Self {
-        let mut all = [(0u8, 0f32); 12];
+        let mut all = [(0u8, 0f32); 16];
         let mut n = 0;
         for (bone, share) in pull.filter(|p| p.1 > 1e-4) {
             if let Some(same) = all[..n].iter_mut().find(|a| a.0 == bone) {
@@ -147,10 +152,8 @@ pub(crate) fn face_defaults(look: &Look) -> (f32, f32, f32) {
 impl Form {
     /// With the first face.
     pub fn new(body: Body) -> Self {
-        let plain = Body {
-            height: Body::default().height,
-            ..body
-        };
+        let mut plain = body;
+        plain.set_place(0, Body::default().places()[0]);
         let bones = Skeleton::fitted([-0.88, 0.88], plain);
         let at = |pair: [Bone; 2]| pair.map(|b| bones.bind[b.idx()].p.as_vec3());
         let scale = body.scale();
@@ -188,7 +191,7 @@ impl Form {
     /// strap starts at the pad. Taper face edits into that fixed surface.
     pub fn face_point(&self) -> impl Fn(Vec3) -> Vec3 + '_ {
         let skull = self.skull();
-        let reach = self.sculpt.extension(0).abs();
+        let reach = self.sculpt.extension(0).abs().min(1.);
         move |p| {
             let mut temple = step(53., 69., p.x) * step(66., 43., p.z);
             if reach > 0. {
@@ -352,8 +355,9 @@ impl Form {
             pull[i * 3 + 2] = (b, share * thigh * knee * (1. - foot));
             pull[i * 3 + 3] = (c, share * thigh * knee * foot);
         }
-        // Cloth sags between two lifted thighs.
-        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.755, 0.83, p.y) * front;
+        // Cloth sags between two lifted thighs, and the fork with it: left to the thighs
+        // alone it pokes out between them.
+        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.69, 0.79, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
         let behind = step(-0.03, -0.12, p.z + 0.03);
         let coat = step(mix(0.79, 0.93, behind), mix(0.895, 1.02, behind), p.y);
@@ -390,5 +394,24 @@ impl Form {
     pub fn sized_head(&self, p: Vec3) -> Vec3 {
         const NAPE: Vec3 = Vec3::new(0., 1.60, -0.005);
         self.sized(NAPE) + (p - NAPE) * (self.small * (1. - 0.035 * self.woman))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything is cut for one height and brought to size once.
+    #[test]
+    fn clothes_are_cut_on_the_same_bones_for_every_height() {
+        let plain = Form::new(Body::default());
+        for place in Body::ENDS[0]..=Body::ENDS[1] {
+            let mut body = Body::default();
+            body.set_place(0, place);
+            let form = Form::new(body);
+            assert_eq!(form.wrist, plain.wrist, "{place}");
+            assert_eq!(form.shoulder, plain.shoulder, "{place}");
+            assert_eq!(form.hip, plain.hip, "{place}");
+        }
     }
 }

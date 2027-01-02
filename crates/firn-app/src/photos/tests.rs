@@ -44,7 +44,10 @@ fn frozen_photographs() {
     });
     fs::create_dir(&out).unwrap();
     let settings = UserSettings {
-        weather_index: 2,
+        run: crate::game::Prefs {
+            weather_index: 2,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut game = GameSession::new_sync(settings, true).unwrap();
@@ -92,7 +95,7 @@ fn frozen_photographs() {
                 &game.last_snapshot,
                 view,
                 marks,
-                game.replay_tiles.as_mut(),
+                game.replay.tiles.as_mut(),
             );
             ui.draw_headless(&gpu, &target, size, 1., game, device);
             capture::save(
@@ -144,7 +147,7 @@ fn frozen_photographs() {
     game.apply_command(Photo(Roll(-0.075)));
     game.apply_command(Photo(Grid));
     game.set_controller(Some("Gamepad"), PadStyle::PlayStation);
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     preview("orbit", &mut game, &mut renderer, pad);
     // Read the centre through the banked lens. Compare prints below with
     // peaking visible in the first viewfinder and hidden in the second.
@@ -172,7 +175,7 @@ fn frozen_photographs() {
             &mut g.ride,
             &g.last_snapshot,
             view,
-            g.replay_tiles.as_mut(),
+            g.replay.tiles.as_mut(),
         )
     };
     let a = take(&mut game, &mut renderer);
@@ -230,7 +233,7 @@ fn frozen_photographs() {
     );
     game.apply_command(UiCommand::Back);
     game.enter_replay();
-    let end = game.replay_player.as_ref().unwrap().clip().end_time();
+    let end = game.replay.player.as_ref().unwrap().clip().end_time();
     game.apply_command(UiCommand::ReplayScrub(end - 0.15));
     preview("timeline", &mut game, &mut renderer, keyboard);
     game.apply_command(Photo(Open));

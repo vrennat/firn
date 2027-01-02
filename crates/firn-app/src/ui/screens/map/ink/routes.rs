@@ -1,6 +1,30 @@
 //! Place route ink on the same segments used to draw the chart.
 use super::*;
 
+/// Clip in ground metres. Perspective and foreshortening change the lengths
+/// of the segments on screen, as does turning the map.
+pub(super) fn stretch(line: &[DVec2], projected: &[Pos2], from: f64, length: f64) -> Vec<Pos2> {
+    let mut path = Vec::new();
+    let to = from + length;
+    let mut at = 0.;
+    for (leg, screen) in line.windows(2).zip(projected.windows(2)) {
+        let span = leg[0].distance(leg[1]);
+        let end = at + span;
+        if end > from && span > 0. {
+            let point = |d: f64| screen[0].lerp(screen[1], ((d - at) / span) as f32);
+            if path.is_empty() {
+                path.push(point(from));
+            }
+            path.push(point(to.min(end)));
+            if end >= to {
+                break;
+            }
+        }
+        at = end;
+    }
+    path
+}
+
 pub(super) fn chevrons(
     line: &[DVec2],
     projected: &[Pos2],
@@ -117,9 +141,46 @@ fn clear_distance(
     None
 }
 
+// A run can leave the visible sheet and re-enter hundreds of points away.
+// Bring the number back at its new site. Never draw a second copy off the
+// route, or interpolate across neighbouring numbers and their hit targets.
+#[derive(Clone, Default)]
+pub(super) struct Badge {
+    last: Option<(Pos2, f64)>,
+    moved: Option<f64>,
+}
+
+impl Badge {
+    pub fn opacity(&mut self, at: Pos2, now: f64, scale: f32) -> f32 {
+        if let Some((before, then)) = self.last.replace((at, now)) {
+            let dt = (now - then) as f32;
+            // Allow normal pan/zoom travel even at low frame rates.
+            if !(0. ..=0.1).contains(&dt) {
+                self.moved = None;
+            } else if before.distance(at) > scale * (960. * dt).max(13.) {
+                self.moved = Some(now);
+            }
+        }
+        self.moved.map_or(1., |start| {
+            let t = ((now - start) as f32 / 0.10).clamp(0., 1.);
+            0.2 + 0.8 * t * t * (3. - 2. * t)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlight_follows_ground_distance_around_a_foreshortened_turn() {
+        let line = [DVec2::ZERO, DVec2::Y * 20., DVec2::new(30., 20.)];
+        let projected = [pos2(0., 0.), pos2(0., 6.), pos2(60., 6.)];
+        assert_eq!(
+            stretch(&line, &projected, 10., 25.),
+            [pos2(0., 3.), pos2(0., 6.), pos2(30., 6.)]
+        );
+    }
 
     #[test]
     fn a_zoom_sweep_keeps_chevrons_anchored_and_slides_numbers_at_the_edge() {
@@ -164,6 +225,26 @@ mod tests {
         );
         assert!(max_step < 4. && max_error < 0.01);
         assert!((prior.unwrap().x - inside.left()).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_number_can_slide_but_reappears_when_forced_across_a_gap() {
+        let from = pos2(350., 44.);
+        let to = pos2(350., 371.);
+        for hz in [30., 60., 240.] {
+            let dt = 1. / hz;
+            let mut badge = Badge::default();
+            assert_eq!(badge.opacity(from, 0., 1.), 1.);
+            assert_eq!(
+                badge.opacity(from + vec2(0., (700. * dt) as f32), dt, 1.),
+                1.
+            );
+            assert!(badge.opacity(to, 2. * dt, 1.) < 0.25);
+            let halfway = badge.opacity(to, 2. * dt + 0.05, 1.);
+            assert!((0.5..0.7).contains(&halfway));
+            assert_eq!(badge.opacity(to, 2. * dt + 0.11, 1.), 1.);
+            assert_eq!(badge.opacity(from, 2., 1.), 1.); // reopening the map
+        }
     }
 
     #[test]

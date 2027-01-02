@@ -1,16 +1,15 @@
-//! Robots go for every rail of the garden. Prints how it went.
+//! Robots go for every rail of the mountain. Prints how it went.
 //!
 //! `cargo run --release -p firn-world --example rails` for the table,
 //! `TURNS=1` for a line on every way to turn and to pop on every rail, forward and in
 //! switch, to both sides, `TURNS=Pop` for those with that in their name,
 //! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1 SIDE=-1 SWITCH=1` for one try, tick by tick,
-//! see [`Entry::from_env`]. `PLACE=sidetrack` picks another place than the park,
-//! `PLACE=firn,paperwood` some of them and `PLACE=all` every one that has rails.
+//! see [`Entry::from_env`].
 use firn_sim::glam::DVec3;
 use firn_sim::snapshot::SkierMode;
 use firn_sim::terrain::Terrain;
-use firn_world::World;
-use firn_world::rails::trial::{EVER, Entry, Flick, Steer, Told, Trick, attempt, pace};
+use firn_world::rails::trial::{EVER, Entry, Flick, Steer, Told, Trick, attempt};
+use firn_world::{World, rehearsal};
 
 fn trace(garden: &World, index: usize) {
     let entry = Entry::from_env().expect("a try");
@@ -75,12 +74,12 @@ fn trace(garden: &World, index: usize) {
     println!("{told:?}");
 }
 
-/// One line for each try: place, rail, narrow, length, m/s, entry, trick, side, whether it
+/// One line for each try: rail, narrow, length, m/s, entry, trick, side, whether it
 /// got on, share of the rail it reached, degrees turned, degrees off straight at the end,
 /// exit, whether it fell, how it rode away, twist of the waist, hardest push, whether it
 /// came down on the rail again, seconds in the air after it, degrees turned there, and
 /// metres to the left of it on the way down.
-fn turns(garden: &World, place: &str, only: &str) {
+fn turns(garden: &World, only: &str) {
     let holds = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, EVER];
     // Thumbs that move up to 0.1 s apart: the left one is over from there to there, s
     // after the flick. The first is a pop without it, those from half a second before
@@ -158,7 +157,7 @@ fn turns(garden: &World, place: &str, only: &str) {
         let reached = t.on.map_or(0.0, |on| (on + t.slid) / rail.length());
         let exit = t.exit.map_or("-".into(), |e| format!("{e:?}"));
         format!(
-            "{place},{},{},{:.1},{:.1},{},{name},{side},{},{reached:.2},{:.0},{:.0},{exit},{},{},{:.0},{:.1},{},{:.2},{:.0},{:.2}",
+            "{},{},{:.1},{:.1},{},{name},{side},{},{reached:.2},{:.0},{:.0},{exit},{},{},{:.0},{:.1},{},{:.2},{:.0},{:.2}",
             rail.plan.name,
             u8::from(rail.narrow()),
             rail.length(),
@@ -276,27 +275,9 @@ fn sum(told: &[Told], length: f64) -> Row {
 }
 
 fn main() {
-    let places = std::env::var("PLACE").unwrap_or("park".into());
-    let places: Vec<_> = if places == "all" {
-        let all = firn_world::mountains().iter();
-        all.map(|m| m.id.as_str()).collect()
-    } else {
-        places.split(',').collect()
-    };
-    for place in places {
-        ride(place);
-    }
-}
-
-fn ride(place: &str) {
-    let mountain = firn_world::mountain(place).expect("a place from data/mountains");
-    let mut garden = World::build(mountain).unwrap();
-    if garden.rails().is_empty() {
-        return;
-    }
-    garden.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    let garden = rehearsal::world(&firn_sim::weather::presets()[0]);
     if let Ok(only) = std::env::var("TURNS") {
-        return turns(&garden, place, if only == "1" { "" } else { &only });
+        return turns(&garden, if only == "1" { "" } else { &only });
     }
     if std::env::var("TIME").is_ok() {
         return time(&garden);
@@ -317,8 +298,8 @@ fn ride(place: &str) {
             .collect()
     };
     println!(
-        "{:18} {:>5} | normal: on  reach  end fell | rough: on  reach  end fell | wild: on  reach  end fell | tricks: tap pop side spin",
-        "rail", "m/s"
+        "{:18} | normal: on  reach  end fell | rough: on  reach  end fell | wild: on  reach  end fell | tricks: tap pop side spin",
+        "rail"
     );
     let count = garden.rails().len();
     let rows: Vec<_> = std::thread::scope(|scope| {
@@ -378,9 +359,8 @@ fn ride(place: &str) {
             )
         };
         println!(
-            "{i:2} {:15} {:5.1} |  {} | {}",
+            "{i:2} {:15} |  {} | {}",
             rail.plan.name,
-            pace(&garden, rail.at(0.0).p.x, rail.at(0.0).p.z),
             sums.iter().map(row).collect::<Vec<_>>().join(" |  "),
             tricks.iter().map(show).collect::<Vec<_>>().join(" "),
         );

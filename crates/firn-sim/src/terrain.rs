@@ -53,9 +53,17 @@ impl Obstacle {
     /// larger thing is drawn on its own, the part is only there to be hit.
     pub const PART: u32 = u32::MAX;
 
+    /// A sphere for avoiding a larger rock. Only the planes returned
+    /// by Terrain::rock_blocks determine contact with this rock.
+    pub const BLOCK_PART: u32 = u32::MAX - 1;
+
+    pub fn has_blocks(&self) -> bool {
+        self.kind == ObstacleKind::Rock && self.variant == Self::BLOCK_PART
+    }
+
     /// Whether it is a whole tree or rock, to be drawn where it stands.
     pub fn is_whole(&self) -> bool {
-        self.variant != Self::PART
+        self.variant != Self::PART && !self.has_blocks()
     }
 
     /// Centre line of the rounded volume. The tall boulder has a snow cap
@@ -101,12 +109,40 @@ impl Bounds {
     }
 }
 
+/// A liquid surface and the positive depth to its bed, in metres.
+/// Basin numbers are local to the mountain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Water {
+    pub level: f64,
+    pub depth: f64,
+    pub basin: u8,
+}
+
+/// One face of a convex rock block. A point lies inside the block when
+/// its signed distance to every face is nonpositive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RockPlane {
+    /// A point on the face, in world metres.
+    pub point: DVec3,
+    /// Outward unit normal.
+    pub normal: DVec3,
+}
+
 /// A mountain. Implemented by the generated world and by the test hill.
 ///
 /// `surface` must be continuous with a continuous gradient, because the ski
 /// feels every crease. It is called tens of thousands of times a second.
 pub trait Terrain {
     fn surface(&self, x: f64, z: f64) -> SurfacePoint;
+
+    fn water(&self, _x: f64, _z: f64) -> Option<Water> {
+        None
+    }
+
+    /// Dry, skiable recovery points, in stable order for tied distances.
+    fn shore(&self, _basin: u8) -> &[Spawn] {
+        &[]
+    }
 
     fn height(&self, x: f64, z: f64) -> f64 {
         self.surface(x, z).height
@@ -121,6 +157,13 @@ pub trait Terrain {
 
     /// Calls `visit` for each obstacle whose footprint is within `radius`.
     fn obstacles(&self, x: f64, z: f64, radius: f64, visit: &mut dyn FnMut(&Obstacle));
+
+    /// Nearby solid walls in stable order. Vertices wind outwards.
+    fn rock_faces(&self, _at: DVec3, _reach: f64, _visit: &mut dyn FnMut([DVec3; 3])) {}
+
+    /// One visit per closed convex block within horizontal reach, in
+    /// stable order. Overlapping blocks describe a single solid.
+    fn rock_blocks(&self, _x: f64, _z: f64, _radius: f64, _visit: &mut dyn FnMut(&[RockPlane])) {}
 
     /// Yielding props, course fixtures and moving scenery at simulation time.
     /// Kept separate so foliage never blocks a restart or a camera.
@@ -137,6 +180,12 @@ pub trait Terrain {
     /// Rails, boxes and logs to slide on, always in the same order.
     fn rails(&self) -> &[Rail] {
         &[]
+    }
+
+    /// Which of them can be within 40 m of a place on the level. A hill with
+    /// hundreds answers with a few, and the order stays that of [`Self::rails`].
+    fn rails_near(&self, _at: glam::DVec3) -> core::ops::Range<usize> {
+        0..self.rails().len()
     }
 
     /// The same for whole trees and rocks only, see [`Obstacle::is_whole`]. For
@@ -172,10 +221,9 @@ pub trait Terrain {
         (p.with_y(snow.height), snow.normal())
     }
 
-    /// Where a skier who has got to a point, and who began at `_from`, goes back to
-    /// on ground made to be tried again. None leaves it to the skier's own last good
-    /// place.
-    fn again(&self, _x: f64, _z: f64, _from: (f64, f64)) -> Option<Spawn> {
+    /// Where a skier who has got to a point goes back to on ground made to be tried
+    /// again. None leaves it to the skier's own last good place.
+    fn again(&self, _x: f64, _z: f64) -> Option<Spawn> {
         None
     }
 

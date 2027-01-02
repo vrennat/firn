@@ -272,11 +272,34 @@ fn binding(w: &Wearer, side: usize, out: &mut Piece) {
     // The pedestal stays on the plate as the upper jaw and lever tip back.
     brick(bone, 0., 0.0400, -0.144, [0.032, 0.0140, 0.031], 0., 1);
     brick(heel, 0., 0.0620, -0.142, [0.032, 0.0160, 0.032], -0.12, 1);
+    // The wide action view can cross into Middle every few frames.
+    // Keep the heel lever and both brake arms visible behind the boot.
+    if w.detail == Detail::Far {
+        return;
+    }
+    brick(heel, 0., 0.0830, -0.161, [0.014, 0.0070, 0.036], -0.55, 2);
+    let brake = [Bone::BrakeL, Bone::BrakeR][side];
+    let pivot = skeleton.bind[brake.idx()].p.as_vec3();
+    let z = pivot.z - ankle;
+    // Fit the arms outside the sidecut, even on wide powder skis.
+    let arm = 0.15;
+    let reach = ski.half_width((pivot.z - arm) as f64) as f32 + 0.007;
+    brick(bone, 0., pivot.y, z, [reach, 0.004, 0.004], 0., 1);
+    for s in SIDES {
+        brick(
+            brake,
+            s * reach,
+            pivot.y,
+            z - arm * 0.5,
+            [0.0035, 0.0045, arm * 0.5],
+            0.,
+            0,
+        );
+    }
     if !w.detail.small() {
         return;
     }
     brick(bone, 0., 0.0670, 0.213, [0.021, 0.0060, 0.027], 0.24, 2);
-    brick(heel, 0., 0.0830, -0.161, [0.014, 0.0070, 0.036], -0.55, 2);
     brick(heel, 0., 0.0660, -0.109, [0.032, 0.0080, 0.015], 0., 0);
     for s in SIDES {
         brick(
@@ -286,15 +309,6 @@ fn binding(w: &Wearer, side: usize, out: &mut Piece) {
             0.198,
             [0.0075, 0.0115, 0.027],
             0.,
-            0,
-        );
-        brick(
-            bone,
-            s * (waist + 0.011),
-            0.0330,
-            -0.150,
-            [0.0035, 0.0045, 0.075],
-            -0.05,
             0,
         );
     }

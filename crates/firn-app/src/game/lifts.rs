@@ -1,7 +1,6 @@
 //! A gondola is a way back onto the same snow. Only the skier's position
 //! can open a station. The map cursor can never move the boarding point.
 use super::*;
-use firn_world::scenery::LiftKind;
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
@@ -71,13 +70,81 @@ impl Ascent {
 
     const SECONDS: f64 = 1.8;
 
+    /// Start from the map the skier was looking at. Only the drawing
+    /// zooms out. Cancel still restores the original selection and zoom.
+    pub fn framing(self) -> (DVec2, f64) {
+        const PULL_BACK: f64 = 0.36;
+        if let Some(from) = self.previous_map
+            && from.zoom > 1.
+            && self.elapsed < PULL_BACK
+        {
+            let t = firn_sim::math::smoothstep(0., PULL_BACK, self.elapsed);
+            let zoom = from.zoom.powf(1. - t);
+            // Pull back before panning across a magnified mountain.
+            return (from.centre.lerp(self.lift.bottom, t / zoom), zoom);
+        }
+        (self.lift.bottom, 1.)
+    }
+
+    /// Keep the departure under the fade until the map can replace it.
+    pub fn boarding(self) -> bool {
+        self.previous_map.is_none() && self.elapsed < 0.12
+    }
+
+    pub fn snow_transition(self) -> f32 {
+        let smooth = firn_sim::math::smoothstep;
+        if self.boarding() {
+            return smooth(0., 0.12, self.elapsed) as f32;
+        }
+        if self.previous_map.is_none() && self.elapsed < 0.26 {
+            return 1. - smooth(0.12, 0.26, self.elapsed) as f32;
+        }
+        if self.lift.change.is_none() {
+            return smooth(Self::SECONDS - 0.16, Self::SECONDS, self.elapsed) as f32;
+        }
+        0.
+    }
+
     pub fn progress(self) -> f64 {
-        let t = (self.elapsed / Self::SECONDS).min(1.);
-        t * t * (3. - 2. * t)
+        let zoomed = self.previous_map.is_some_and(|map| map.zoom > 1.);
+        // Keep the grip on the loading platform during the pull-back.
+        let wait = if zoomed { 0.36 } else { 0.26 };
+        firn_sim::math::smoothstep(wait, Self::SECONDS - 0.26, self.elapsed)
+    }
+
+    /// The map joins the projected posts with straight segments. Follow
+    /// that same line even where the ground drops away beneath a span.
+    pub fn span(self, game: &GameSession) -> (DVec2, DVec2, f32) {
+        let rope = &game.ride.hill.world().unwrap().ropes()[self.lift.rope];
+        let mut d = rope.length() * self.progress();
+        for [a, b] in rope.posts.array_windows() {
+            let length = a.distance(*b);
+            if d <= length {
+                return (flat(*a), flat(*b), (d / length) as f32);
+            }
+            d -= length;
+        }
+        let top = flat(*rope.posts.last().unwrap());
+        (top, top, 1.)
     }
 }
 
 impl GameSession {
+    pub(crate) fn covers_run(&self) -> bool {
+        matches!(self.screen, Screen::Loading { .. })
+            || self.screen == Screen::MountainMap && !self.map.ascent.is_some_and(Ascent::boarding)
+    }
+
+    pub(crate) fn lift_fade(&self) -> f32 {
+        if let Some(ride) = self.map.ascent {
+            ride.snow_transition()
+        } else if self.map.unloading {
+            1. - firn_sim::math::smoothstep(0., 0.75, f64::from(self.transition_t)) as f32
+        } else {
+            0.
+        }
+    }
+
     /// Small park lifts have a smaller apron. Leave enough room on a
     /// mountain to brake beside the station without hitting its supports.
     fn lift_legs(&self, world: &World, here: DVec3) -> impl Iterator<Item = Leg> {
@@ -87,7 +154,6 @@ impl GameSession {
             .ropes()
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.kind == LiftKind::Gondola)
             .filter_map(move |(rope, r)| {
                 let bottom = *r.posts.first()?;
                 let top = *r.posts.last()?;
@@ -191,14 +257,11 @@ impl GameSession {
             return None;
         }
         let world = self.ride.hill.world()?;
-        if world.mountain().courses.iter().any(|c| !c.plan.through) {
-            return None;
-        }
         let planning = self.screen == Screen::MountainMap;
         let prefer = if planning {
             self.map.selected
         } else {
-            self.settings.drop_index
+            self.settings.run.drop_index
         };
         // Off the map, board the closest rope and repeat the same line
         // where possible. On the map a direct ride wins across all ropes.
@@ -228,7 +291,7 @@ impl GameSession {
         let Some(lift) = self.nearby_lift() else {
             return false;
         };
-        if self.settings.reduced_motion {
+        if self.settings.ui.reduced_motion {
             self.unload(lift);
             return true;
         }
@@ -266,6 +329,14 @@ impl GameSession {
         }
     }
 
+    pub(super) fn lift_command(&mut self, cmd: &UiCommand) {
+        match cmd {
+            UiCommand::Back => self.cancel_lift(),
+            UiCommand::Gondola => self.finish_lift(),
+            _ => {}
+        }
+    }
+
     pub(super) fn cancel_lift(&mut self) {
         if let Some(a) = self.map.ascent.take() {
             if let Some(m) = a.previous_map {
@@ -282,6 +353,7 @@ impl GameSession {
     pub(super) fn finish_lift(&mut self) {
         if let Some(a) = self.map.ascent.take() {
             self.unload(a.lift);
+            self.map.unloading = self.screen == Screen::Skiing && a.elapsed >= Ascent::SECONDS;
         }
     }
 

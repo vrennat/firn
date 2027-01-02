@@ -21,56 +21,121 @@ const state = {
   lastRaf: 0,
 };
 
+const opening = document.getElementById("opening");
+const progressTrack = document.getElementById("progress-track");
+const video = document.getElementById("descent");
+const motion = document.getElementById("motion");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+// Playback is optional. The still and the game work if autoplay or the movie fails.
+function showDescent() {
+  if (reduced.matches || navigator.connection?.saveData) return;
+  video.muted = true;
+  video.src = "./loading.mp4";
+  video.play().catch(stopDescent);
+}
+
+function stopDescent() {
+  motion.hidden = true;
+  video.classList.remove("playing");
+  if (video.hasAttribute("src")) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+}
+
+video.addEventListener("playing", () => {
+  if (!video.hasAttribute("src") || state.titleAt !== null || state.error) return;
+  video.classList.add("playing");
+  motion.hidden = false;
+  motion.classList.remove("paused");
+  motion.setAttribute("aria-label", "Pause video");
+});
+video.addEventListener("error", stopDescent);
+reduced.addEventListener("change", stopDescent);
+motion.addEventListener("click", () => {
+  if (video.paused) {
+    video.play().catch(stopDescent);
+  } else {
+    video.pause();
+    motion.classList.add("paused");
+    motion.setAttribute("aria-label", "Play video");
+  }
+});
+
+let shown = -1;
 function setProgress(fraction, stage) {
-  const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
-  if (progressFill) {
-    progressFill.style.width = `${Math.max(4, Math.round(clamped * 100))}%`;
+  if (state.error || opening.classList.contains("ready")) return;
+  const pct = Math.min(100, Math.round(fraction * 100));
+  if (pct < shown || !Number.isFinite(pct)) return;
+  if (pct !== shown) {
+    shown = pct;
+    progressFill.style.transform = `scaleX(${pct / 100})`;
+    progressPct.textContent = `${pct}%`;
+    progressTrack.setAttribute("aria-valuenow", String(pct));
   }
-  if (progressPct) {
-    progressPct.textContent = `${Math.round(clamped * 100)}%`;
-  }
-  if (progressStage && stage) {
-    progressStage.textContent = stage;
-  }
+  if (stage && progressStage.textContent !== stage) progressStage.textContent = stage;
+}
+
+// These streams arrive in either order. The compressed engine is about twice
+// the size of Alderhorn. The remaining third covers compilation and the snow.
+let engineFraction = 0;
+let terrainFraction = 0;
+function updateDownloads() {
+  const progress = .03 + .42 * engineFraction + .21 * terrainFraction;
+  const stage = engineFraction < 1 ? "Downloading Firn…"
+    : terrainFraction < 1 ? "Loading the mountain…"
+    : state.wasmReady ? "Starting graphics…" : "Starting Firn…";
+  setProgress(progress, stage);
 }
 
 function showError(title, message, detail = "") {
   state.error = detail ? `${title}: ${message} (${detail})` : `${title}: ${message}`;
-  if (loadingEl) loadingEl.classList.add("hidden");
-  if (errorTitle) errorTitle.textContent = title;
-  if (errorMessage) errorMessage.textContent = message;
-  if (errorDetail) {
-    if (detail) {
-      errorDetail.textContent = detail;
-      errorDetail.classList.remove("hidden");
-    } else {
-      errorDetail.classList.add("hidden");
-    }
-  }
-  if (errorEl) errorEl.classList.remove("hidden");
+  canvas.inert = true;
+  stopDescent();
+  opening.hidden = false;
+  opening.classList.remove("ready");
+  opening.classList.add("failed");
+  loadingEl.classList.add("hidden");
+  errorTitle.textContent = title;
+  errorMessage.textContent = message;
+  document.getElementById("error-tip").textContent = title.includes("WebGPU")
+    ? "Use a recent browser with hardware acceleration enabled."
+    : "Check your connection and try again in an up-to-date browser.";
+  errorDetail.textContent = detail;
+  errorDetail.classList.toggle("hidden", !detail);
+  errorEl.classList.remove("hidden");
 }
+document.getElementById("retry").addEventListener("click", () => location.reload());
 
 function hideLoading() {
-  if (loadingEl && !loadingEl.classList.contains("hidden")) {
-    loadingEl.classList.add("hidden");
-    try {
-      canvas.focus({ preventScroll: true });
-    } catch (_) {}
-  }
+  setProgress(1, "Ready");
+  opening.classList.add("ready");
+  video.pause();
+  motion.hidden = true;
+  canvas.inert = false;
+  canvas.focus({ preventScroll: true });
+  // A timeout also runs when a reduced-motion preference disables the fade.
+  setTimeout(() => {
+    if (state.error) return;
+    opening.hidden = true;
+    stopDescent();
+  }, reduced.matches ? 0 : 240);
 }
 
-// Hooks called from Rust WASM (`lib.rs` / `shell.rs`).
-window.__firnOnProgress = (fraction, stage, screen) => {
+// Hooks called from Rust WASM (lib.rs / shell.rs). The Rust loading phase
+// starts with the same download. Hand off when it begins decoding at 35%.
+window.__firnOnProgress = (fraction, _stage, screen) => {
   state.screen = screen || state.screen;
+  if (state.titleAt !== null || state.error) return;
   if (screen === "Loading") {
-    // Worker download occupied 0..38%; Rust decode + snow bake fills 38..100%.
-    const mapped = 0.38 + Math.max(0, Math.min(1, fraction)) * 0.62;
-    setProgress(mapped, stage);
+    if (fraction < .349) return;
+    const stage = fraction < .55 ? "Building terrain…" :
+      fraction < .96 ? "Preparing snow…" : "Getting ready…";
+    setProgress(Math.min(.99, .7 + .29 * (fraction - .35) / .65), stage);
   } else if (screen) {
-    if (state.titleAt === null) {
-      state.titleAt = performance.now();
-    }
-    setProgress(1, "Ready");
+    state.titleAt = performance.now();
     hideLoading();
   }
 };
@@ -147,11 +212,9 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopAllGamepadRumble();
 });
 
-// Built worlds are large, so the page fetches only the one to be skied. The game
-// asks for it by name once it runs. To save time, the one from the last visit is
-// fetched before that.
+// The game always opens on HOME, even when it migrates a retired save.
+// Fetch that terrain while the engine loads, without consulting old cache hints.
 const FIRST_WORLD = "%FIRST_WORLD%";
-const LAST_WORLD = "firn.world";
 let world = null;
 
 function fetchWorld(file) {
@@ -162,7 +225,8 @@ function fetchWorld(file) {
     worker.onmessage = (event) => {
       const msg = event.data || {};
       if (msg.type === "progress") {
-        setProgress(0.05 + (msg.fraction || 0) * 0.33, msg.stage);
+        terrainFraction = msg.fraction || 0;
+        updateDownloads();
         if (state.wasmReady && typeof firn.set_world_download_progress === "function") {
           firn.set_world_download_progress(msg.fraction || 0, msg.stage || "Loading mountain…");
         }
@@ -179,7 +243,7 @@ function fetchWorld(file) {
       reject(new Error(err.message || "World worker error"));
     };
   });
-  // The early fetch fails if the last visit was to an older version of the game.
+  // Rust may ask for these bytes after a failed preload. Report errors there.
   bytes.catch(() => {});
   worker.postMessage({
     type: "load-world",
@@ -190,20 +254,6 @@ function fetchWorld(file) {
   return world;
 }
 
-function lastWorld() {
-  try {
-    return localStorage.getItem(LAST_WORLD);
-  } catch (_) {
-    return null;
-  }
-}
-
-function rememberWorld(file) {
-  try {
-    localStorage.setItem(LAST_WORLD, file);
-  } catch (_) {}
-}
-
 // Called from Rust WASM (`loader.rs`) for each place the player goes to.
 window.__firnLoadWorld = async (file) => {
   const asked = fetchWorld(file);
@@ -211,7 +261,6 @@ window.__firnLoadWorld = async (file) => {
     const bytes = await asked.bytes;
     if (world !== asked) return;
     firn.provide_world_bytes(bytes);
-    rememberWorld(file);
   } catch (err) {
     if (world !== asked) return;
     firn.set_world_download_error(err instanceof Error ? err.message : String(err));
@@ -265,13 +314,48 @@ window.__firn = {
   },
 };
 
+// The engine exceeds some static hosts' per-file limits.
+// Feed the decompressed stream directly to WebAssembly.instantiateStreaming.
+// The stored gzip is a file, independent of HTTP transfer compression.
+async function loadEngine() {
+  const response = await fetch("./pkg/firn_app_bg.wasm.gz");
+  if (!response.ok || !response.body) {
+    throw new Error(`Could not load the engine (HTTP ${response.status}).`);
+  }
+  const total = Number(response.headers.get("Content-Length"));
+  let loaded = 0;
+  const meter = new TransformStream({
+    transform(chunk, controller) {
+      loaded += chunk.byteLength;
+      if (total > 0) {
+        engineFraction = Math.min(.99, loaded / total);
+        updateDownloads();
+      } else {
+        // Some proxies omit Content-Length. Show actual bytes until compilation.
+        setProgress(.03 + .21 * terrainFraction, `Downloading Firn · ${(loaded / 1e6).toFixed(1)} MB`);
+      }
+      controller.enqueue(chunk);
+    },
+    flush() {
+      engineFraction = 1;
+      updateDownloads();
+    },
+  });
+  const bytes = response.body.pipeThrough(meter).pipeThrough(new DecompressionStream("gzip"));
+  await init({
+    module_or_path: new Response(bytes, {
+      headers: { "Content-Type": "application/wasm" },
+    }),
+  });
+}
+
 async function boot() {
-  setProgress(0.03, "Checking WebGPU support…");
+  setProgress(0, "Checking graphics support…");
 
   if (!("gpu" in navigator) || !navigator.gpu) {
     showError(
       "WebGPU Not Available",
-      "Your browser does not expose navigator.gpu. Firn requires WebGPU to render its snowpack and terrain.",
+      "Firn needs WebGPU to draw the mountain. This browser does not have it enabled.",
       "navigator.gpu is undefined"
     );
     return;
@@ -298,12 +382,23 @@ async function boot() {
     return;
   }
 
-  setProgress(0.08, "Downloading engine & mountain…");
+  if (typeof DecompressionStream !== "function") {
+    showError(
+      "Browser Update Required",
+      "Firn needs a browser that can unpack the game and its mountains.",
+      "DecompressionStream is unavailable"
+    );
+    return;
+  }
+
+  updateDownloads();
+  showDescent();
 
   try {
-    fetchWorld(lastWorld() || FIRST_WORLD);
-    await init();
+    fetchWorld(FIRST_WORLD);
+    await loadEngine();
     state.wasmReady = true;
+    updateDownloads();
 
     // Launch the winit/wgpu app immediately so its Loading screen and GPU pipelines
     // initialize while the worker finishes transferring the world.

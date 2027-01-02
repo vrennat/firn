@@ -95,7 +95,7 @@ impl Trick {
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub ski: SkiPreset,
-    /// Speed over that of a skier who glides from the top.
+    /// Speed over that of a skier who glides up to it, 10 m/s.
     pub pace: f64,
     /// Metres left of the start of the rail that the robot would pass if nobody
     /// helped, and degrees left of its direction.
@@ -274,13 +274,8 @@ pub struct Told {
 pub const RUN_IN: f64 = 14.0;
 const TURN_IN: f64 = 14.0;
 
-/// Speed of a skier who glides to here from the top of a lane, m/s.
-pub fn pace(world: &World, x: f64, z: f64) -> f64 {
-    let track = (world.park().iter())
-        .flat_map(|p| p.tracks())
-        .find(|t| (x - t.plan.x).abs() <= t.plan.half);
-    track.map_or(10.0, |t| t.pace(z))
-}
+/// Speed of a skier who glides up to a rail, m/s.
+const PACE: f64 = 10.0;
 
 /// The thumbs of a robot on its way over one rail.
 #[derive(Clone, Copy, Debug)]
@@ -395,7 +390,7 @@ pub fn approach(world: &World, index: usize, entry: &Entry) -> Spawn {
         x: at.x,
         z: at.z,
         heading: way,
-        speed: pace(world, at.x, at.z) * entry.pace,
+        speed: PACE * entry.pace,
     }
 }
 
@@ -404,6 +399,17 @@ pub fn attempt(
     world: &World,
     index: usize,
     entry: &Entry,
+    look: impl FnMut(&Sim, InputFrame),
+) -> Told {
+    attempt_with(world, index, entry, &SkierTuning::default(), look)
+}
+
+/// The same for a skier with other numbers.
+pub fn attempt_with(
+    world: &World,
+    index: usize,
+    entry: &Entry,
+    tune: &SkierTuning,
     mut look: impl FnMut(&Sim, InputFrame),
 ) -> Told {
     let rail = &world.rails()[index];
@@ -414,7 +420,7 @@ pub fn attempt(
         ski: entry.ski,
         ..Setup::default()
     };
-    let mut sim = Sim::with_tuning(world, spawn, setup, SkierTuning::default());
+    let mut sim = Sim::with_tuning(world, spawn, setup, tune.clone());
     let weight = sim.skier.mass() * G;
     let mut told = Told::default();
     let mut robot = Robot::new(*entry, world, index);

@@ -21,11 +21,15 @@ struct Material {
 struct Skier {
     // Place of the rig before the camera, and snow on the clothes.
     origin: vec4f,
-    // Opacity, spare, snow from a fall, wearer of the camera.
+    // Opacity, high spray, snow from a fall, wearer of the camera.
     state: vec4f,
     visibility: vec4f,
     // Left, right, front and back at the hips and chest.
     contactSnow: array<vec4f, 2>,
+    // The same on each bone of head, arms and legs.
+    limbSnow: array<vec4f, 20>,
+    // Water in the clothes below and above the hips.
+    wet: vec4f,
     bones: array<array<vec4f, 2>, 96>,
     table: array<Material, 31>,
     cloth: Cloth
@@ -42,6 +46,8 @@ const HAIR = 6u;
 const MIRROR = 7u;
 const EYE = 8u;
 
+const FLAKES = 7u;
+
 // Centroid keeps every value inside its triangle. Outside, on a thin edge, one
 // wild gloss is enough for a pixel that blooms into a white ball.
 struct Body {
@@ -56,11 +62,19 @@ struct Body {
     @location(6) @interpolate(flat) slot: u32,
     @location(7) @interpolate(perspective, centroid) ledge: f32,
     @location(8) @interpolate(flat) visible: f32,
-    @location(9) @interpolate(perspective, centroid) contact: f32
+    @location(9) @interpolate(perspective, centroid) contact: f32,
+    // Cloth pushed together in the crook of a knee or an elbow, and drawn tight, below
+    // zero, over its point.
+    @location(10) @interpolate(perspective, centroid) crook: f32
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
     return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// How far a bone carries everything it holds.
+fn carried(real: vec4f, dual: vec4f) -> vec3f {
+    return 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
 }
 
 // Hair in the wind, `long` metres below the place that holds it. What the head holds bends
@@ -91,6 +105,54 @@ fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4
     return bent + shake;
 }
 
+// Snow that a fall has left on the side `n` of what this bone holds. `trunk` is the coat
+// on hips and chest.
+fn rubbed(bone: u32, n: vec3f, trunk: vec4f) -> f32 {
+    let arm = bone >= 7u && bone <= 13u && bone != 10u;
+    let limb = arm || bone == 5u || bone == 14u || bone == 15u || bone == 17u || bone == 18u;
+    var out = n.x;
+    var coat = trunk;
+    if limb {
+        coat = skier.limbSnow[bone];
+    }
+    if arm {
+        // Arms hang at a slant on the standing skier.
+        let side = select(-1., 1., bone < 10u);
+        out = dot(n, vec3f(.697, .717 * side, 0.));
+    }
+    return dot(coat, max(vec4f(0.), vec4f(out, -out, n.z, -n.z)));
+}
+
+// How far a bent knee or elbow pushes the cloth on the side `n` together, -1 to 1. `near` is
+// the cosine of half the bend between the bones `a` and `b`.
+fn gathered(a: u32, b: u32, n: vec3f, near: f32, w: vec2f) -> f32 {
+    let upper = min(a, b);
+    let arm = upper == 7u || upper == 11u;
+    if max(a, b) != upper + 1u || !(arm || upper == 14u || upper == 17u) {
+        return 0.;
+    }
+    // A knee folds behind, an elbow in front.
+    let inner = select(-n.z, n.z, arm);
+    let bend = smoothstep(.01, .15, 1. - abs(near));
+    return bend * smoothstep(.0, .09, w.x * w.y) * clamp(inner * 1.3 + .38, -1., 1.);
+}
+
+// Along a limb of the standing skier and across it, m. Arms hang at a slant.
+fn lane(bind: vec3f) -> vec2f {
+    let x = abs(bind.x);
+    let arm = vec2f(.717 * x - .697 * bind.y, .697 * x + .717 * bind.y);
+    return select(vec2f(bind.y, bind.x), arm, x > .2 && bind.y > .9);
+}
+
+// Height of the folds across the crook, in parts of their depth. Each has a round back
+// and a sharp valley, and runs out before it is round the limb.
+fn gathers(at: vec2f) -> f32 {
+    let sway = noise(vec2f(at.x * 16., at.y * 13.) + 7.3) - .5;
+    let wave = abs(sin(3.14159 * (at.x / .041 + 1.7 * sway)));
+    let ends = smoothstep(.22, .62, noise(vec2f(at.x * 24. + 1.7, at.y * 15.)));
+    return (sqrt(wave * wave + .015) - .68) * mix(.30, 1., ends);
+}
+
 @vertex fn dressed(@location(0) pos: vec3f, @location(1) n: vec4f, @location(2) cloth: vec2f,
 @location(3) edge: vec4f, @location(4) slot: vec4u, @location(5) j: vec4u, @location(6) wt: vec4f) -> Body {
     let a = skier.bones[j.x];
@@ -105,8 +167,8 @@ fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4
     real *= size;
     dual *= size;
     dual -= real * dot(real, dual);
-    let moved = 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
-    let wind = blown(pos, n.xyz, real, turned(real, n.xyz), slot.x, j, wt);
+    let moved = carried(real, dual);
+    let wind = blown(pos, n.xyz, real, turned(real, n.xyz), slot.x, cloth.x, j, wt);
     var by = wind.by;
     if edge.w > 0. && u32(skier.table[slot.x].weave + .5) == HAIR {
         by += tousled(pos, cloth, .25 * edge.w, real, j, wt);
@@ -115,25 +177,88 @@ fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4
     let p = skier.origin.xyz + place;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
-    // Bind normals keep the patch on the same face through a roll. Out
-    // on a sleeve, use its side of the body instead of the inner arm normal.
+    // Bind normals keep the patch on the same face through a roll.
     let coat = mix(skier.contactSnow[0], skier.contactSnow[1], smoothstep(.80, 1.14, pos.y));
-    let side = mix(n.x, sign(pos.x), smoothstep(.10, .32, abs(pos.x)));
-    let contact = dot(coat, max(vec4f(0.), vec4f(side, -side, n.z, -n.z)));
-    return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], contact);
+    var contact = 0.;
+    for (var i = 0; i < 4; i++) {
+        contact += wt[i] * rubbed(j[i], n.xyz, coat);
+    }
+    // Beside the lens keep the sleeve in the main pass. Air attenuates
+    // the wet length at full resolution. Preserve depth order within it.
+    var clip = onScreen(p);
+    if frame.shot.x * skier.state.w > 0. && frame.shot.y > -.55 {
+        // PoleL and PoleR extend past the hand. Keep the entire shaft
+        // together or it disappears between the glove and basket.
+        let pole = j.x == 34u || j.x == 35u;
+        let reach = select(1. - smoothstep(.70, 1.15, length(p)), 1., pole);
+        clip.z = mix(clip.z, clip.w, .90 * reach * smoothstep(-.55, -.18, frame.shot.y));
+    }
+    return Body(clip, p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
+        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], contact,
+        gathered(j.x, j.y, n.xyz, near, wt.xy));
+}
+
+// The standing skier against a body of middle size.
+fn stature() -> f32 {
+    return select(1., skier.cloth.span.z, skier.cloth.span.z > 0.);
+}
+
+// From the shoulder down a sleeve of the standing skier, m, for a body of middle size.
+fn sleeveAt(side: f32, along: f32) -> vec3f {
+    return stature() * (vec3f(.215 * side, 1.36, 0.) + vec3f(.717 * side, -.697, 0.) * along) + vec3f(0., .14, 0.);
+}
+
+// How far down its sleeve a place on the standing skier is. Everything below the chest
+// counts as far down.
+fn downSleeve(bind: vec3f) -> f32 {
+    let side = sign(bind.x);
+    return dot(vec3f(.717 * side, -.697, 0.), bind - sleeveAt(side, 0.)) / stature();
+}
+
+fn boneHolds(bone: u32, at: vec3f) -> vec3f {
+    let b = skier.bones[bone];
+    return skier.origin.xyz + turned(b[0], at) + carried(b[0], b[1]);
+}
+
+// From the lens to the line between two places, m.
+fn passing(a: vec3f, b: vec3f) -> f32 {
+    let way = b - a;
+    return length(a + way * saturate(-dot(a, way) / dot(way, way)));
+}
+
+// How close the middle of an arm passes the lens, m.
+fn armPassing(side: f32) -> f32 {
+    let upper = select(11u, 7u, side > 0.);
+    let elbow = sleeveAt(side, .29);
+    return min(passing(boneHolds(upper, sleeveAt(side, .09)), boneHolds(upper, elbow)),
+        passing(boneHolds(upper + 1u, elbow), boneHolds(upper + 1u, sleeveAt(side, .54))));
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
-fn veil(t: Body) -> u32 {
+fn veil(t: Body, outside: bool) -> u32 {
     let at = t.pos;
     var solid = skier.state.x * t.visible;
     let worn = frame.shot.x * skier.state.w;
     if worn > 0. {
-        // A cuff passing the cheek stays solid. Only the chest mount
-        // needs the wider fade to clear the jacket.
-        let fade = select(vec2f(.13, .25), vec2f(.075, .14), frame.shot.y > 0.);
-        let visible = (1. - smoothstep(.1, .65, t.state.w)) * smoothstep(fade.x, fade.y, length(t.p));
+        // A wide lens cannot draw cloth level with the glass or behind it, and pulls
+        // triangles that cross there into shards. A sleeve that swings past in a fall
+        // is cut off before then, and below the shoulder. The cuts are narrow, so that
+        // the inside that `worn` paints closes the end instead of showing through dots.
+        let ahead = straight(t.p).w;
+        let sleeve = downSleeve(t.bind);
+        var visible = (1. - smoothstep(.50, .54, t.state.w)) * smoothstep(.100, .104, length(t.p))
+            * smoothstep(.088, .092, sleeve) * smoothstep(.050, .054, ahead);
+        if !outside {
+            // Nothing but a sleeve is closed: trousers and the hem are open from above.
+            // An arm closer than its own thickness is cut open along its side, and its
+            // inside would fill the picture.
+            let size = stature();
+            if abs(t.bind.x) < .21 * size || t.bind.y < .9 * size {
+                visible = 0.;
+            } else {
+                visible *= smoothstep(.12, .15, armPassing(sign(t.bind.x)));
+            }
+        }
         solid *= mix(1., visible, worn);
     }
     if solid >= 1. {
@@ -146,8 +271,23 @@ fn veil(t: Body) -> u32 {
     return prefix[min(shown, 4u)];
 }
 
-@fragment fn mask(t: Body) -> @builtin(sample_mask) u32 {
-    return veil(t);
+@fragment fn mask(t: Body, @builtin(front_facing) outside: bool) -> @builtin(sample_mask) u32 {
+    return veil(t, outside);
+}
+
+// The skier under the lake, in the lower half of the basin image.
+// Keep the same skinning and visibility. The water bends the image.
+@fragment fn submerged(t: Body, @builtin(front_facing) outside: bool) -> @location(0) vec4f {
+    // The full-size depth pass decides which pixels are under water.
+    // Cutting the small image too leaves holes at the waterline.
+    let depth = max(0., frame.shot.y - t.p.y);
+    if depth > .88 || (veil(t, outside) & 1u) == 0u { discard; }
+    let dye = skier.table[t.slot].main;
+    let light = frame.ambient.rgb + frame.direct.rgb * saturate(dot(t.n, frame.sun.xyz));
+    let tint = exp(-vec3f(6.8, 2.8, 1.4) * (depth + .085));
+    let opacity = .94 * (1. - smoothstep(.21, .88, depth));
+    let cloth = dye * tint + vec3f(.003,.034,.062) * (1. - tint);
+    return vec4f(light * cloth * opacity, opacity);
 }
 
 fn grain(p: vec3f) -> f32 {
@@ -162,9 +302,32 @@ fn grain(p: vec3f) -> f32 {
     return mix(a, b, u.z);
 }
 
+// How many times longer the cloth is now than it was sewn, along its longest
+// pull. Takes the steps across a pixel at rest and as worn.
+fn stretched(ax: vec3f, ay: vec3f, bx: vec3f, by: vec3f) -> f32 {
+    let rest = vec3f(dot(ax, ax), dot(ax, ay), dot(ay, ay));
+    let now = vec3f(dot(bx, bx), dot(bx, by), dot(by, by));
+    let det = max(rest.x * rest.z - rest.y * rest.y, 1e-20);
+    let half = .5 * (now.x * rest.z - 2. * now.y * rest.y + now.z * rest.x) / det;
+    let area = (now.x * now.z - now.y * now.y) / det;
+    return sqrt(max(half + sqrt(max(half * half - area, 0.)), 1e-6));
+}
+
 // Share of a pixel on the positive side of a signed distance.
 fn inside(d: f32, w: f32) -> f32 {
     return saturate(d / max(w, 1e-5) + .5);
+}
+
+// A freckle stays inside its cell. Small spots have more room to wander.
+// Its centre is fixed as the skin control brings out the fainter marks.
+fn freckle(p: vec2f, full: f32) -> f32 {
+    let cell = floor(p);
+    let seed = vec2f(hash(cell), hash(cell + 37.));
+    let reach = .14 + .16 * fract(dot(seed, vec2f(7.3, 13.7)));
+    let centre = mix(vec2f(reach), vec2f(1. - reach), seed);
+    let depth = saturate(1.3 * fract(dot(seed, vec2f(19., 5.))) - .3);
+    let r = length(fract(p) - centre) / reach;
+    return depth * (1. - smoothstep(.31, .72 + .28 * full, r));
 }
 
 // The skin of the head. `uv`: metres to the left and up from the middle of the head.
@@ -190,13 +353,14 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let full = smoothstep(.5, 1., freckles);
         let cheek = smoothstep(.052 + .015 * full, .018 + .024 * full, x);
         let where_ = front * cheek * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
-        // Break up the rows with the same uneven colour as the skin.
-        let cell = uv * 330. + vec2f(1.3, -.9) * blotch;
-        let square = floor(cell);
-        let own = vec2f(hash(square), hash(square + 37.));
-        let radius = length(fract(cell) - .3 - .4 * own);
-        let spots = smoothstep(.30, .12, radius * (1. + (1.6 - .8 * full) * own.x)) * mix(own.y, 1., .12 * full);
-        c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * freckles * fine);
+        if where_ * fine > 0. {
+            // Cross two sparse scatters at different scales so gaps, pairs and
+            // clusters can form even where the cheeks face the camera head on.
+            let p = uv * 278. + vec2f(1.3, -.9) * blotch;
+            let q = mat2x2f(1.08, .79, -.79, 1.08) * p + 73.;
+            let spots = max(freckle(p, full), .62 * freckle(q, full));
+            c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * freckles * fine);
+        }
     }
     // The nostrils: two small soft hollows, drawn where they are and not by the mesh.
     let hole = length((vec2f(x, edge.z) - vec2f(.0076, .1090)) / vec2f(.0034, .0062));
@@ -233,7 +397,14 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let top = mix(.029, .004, smoothstep(.016, .038, x)) + .085 * smoothstep(.044, .073, x) + .004 * long;
         // It ends in a line from the lobe of the ear to the throat.
         let low = uv.y + .012 + .046 * smoothstep(.004, .062, ahead);
-        let area = smoothstep(.006, -.007, uv.y - top) * smoothstep(-.005, .004, low) * smoothstep(-.002, .010, ahead);
+        var area = smoothstep(.006, -.007, uv.y - top) * smoothstep(-.005, .004, low) * smoothstep(-.002, .010, ahead);
+        if m.pattern < 1. {
+            // A few days of growth thins over the cheek and rises in front of
+            // the ear. Keep the denser roots under a full beard.
+            let side = smoothstep(.032, .048, x);
+            let cheek = max(.008, .086 - 1.10 * ahead) + .010 * (blotch - .5);
+            area *= 1. - side * smoothstep(cheek - .024, cheek + .012, uv.y);
+        }
         let root = grain(vec3f(uv, ahead) * 1500.);
         // Fair hair would not be seen, so the shade of its roots is.
         let hair = min(m.trim * .8 + m.main * .12, m.main * vec3f(.66, .60, .55));
@@ -322,6 +493,12 @@ fn shell(m: Material, kind: u32, bind: vec3f, edge: vec2f, w: f32, line: vec2f) 
     return mix(c, vec3f(.016, .017, .020), inside(edge.y, line.y));
 }
 
+// Coverage across the warp and weft. A thread narrower than a pixel
+// covers at most its own width, even directly under the pixel centre.
+fn yarnBand(d: vec2f, radius: f32, w: f32) -> vec2f {
+    return min(saturate((radius - abs(d)) / w + .5), vec2f(2. * radius / w));
+}
+
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
 // the standing skier, `w` the width of a pixel and `line` that of its edges, m.
 fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> vec3f {
@@ -372,11 +549,19 @@ fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> ve
             two = smoothstep(.72, .12, t + dots);
         }
         case 5u: {
-            let k = abs(fract(q / vec2f(.066, .070)) - .5) * .07;
-            let weft = inside(k.y - .0215, soft);
-            let warp = inside(k.x - .0215, soft);
-            two = .5 * (weft + warp);
-            three = .75 * max(inside(.0018 - abs(k.y - .008), soft), inside(.0018 - abs(k.x - .008), soft));
+            // Cross two sets of coloured yarns. A wide band carries the
+            // trim, with one thread down the middle and two at its edges.
+            let k = abs(fract(q / .096) - .5) * .096;
+            let band = yarnBand(k, .020, soft);
+            let guard = yarnBand(k - .026, .0024, soft);
+            let stripe = yarnBand(k, .0013, soft);
+            let pin = yarnBand(k - .015, .0008, soft);
+            let colour = band + guard;
+            let trim = .14 * band + .81 * stripe + .54 * pin;
+            // Resolve to the average dye shares beyond a single check.
+            let far = smoothstep(.016, .052, soft);
+            two = mix(.5 * (colour.x + colour.y), .49, far);
+            three = mix(.5 * (trim.x + trim.y), .098, far);
         }
         case 6u: {
             // Three ranges, one behind the other, snow on the first.
@@ -387,18 +572,23 @@ fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> ve
             two = inside(ridge - y, soft);
             three = inside(.017 + .010 * abs(fract(x / .021) - .5) * 2. - abs(ridge - y - .008), soft) * two;
         }
-        case 7u: {
-            // Eight-pointed stars, as knitted.
-            let cell = vec2f(.074, .074);
-            let row = floor(q.y / cell.y);
-            let g = (fract(vec2f(q.x / cell.x + .5 * (row - 2. * floor(row * .5)), q.y / cell.y)) - .5) * cell;
-            let stitch = .0042;
-            let s = select(g, (floor(g / stitch) + .5) * stitch, soft < stitch * .5);
-            let a = abs(s);
-            let cross = max(a.x, a.y) < .0235 && min(a.x, a.y) < .0024;
-            let slant = abs(a.x - a.y) < .0030 && max(a.x, a.y) < .0170;
-            two = select(0., 1., cross || slant) * saturate(1.6 - soft * 160.);
-            three = inside(.0028 - abs(abs(g.y) - .0345), soft);
+        case FLAKES: {
+            // Fold the repeat onto one of eight arms. Filter the fork
+            // and stem together so the diagonals never turn into dots.
+            let row = floor(q.y / .074);
+            let g = abs(fract(q / .074 + vec2f(.5 * row, 0.)) - .5) * .074;
+            let a = max(g.x, g.y);
+            let b = min(g.x, g.y);
+            let along = max(a, (a + b) * .7071);
+            let side = min(b, (a - b) * .7071);
+            let stem = min(.0018 - side, .026 - along);
+            let fork = min(.020 - along, .0016 - .8 * abs(side - .75 * (along - .012)));
+            let centre = .0050 - g.x - g.y;
+            let bead = .0038 - (.037 - g.x + g.y);
+            let border = .0016 - abs(g.y - .033);
+            let far = smoothstep(.002, .011, soft);
+            two = mix(inside(max(stem, fork), soft), .20, far);
+            three = mix(inside(max(max(centre, bead) * .7071, border), soft), .10, far);
         }
         default: {}
     }
@@ -425,6 +615,15 @@ fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> ve
 // as many on the finer knit of the gaiter.
 fn knit_rib(x: f32) -> f32 {
     return .5 + .5 * cos(x * (48. / .09));
+}
+
+// Stockinette on the Flakes scarf. Each stitch has two rising legs
+// and the next row tucks under them. The neck wraps at radius 13 cm.
+fn knit_stitch(at: vec2f) -> f32 {
+    let x = abs(fract(at.x * (144. / (6.2831853 * .13))) - .5);
+    let y = abs(fract(at.y / .0045 - 1.17 * x) - .5);
+    let wale = .15 + .85 * smoothstep(0., .22, min(x, .5 - x));
+    return wale * (1. - smoothstep(0., .50, y));
 }
 
 // Height in metres. Long loose folds cross shorter ones at an elbow or
@@ -455,15 +654,24 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         }
     }
     if macro_w > 0. {
-        if weave == KNIT {
+        if weave == KNIT && m.pattern == f32(FLAKES) {
+            h += fine * .000225 * (knit_stitch(at) - .31);
+        } else if weave == KNIT {
             // Rounded vertical ribs and paired loops of yarn.
             let rib = knit_rib(at.x);
             let pair = 4. * rib * (1. - rib);
             let row = at.y * (6.2831853 / .0075) + 2.8 * rib;
             let looped = (.3 + .7 * pair) * (.35 + .65 * cos(row));
             h += macro_w * .00095 * rib + fine * .00037 * looped;
+        } else if weave == FLEECE && m.folds > 0. {
+            // Fine pile follows the curl of the larger tufts. Keep the
+            // strands softer than the checks that run through them.
+            let tuft = field(at * vec2f(96., 115.));
+            let nap = noise(at * vec2f(301., 246.) + 1.4 * tuft.yz);
+            let tip = noise(at * vec2f(668., 514.) - tuft.yz);
+            h += macro_w * .00145 * (tuft.x - .5) + fine * (.00085 * (nap - .5) + .00049 * (tip - .5));
         } else if weave == FLEECE {
-            // High-loft clumped sherpa tufts at 3 m plus fine pile close up.
+            // The plinth and hat trim use the original coarse, rigid pile.
             h += macro_w * .0026 * (noise(at * 92.) - .5) + fine * .0018 * (noise(at * 340.) + .45 * noise(at * 700.));
         }
     }
@@ -535,13 +743,15 @@ struct Shade {
     @builtin(sample_mask) samples: u32
 }
 
-@fragment fn worn(t: Body) -> Shade {
+@fragment fn worn(t: Body, @builtin(front_facing) outside: bool) -> Shade {
     let m = skier.table[t.slot];
     let weave = u32(m.weave + .5);
     let away = length(t.p);
     let v = -t.p / away;
     let dx = dpdx(t.p);
     let dy = dpdy(t.p);
+    // Taken here because derivatives must stay outside the branches.
+    let sewn = array<vec3f, 2>(dpdx(t.bind), dpdy(t.bind));
     // Width of a pixel on the cloth, m.
     let pixel = length(fwidth(t.p));
     // Never far from its width in the world: at a crown the coordinates run
@@ -588,30 +798,51 @@ struct Shade {
     let pocket = select(0., real.y, sack);
     var hollow = 1.;
     if detail {
-        let fine = select(saturate(1.6 - w * 420.), yarn, weave == KNIT);
+        let fine = select(saturate(1.6 - w * 420.), yarn, weave == KNIT || (weave == FLEECE && m.folds > 0.));
         let width = select(select(w, yarn_width, woven), .70 * pixel, weave == SHELL);
         let large = select(saturate(1.95 - width * 220.), 1. - smoothstep(.003, .006, width), weave == KNIT);
         let continuous = select(panel, 1., weave == SHELL);
         let macro_w = large * select(1., continuous, woven);
         let folds = continuous * (1. - smoothstep(vec2f(.012, .005), vec2f(.031, .015), vec2f(width)));
-        let h = relief(m, weave, at, edges, t.state.z, fine, macro_w, folds, pocket);
-        let hx = relief(m, weave, at + ax, edges + ex, t.state.z, fine, macro_w, folds, pocket) - h;
-        let hy = relief(m, weave, at + ay, edges + ey, t.state.z, fine, macro_w, folds, pocket) - h;
+        // Drawn tight, the cloth has no small folds either.
+        let squeeze = t.state.z * saturate(1. + t.crook);
+        let taut = 1. - .7 * saturate(-t.crook);
+        let h = relief(m, weave, at, edges, squeeze, fine, macro_w, folds * taut, pocket);
+        var hx = relief(m, weave, at + ax, edges + ex, squeeze, fine, macro_w, folds * taut, pocket) - h;
+        var hy = relief(m, weave, at + ay, edges + ey, squeeze, fine, macro_w, folds * taut, pocket) - h;
+        // Leather and thick fleece fold less than a shell.
+        let deep = saturate(t.crook) * folds.x * min(m.folds * 9., .0125);
+        var valley = 0.;
+        if deep > .0001 {
+            let g = gathers(lane(t.bind));
+            hx += deep * (gathers(lane(t.bind + sewn[0])) - g);
+            hy += deep * (gathers(lane(t.bind + sewn[1])) - g);
+            valley = saturate(-g * 1.7) * deep / .0125;
+        }
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
         let slope = (r1 * hx + r2 * hy) * sign(det) / max(abs(det), 1e-12);
         let steep = length(slope);
         // At a seam between pieces the coordinates jump.
-        let sane = select(0., min(1., .68 / max(steep, 1e-4)), steep < 6.);
+        let sane = select(0., min(1., (.68 + .5 * saturate(t.crook)) / max(steep, 1e-4)), steep < 6.);
         n = normalize(flat_n - slope * sane);
         if m.folds > 0. {
-            hollow = 1. - .34 * saturate(-h / m.folds);
+            hollow = (1. - .34 * saturate(-h / m.folds)) * (1. - .62 * valley);
         }
     }
 
+    if !outside {
+        // Only a lens on the helmet sees the inside of a sleeve, over the end
+        // where it is cut off. Flat plain cloth there closes the end.
+        n = v;
+        hollow = 1.;
+    }
+
     var dye = m.main;
-    if weave == SKIN {
+    if !outside {
+        // No pattern goes round the inside.
+    } else if weave == SKIN {
         dye = visage(m, t.cloth, t.edge, t.bind.z, w, line.xy);
     } else if weave == EYE {
         dye = gazing(m, t.cloth, w);
@@ -630,6 +861,8 @@ struct Shade {
             let gap = abs(fract(t.cloth / .006) - .5) * .006;
             let grid = inside(.00030 - min(gap.x, gap.y), max(yarn_width, .00045));
             dye *= 1. + yarn * (.215 * fibre + .079 * (grid - .19));
+        } else if m.pattern == f32(FLAKES) {
+            dye *= 1. + yarn * (.21 * fibre + .24 * (knit_stitch(t.cloth) - .31));
         } else {
             dye *= 1. + yarn * (.34 * fibre + .16 * (knit_rib(t.cloth.x) - .5));
         }
@@ -691,6 +924,20 @@ struct Shade {
     let lowHem = 1. - smoothstep(.10, .30, t.bind.y);
     let top = m.span.z < 0.;
     let cloth = weave == SHELL || weave == KNIT || weave == FLEECE;
+    let soaked = mix(skier.wet.x, skier.wet.y, smoothstep(.86, 1.04, t.bind.y));
+    if soaked > .01 && (cloth || weave == LEATHER) {
+        // Water fills the air between the threads, so less light finds its way back
+        // out. It runs down, so shoulders and knees dry first and hems and cuffs last.
+        let patchy = grain(t.bind * 7. + 2.7) * .65 + grain(t.bind * 26.) * .35;
+        let drains = .30 * saturate(t.ledge) + .16 * saturate(t.bind.y - .2)
+            - .22 * smoothstep(.10, .0, abs(t.bind.y - .90)) - .22 * lowHem;
+        let damp = smoothstep(.10, .48, soaked * 1.25 - .62 * patchy - drains + .12) * (1. - flesh);
+        let deep = select(.54, .44, weave == KNIT || weave == FLEECE);
+        // The colour that is left is fuller.
+        let full = dye / max(max(dye.x, max(dye.y, dye.z)), .02);
+        dye *= mix(vec3f(1.), deep * mix(vec3f(1.), full, .22), damp);
+        gloss = mix(gloss, max(gloss, select(.40, .62, weave == SHELL || weave == LEATHER)), damp);
+    }
     let cuff = smoothstep(.33, .56, abs(t.bind.x))
         * (1. - smoothstep(1.34, 1.5, t.bind.y)) * (1. - lowHem);
     // As the coat thins, body warmth clears the jacket and sleeves
@@ -703,8 +950,12 @@ struct Shade {
     // of a pack. Use the resting slope so a turn cannot shake it on/off.
     let shelf = smoothstep(.34, .88, t.ledge);
     let trap = select(0., .34 * shelf + .16 * saturate(t.state.z + (1. - hollow) * 2.), cloth);
-    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth + trap);
-    let load = max(loose, packed);
+    // Hands sit low in the bind pose. Give gloves and sleeves the
+    // jacket's faster thaw, with a little pickup from low spray.
+    let high = max(smoothstep(.34, 1.32, t.bind.y), .86 * cuff);
+    let received = mix(skier.origin.w, max(skier.state.y, skier.state.z), high);
+    let loose = t.state.y * received * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth + trap);
+    let load = select(0., max(loose, packed), outside);
     var snow = 0.;
     var thick = 0.;
     var snowBlend = 0.;
@@ -721,18 +972,33 @@ struct Shade {
         let grit = mix(.5, grain(s * 126. + vec3f(lumps, 3.7, 1.9)), crumbs);
         let flecks = mix(.5, grain(s * 315. + 11.), crystals);
         let ridges = mix(.5, grain(s * stretch * 173. + 23.), crumbs);
+        // From inside the helmet a sleeve is half a metre away. Break the
+        // crumbs on cloth into powder there.
+        let close = select(1. - smoothstep(.0011, .0024, pixel), 0., top);
+        let fine = mix(.5, .6 * grain(s * 430. + 31.) + .4 * grain(s * 990. + 7.), close);
+        // Cloth pulled long over a bent wrist sheds its snow. The pattern
+        // would smear along it.
+        let taut = select(smoothstep(.34, .74, 1. / stretched(sewn[0], sewn[1], dx, dy)), 1., top);
         let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
         let fold = saturate((1. - hollow) * 3.2 + t.state.z * .75);
         let keep = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
         let lie = (.59 * shelf + lowHem * .59 + seamTrap + .56 * fold + cuff * .38)
-            * max(keep, saturate(fold + seamTrap + cuff * .7)) + .42 * packed;
-        let want = saturate(load * lie * 1.18);
-        let cells = .34 * driftCell + .26 * lumps + .15 * grit + .14 * ridges + .11 * flecks;
-        let level = cells - (.73 - .365 * want);
-        let width = .022 + min(.145, 11. * pixel);
+            * max(keep, saturate(fold + seamTrap + cuff * .7)) + .42 * packed
+            // Cloth that lay on the slope has snow rubbed into all of it, not only its folds.
+            + select(.12, .62, cloth) * packed * smoothstep(.35, .95, t.contact);
+        let want = saturate(load * lie * 1.18) * taut;
+        let crumbly = .34 * driftCell + .26 * lumps + .15 * grit + .14 * ridges + .11 * flecks;
+        let powdery = .52 * driftCell + .30 * lumps + .18 * fine;
+        let level = mix(crumbly, powdery, close) - (.73 - .365 * want);
+        let width = .022 + min(.145, 11. * pixel) + .075 * close;
         let bank = smoothstep(-width, width + .048, level) * smoothstep(.03, .50, want);
         // Grains that stick in the weave beyond the compacted patch.
-        let scattered = smoothstep(.55, .73, .18 * lumps + .32 * grit + .5 * flecks);
+        // Close by it is a thin film that lets the cloth show through, thick
+        // in the drifts and bare between them.
+        let coarse = smoothstep(.55, .73, .18 * lumps + .32 * grit + .5 * flecks);
+        let drifts = smoothstep(.40, .74, .56 * driftCell + .44 * lumps + .14 * (fine - .5));
+        let sifted = drifts * (.30 + .42 * fine);
+        let scattered = mix(coarse, sifted, close);
         // Beyond the last visible crumb keep a thin, patchy dusting.
         // Otherwise every grain shrinks to the mean before thresholding.
         let powder = smoothstep(.36, .67, .6 * driftCell + .4 * lumps);
@@ -826,7 +1092,7 @@ struct Shade {
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
         c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
-        return Shade(vec4f(air(t.p, c), 0.), veil(t));
+        return Shade(vec4f(air(t.p, c), 0.), veil(t, outside));
     }
 
     // Pile and folds let a little sun around the edge; technical shell stays crisp.
@@ -902,5 +1168,5 @@ struct Shade {
     let fuzz = m.sheen * pow(1. - ndv, fuzz_exp);
     c += mix(dye, vec3f(.58, .72, .94), .32) * fuzz * (fill + .30 * frame.direct.rgb * lit * saturate(ndl + .4) + .25 * lampLight);
     c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
-    return Shade(vec4f(air(t.p, c), 0.), veil(t));
+    return Shade(vec4f(air(t.p, c), 0.), veil(t, outside));
 }

@@ -4,7 +4,9 @@ use super::*;
 use crate::camera::photo::{FOV, Lens};
 
 mod focus;
+mod lenses;
 pub(crate) use focus::{APERTURES, FAR, Plane};
+pub(crate) use lenses::LensChoice;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Command {
@@ -20,6 +22,7 @@ pub(crate) enum Command {
     Auto,
     Distance(f64),
     Aperture(usize),
+    FitLens(LensChoice),
     Peaking,
     Fov(f64),
     Roll(f64),
@@ -27,6 +30,7 @@ pub(crate) enum Command {
 
 pub(crate) struct Photo {
     pub camera: Lens,
+    pub lens: LensChoice,
     pub focus: focus::Controls,
     pub grid: bool,
     pub fine: bool,
@@ -35,9 +39,30 @@ pub(crate) struct Photo {
     // A stick or trigger already held while entering is still a menu or
     // transport gesture. Release axes independently, as on the map.
     held: [bool; 3],
+    // Signed seconds on the focus or zoom control. Reversing starts a fine adjustment.
+    lens_hold: f64,
 }
 
 impl GameSession {
+    /// Photo mode is in front of everything else and answers only these two.
+    pub(super) fn photo_command(&mut self, cmd: &UiCommand) {
+        match cmd {
+            UiCommand::Back => {
+                self.photo = None;
+                if self.screen == Screen::Pause {
+                    self.end_ridge_capture();
+                }
+                if self.screen == Screen::Replay {
+                    self.replay.playback.wake();
+                }
+                self.camera_cut_needed = true;
+                self.play_ui(UiSound::Back);
+            }
+            UiCommand::Photo(action) => self.frame_photo(*action),
+            _ => {}
+        }
+    }
+
     pub(super) fn frame_photo(&mut self, command: Command) {
         use Command::*;
         if command == Open {
@@ -48,26 +73,35 @@ impl GameSession {
             {
                 return;
             }
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             self.begin_ridge_capture();
             let pan = self
-                .replay_player
+                .replay
+                .player
                 .as_ref()
                 .and_then(ReplayPlayer::orbit_pan);
+            let (view, subject) = self.shot_subject();
             self.photo = Some(Photo {
-                camera: Lens::new(self.last_view, &self.last_snapshot, pan),
+                camera: Lens::new(view, subject, pan),
                 focus: Default::default(),
+                lens: LensChoice::Original,
                 grid: false,
                 fine: false,
                 hidden: false,
                 shutter: false,
                 held: [false; 3],
+                lens_hold: 0.,
             });
             self.camera_cut_needed = true;
             self.play_ui(UiSound::Select);
             return;
         }
         let Some(photo) = &mut self.photo else { return };
+        if matches!(
+            command,
+            Reset | FocusTools | Auto | Spot(_) | Distance(_) | Fov(_)
+        ) {
+            photo.lens_hold = 0.;
+        }
         match command {
             Orbit => photo.camera.toggle_orbit(&*self.ride.hill),
             Fine => photo.fine = !photo.fine,
@@ -75,6 +109,7 @@ impl GameSession {
             Hide => photo.hidden = !photo.hidden,
             Reset => {
                 photo.camera.reset();
+                photo.lens = LensChoice::Original;
                 photo.focus = Default::default();
             }
             Save => photo.shutter = true,
@@ -82,6 +117,7 @@ impl GameSession {
             Spot(uv) => photo.focus.spot(uv),
             Auto => photo.focus.set(Plane::Auto),
             Distance(m) => photo.focus.set(Plane::manual(m)),
+            FitLens(choice) => photo.fit_lens(choice),
             Aperture(index) => photo.focus.stop = index.min(APERTURES.len() - 1),
             Peaking => photo.focus.peaking = !photo.focus.peaking,
             Fov(fov) => photo.camera.view.fov = fov.clamp(FOV[0], FOV[1]),
@@ -120,6 +156,9 @@ impl GameSession {
             return;
         }
         let photo = self.photo.as_mut().unwrap();
+        if p.next_lens && !focusing {
+            photo.fit_lens(photo.lens.next());
+        }
         let step = dt * if photo.fine { 0.14 } else { 1. };
         let [mut walk, mut aim, mut lift] = axes(input, look);
         for (value, held) in [&mut walk, &mut aim, &mut lift]
@@ -133,10 +172,16 @@ impl GameSession {
         }
         let motion = DVec3::new(walk.x, lift.x - lift.y, walk.y);
         photo.camera.travel(step, motion, aim, &*self.ride.hill);
+        let direction = f64::from(p.lens);
+        let held = (photo.lens_hold * direction).max(0.);
+        photo.lens_hold = direction * (held + dt).min(0.64);
+        // Start slowly for taps, then reach full speed over a half-second hold.
+        let ramp = ((held + dt * 0.5 - 0.16) / 0.48).clamp(0., 1.);
+        let turn = direction * step * (0.04 + 0.96 * ramp);
         if focusing {
             if p.lens != 0 {
                 // Equal time per doubling, including when starting from a spot.
-                let metres = photo.distance() * (step * 2. * f64::from(p.lens)).exp();
+                let metres = photo.distance() * (turn * 2.).exp();
                 photo.focus.set(Plane::manual(metres));
             }
             let change = isize::from(a.tab_next) - isize::from(a.tab_prev);
@@ -149,7 +194,7 @@ impl GameSession {
         }
         let view = &mut photo.camera.view;
         if p.lens != 0 {
-            view.fov = (view.fov + step * 40. * f64::from(p.lens)).clamp(FOV[0], FOV[1]);
+            view.fov = (view.fov + turn * 40.).clamp(FOV[0], FOV[1]);
         }
         if p.roll != 0 {
             view.roll = firn_sim::math::wrap_angle(view.roll + step * 1.3 * f64::from(p.roll));

@@ -5,83 +5,49 @@
 //! See `SPEC.md` section 10 and stage 7 in section 16.
 
 pub mod animate;
+mod arms;
+mod back;
+mod balance;
 mod clear;
+mod cling;
 pub(crate) mod cloth;
 mod contact;
 pub mod draw;
+pub(crate) mod dusted;
 mod fall;
 mod flight;
 mod hair;
+mod head;
+mod hips;
 pub mod ik;
 mod joints;
+mod landing;
+mod legs;
 pub mod look;
 pub mod model;
+mod mood;
+mod motion;
 pub mod people;
+mod pivot;
 mod plant;
+mod reading;
 pub mod skeleton;
 pub(crate) mod ski;
 mod slide;
 pub(crate) mod springs;
 mod trunk;
+mod tumble;
+mod tuning;
+mod wet;
 
 #[cfg(test)]
 mod tests;
-
-use serde::{Deserialize, Serialize};
 
 pub use animate::{AnimView, Animator, THICK};
 pub use flight::FlightTuning;
 pub use look::Look;
 pub use skeleton::{Bone, SKI_BONES};
-
-/// Tunables loaded from `data/character.ron`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CharacterTuning {
-    pub leg_soft_ratio: f64,
-    pub arm_soft_ratio: f64,
-    pub cruise_leg_ratio: f64,
-    pub bump_hip_roll_gain: f64,
-    pub torso_lag_omega: f64,
-    pub landing_compress_depth: f64,
-    pub landing_omega: f64,
-    pub landing_zeta: f64,
-    pub turn_glance_rad: f64,
-    pub knee_turn_drive: f64,
-    pub look_ahead_secs: f64,
-    pub head_smooth_tau: f64,
-    pub hand_spring_omega: f64,
-    /// Hands on a rail, from the chest: out, up and forward, m.
-    pub slide_hand: [f64; 3],
-    pub pole_plant_lead_secs: f64,
-    pub pole_plant_hold_secs: f64,
-    pub pole_plant_release_secs: f64,
-    /// How far clear of the snow a skier carries the pole tips, m.
-    pub pole_carry: f64,
-    pub pole_swing_omega: f64,
-    pub pole_swing_zeta: f64,
-    pub ragdoll_blend_secs: f64,
-    /// Seconds to blend from the last pose on the way up into live steering.
-    pub rise_blend_secs: f64,
-    /// Time to lose a full coating at cruising speed on firm snow.
-    pub snow_cling_fade_secs: f64,
-    pub micro_shake_scale: f64,
-    pub breathing_hz: f64,
-    pub flight: FlightTuning,
-}
-
-impl Default for CharacterTuning {
-    fn default() -> Self {
-        Self::from_ron(include_str!("../../../../data/character.ron"))
-            .expect("embedded data/character.ron must be valid RON")
-    }
-}
-
-impl CharacterTuning {
-    /// Parses tuning data from a RON string (works on native and `wasm32`).
-    pub fn from_ron(src: &str) -> Result<Self, ron::error::SpannedError> {
-        ron::from_str(src)
-    }
-}
+pub use tuning::CharacterTuning;
 
 #[cfg(test)]
 mod flight_tests;
@@ -90,3 +56,5 @@ mod pose_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod motion_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal_tests;

@@ -1,7 +1,7 @@
-mod corner;
+pub(super) mod corner;
 mod lift;
 mod recovery;
-mod technique;
+pub(super) mod technique;
 
 use super::*;
 use crate::game::TURNED_OVER;
@@ -19,7 +19,7 @@ pub(super) fn draw_skiing(
     let aspect = screen.width() / screen.height().max(1.0);
     let scale = scale.min(screen.width() / 780.);
 
-    if session.settings.hud == HudMode::Minimal {
+    if session.settings.ui.hud == HudMode::Minimal {
         map::bearing(ctx, theme, session, scale);
     }
 
@@ -43,7 +43,7 @@ pub(super) fn draw_skiing(
                 theme,
                 px,
                 "Pin",
-                &session.settings.units.height_text(dist),
+                &session.settings.ui.units.height_text(dist),
                 theme.accent_warm(),
                 scale,
             );
@@ -52,13 +52,13 @@ pub(super) fn draw_skiing(
 
     // Approach beacon for the active run's finish portal (stays visible over crests
     // and clears once the 3D alpine arch fills the view).
-    if session.settings.hud == HudMode::Minimal
+    if session.settings.ui.hud == HudMode::Minimal
         && session.expedition.is_none()
         && session.race.on().is_none()
         && session.camera.mode != CamMode::Scout
         && session.last_snapshot.mode != SkierMode::Crashed
         && let Some((goal, dist)) = session.finishes.approaching(
-            session.settings.drop_index,
+            session.settings.run.drop_index,
             session.last_snapshot.com,
             320.0,
         )
@@ -79,7 +79,7 @@ pub(super) fn draw_skiing(
             theme,
             px,
             &goal.label,
-            &session.settings.units.distance_text(dist),
+            &session.settings.ui.units.approach_text(dist),
             theme.accent_warm(),
             scale,
         );
@@ -94,22 +94,21 @@ pub(super) fn draw_skiing(
         expedition::hud(&fg, theme, session, e, scale);
     }
 
-    if session.settings.hud != HudMode::Off
+    if session.settings.ui.hud != HudMode::Off
         && session.expedition.is_none()
         && session.race.on().is_none()
         && session.camera.mode != CamMode::Scout
         && let Some(arrival) = session.finishes.arrival()
         && (session.last_snapshot.mode != SkierMode::Crashed
-            || matches!(
-                arrival.outcome,
-                crate::game::finishes::ArrivalOutcome::Complete
-                    | crate::game::finishes::ArrivalOutcome::Crashed
-            ))
+            || arrival.outcome != crate::game::finishes::ArrivalOutcome::Missed)
     {
         paint_arrival(&fg, theme, session, arrival, scale);
     }
 
-    if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
+    if session.settings.ui.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
+        if session.settings.ui.minimap && session.confirm.is_none() && !session.on_ridge() {
+            map::minimap(&fg, session, scale);
+        }
         corner::on_snow(&fg, scale, || {
             corner::speed(&fg, theme, session, scale);
             if session.race.on().is_none()
@@ -117,7 +116,7 @@ pub(super) fn draw_skiing(
                 && !session.ride.is_playing_back()
                 && session.finishes.arrival().is_none()
             {
-                corner::combo(&fg, theme, &session.score, scale);
+                corner::combo(&fg, theme, &session.segment.score, scale);
             }
         });
     }
@@ -136,7 +135,7 @@ pub(super) fn draw_skiing(
     }
 
     if session.camera.mode == CamMode::Scout {
-        let run = session.drop_infos.get(session.settings.drop_index);
+        let run = session.drop_infos.get(session.settings.run.drop_index);
         let title = if session.scout_from_overview
             && let Some(info) = run
         {
@@ -192,36 +191,35 @@ pub(super) fn draw_skiing(
         return UiCommand::None;
     }
     if session.camera.mode == CamMode::Scout && session.scout_from_overview {
-        return action_bar(
-            ctx,
-            theme,
-            device,
-            session.pad_style(),
-            &[
-                (PromptGlyph::Fly, "Fly", UiCommand::None),
-                (PromptGlyph::Orbit, "Look", UiCommand::None),
-                (
-                    PromptGlyph::Zoom,
-                    if device == InputDevice::Gamepad {
-                        "Down / up"
-                    } else {
-                        "Up / down"
-                    },
-                    UiCommand::None,
-                ),
-                (PromptGlyph::Confirm, "Drop in", UiCommand::DropIn),
-                (PromptGlyph::Back, "Back to setup", UiCommand::Back),
-            ],
-            scale,
-        );
+        let mut actions = vec![
+            (PromptGlyph::Fly, "Fly", UiCommand::None),
+            (PromptGlyph::Orbit, "Look", UiCommand::None),
+            (
+                PromptGlyph::Zoom,
+                if device == InputDevice::Gamepad {
+                    "Down / up"
+                } else {
+                    "Up / down"
+                },
+                UiCommand::None,
+            ),
+        ];
+        if let Some(label) = session.camera.flyover_action() {
+            actions.push((PromptGlyph::ActionY, label, UiCommand::ScoutFlyover));
+        }
+        actions.extend([
+            (PromptGlyph::Confirm, "Drop in", UiCommand::DropIn),
+            (PromptGlyph::Back, "Back to setup", UiCommand::Back),
+        ]);
+        return action_bar(ctx, theme, device, session.pad_style(), &actions, scale);
     }
     if session.last_snapshot.mode == SkierMode::Crashed {
         // Ignore inputs carried through the first part of a fall.
-        if session.last_snapshot.rise == 0. && session.crash_timer > 0.35 {
+        if session.last_snapshot.rise == 0. && session.segment.crash_timer > 0.35 {
             return recovery::fall(ctx, theme, session, device, scale);
         }
     } else if session.camera.mode != CamMode::Scout {
-        if session.restart_hold_progress > 0.01 {
+        if session.segment.restart_hold_progress > 0.01 {
             corner::on_snow(&fg, scale, || {
                 recovery::restart(&fg, theme, session, device, scale)
             });
@@ -252,9 +250,9 @@ fn paint_arrival(
     let mut p = p.clone();
     p.set_opacity(alpha);
     let screen = p.clip_rect();
-    let units = session.settings.units;
+    let units = session.settings.ui.units;
     let (title, detail, accent) = match arrival.outcome {
-        ArrivalOutcome::Complete => {
+        ArrivalOutcome::Complete | ArrivalOutcome::Tumbled => {
             let title = if arrival.is_target {
                 if arrival.destination.eq_ignore_ascii_case(&arrival.run_name) {
                     format!("{} complete", arrival.run_name)
@@ -270,6 +268,11 @@ fn paint_arrival(
                 units.height_text(arrival.vertical),
                 units.speed_text(arrival.top_speed),
             );
+            let detail = if arrival.outcome == ArrivalOutcome::Tumbled {
+                format!("Finished, the hard way   ·   {detail}")
+            } else {
+                detail
+            };
             (title, detail, theme.accent_warm())
         }
         ArrivalOutcome::Crashed => (

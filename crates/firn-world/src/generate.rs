@@ -2,11 +2,12 @@
 //! grooming and the trail overlay agree even after loading a cache.
 mod freefall;
 pub(crate) mod kilometre;
+mod switchyard;
+mod wishbone;
 
-use crate::park::{Park, Plan};
 use crate::{
     Mountain, Mountainside,
-    mountain::{Ground, POST, Ridge, Wear, metres},
+    mountain::{POST, metres},
 };
 use firn_sim::math::{cos, exp, hypot, hypotf, lerp, sin, smoothstep as ease, tan};
 use firn_sim::transition::Shape;
@@ -48,6 +49,9 @@ pub(crate) struct Run {
     /// line it has narrowed to the rest. Nothing stands within 1.6 half widths there.
     #[serde(default)]
     pub mouth: Option<(f64, f64, f64)>,
+    /// Metres at each end left to a shared station approach.
+    #[serde(default)]
+    pub aprons: (f64, f64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,34 +84,19 @@ pub struct Jump {
     pub lip: Lip,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Line {
-    pub width: f64,
-    pub relief: f64,
-    pub path: Vec<(f64, f64)>,
-}
-
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Stamp {
-    Bowl(f64, f64, f64, f64, f64),
-    Couloir(f64, f64, f64, f64, f64),
-    Gully(f64, f64, f64, f64, f64),
     Spines(f64, f64, f64, f64, f64),
     CliffBand(f64, f64, f64, f64, f64),
     WindLip(f64, f64, f64, f64, f64),
     Roller(f64, f64, f64, f64, f64),
     Pillows(f64, f64, f64, f64, f64),
-    Piste(f64, f64, f64, f64, f64),
-    CatTrack(f64, f64, f64, f64, f64),
-    Flatten(f64, f64, f64, f64, f64),
     Raise(f64, f64, f64, f64, f64),
     Lower(f64, f64, f64, f64, f64),
-    Smooth(f64, f64, f64, f64, f64),
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Relief {
+pub(crate) struct Relief {
     pub detail: f64,
-    pub ridge: f64,
     pub rock: f64,
 }
 pub const GROOM: u8 = 1;
@@ -163,152 +152,23 @@ pub(crate) fn curve(knots: &[(f64, f64)], z: f64, swap: bool) -> f64 {
         + (b - a) * t * (1. - t) * ((1. - t) * (k - m) / (b - l) - t * (s - h) / (r - a))
 }
 
-impl Ridge {
-    /// Heights of the bare land at every `POST`. Drawn for a square of 3.2 km and
-    /// stretched for others.
-    fn skeleton(&self, side: usize, seed: u64, r: Relief) -> Vec<f32> {
-        let k = ((side - 1) * POST) as f64 / 3200.;
-        let summit = self.face[0].1;
-        let mut h = Vec::with_capacity(side * side);
-        for j in 0..side {
-            let z = j as f64 * 8.;
-            let bench = self.piste_x(z);
-            let lines: Vec<_> = self
-                .lines
-                .iter()
-                .map(|l| (curve(&l.path, z, true), l.width, l.relief))
-                .collect();
-            for i in 0..side {
-                let x = i as f64 * 8.;
-                let warp = 58. * noise(seed, x / 305., z / 389.)
-                    + 17. * noise(seed ^ 15, x / 98., z / 152.);
-                let crest =
-                    curve(&self.crest, x, false) + 11. * noise(seed ^ 32, x / 89., z / 124.);
-                let d = z - crest;
-                let crown = curve(&self.crown, x, false);
-                let chain = d + ease(0., 910. * k, d) * (crest - 300. * k);
-                let base = if d < 0. {
-                    crown + 0.70 * d
-                } else {
-                    curve(&self.face, chain, false) + (crown - summit) * ease(1150. * k, 0., d)
-                };
-                let mut ribs = 0.;
-                for &(mid, width, amp) in &lines {
-                    let t = (x + warp - mid) / width;
-                    let profile = if amp > 0. {
-                        exp(-1.58 * (t * t + 0.003).sqrt())
-                    } else {
-                        exp(-t * t)
-                    };
-                    ribs += amp * profile
-                }
-                let mut a = (x + warp) / 170.;
-                let mut b = (z + 77. * noise(seed ^ 4, x / 249., z / 344.)) / 268.;
-                let mut detail = 0.;
-                for amp in [20., 9., 4., 1.95, 0.9] {
-                    let n = noise(seed ^ 17, a, b);
-                    detail += amp * (0.36 - n.abs() + 0.4 * n);
-                    (a, b) = (1.74 * a - 1.02 * b, 1.02 * a + 1.74 * b);
-                }
-                let fade = ease(2950. * k, 1130. * k, z);
-                let relief = r.ridge * ribs * ease(0., 380. * k, d) * fade;
-                let rough = detail * r.detail * (0.15 + 0.58 * fade);
-                let edge = 0.47
-                    * ((x - 2990. * k).max(0.) + (140. * k - x).max(0.))
-                    * ease(2300. * k, 400. * k, z);
-                let shelf = curve(&self.shoulder, z, false);
-                let blend = ease(2250. * k, bench - 40., x + 0.23 * warp);
-                let east = shelf
-                    + 0.065 * (x - bench)
-                    + 21.
-                        * noise(seed ^ 5, x / 221., z / 293.)
-                        * ease(10., 210., (x - bench).abs());
-                let y = lerp(base + relief, east, blend)
-                    + rough
-                        * (1. - 0.38 * blend)
-                        * (0.15 + 0.85 * ease(0., 150., (x - bench).abs()))
-                    - edge;
-                // The river drains west. A low opposite bank closes the valley.
-                let river = 3060. * k + 42. * sin(x / 345.) + 31. * noise(seed, x / 280., 3.);
-                let bench_height = self.valley
-                    + 0.006 * x
-                    + 0.23 * (z - river - 31.).max(0.)
-                    + 0.09 * (river - z).max(0.);
-                h.push(lerp(
-                    y,
-                    bench_height,
-                    ease(2730. * k, river, z) * ease(46., 311., (x - bench).abs()),
-                ) as f32)
-            }
-        }
-        h
-    }
-}
-
 /// Shares of the time it takes to shape the ground, for a progress bar.
-const ERODED: f32 = 0.15;
+const DRAINED: f32 = 0.15;
 const DETAILED: f32 = 0.25;
 
 impl Mountain {
-    /// Builds the bare ground. `r` sets the strength of the invented detail.
-    /// The posts of a park for everything that reads the 2 m ground.
-    fn lay_lanes(self: &Arc<Self>, plan: &Plan) -> Mountainside {
-        let park = Park::build(plan, self.size, self.heights, self.seed);
-        let (n, m) = (self.size / 2 + 1, self.size / 4 + 1);
-        let at = |k: usize, n: usize, step: f64| ((k % n) as f64 * step, (k / n) as f64 * step);
-        Mountainside {
-            mountain: self.clone(),
-            ground: (0..n * n)
-                .map(|k| at(k, n, 2.))
-                .map(|(x, z)| park.surface(x, z).height as f32)
-                .collect(),
-            mask: (0..m * m)
-                .map(|k| at(k, m, 4.))
-                .map(|(x, z)| {
-                    let mut flags = park.mask(x);
-                    for shape in &self.curved.list {
-                        if shape.covers(x, z, 6.) {
-                            flags |= GROOM | CLEAR | TRAIL | BUILT;
-                        } else if shape.covers(x, z, 14.) {
-                            flags |= CLEAR;
-                        }
-                    }
-                    flags
-                })
-                .collect(),
-            park: Some(Box::new(park)),
-        }
-    }
-
-    pub fn generate_ground(self: &Arc<Self>, r: Relief) -> Mountainside {
-        self.shape(r, &|_| {})
-    }
-    /// The same, and tells how far it is, up to 1.
-    pub(crate) fn shape(self: &Arc<Self>, r: Relief, tell: &dyn Fn(f32)) -> Mountainside {
+    /// Shapes the bare ground and tells how far it is, up to 1.
+    pub(crate) fn shape(self: &Arc<Self>, tell: &dyn Fn(f32)) -> Mountainside {
+        let r = self.relief;
         let seed = self.seed;
         let (n, m, c) = (self.size / 2 + 1, self.size / 4 + 1, self.size / POST + 1);
-        let (mut coarse, wear) = match &self.ground {
-            Ground::Ridge(ridge) => (ridge.skeleton(c, seed, r), Wear { rain: 5, slides: 4 }),
-            Ground::Stored(wear) => (self.stored(c), *wear),
-            Ground::Slope(points) => {
-                let row = |j: usize| curve(points, (j * POST) as f64, false) as f32;
-                let rows = (0..c * c).map(|k| row(k / c)).collect();
-                (rows, Wear { rain: 0, slides: 0 })
-            }
-            Ground::Lanes(plan) => return self.lay_lanes(plan),
-        };
-        erode(&mut coarse, c, wear);
-        tell(ERODED);
-        // Toward the river of a ridge the ground calms down.
-        let stretch = self.size as f64 / 3200.;
-        let calm = |z| match self.ground {
-            Ground::Ridge(_) => ease(3090. * stretch, 2540. * stretch, z),
-            _ => 1.,
-        };
+        let mut coarse = self.stored(c);
+        drain(&mut coarse, c);
+        tell(DRAINED);
         let mut h = Vec::with_capacity(n * n);
         for j in 0..n {
             let z = j as f64 * 2.;
-            tell(ERODED + (DETAILED - ERODED) * j as f32 / n as f32);
+            tell(DRAINED + (DETAILED - DRAINED) * j as f32 / n as f32);
             let i0 = (j / 4).min(c - 2);
             let v = j as f64 / 4. - i0 as f64;
 
@@ -346,18 +206,7 @@ impl Mountain {
                 .sqrt()
                     / 8.;
                 let crag = ease(0.58, 1.04, slope);
-                let scale = calm(z) * (0.14 + 1.62 * crag + 0.47 * ease(0., 0.78, warp));
-                for &band in &self.bands {
-                    let delta = y - band - 0.06 * x - 19. * warp;
-                    if delta.abs() < 60. {
-                        let hardness = ease(-0.2, 0.45, noise(seed ^ 71, x / 170., band / 96.));
-                        y += crag
-                            * r.rock
-                            * hardness
-                            * ease(60., 3., delta.abs())
-                            * (ease(-1., 1., delta) - 0.5);
-                    }
-                }
+                let scale = 0.14 + 1.62 * crag + 0.47 * ease(0., 0.78, warp);
                 y += r.detail
                     * scale
                     * (0.64 * noise(seed ^ 45, (x + 22. * warp) / 17., (z + 12. * warp) / 24.)
@@ -379,7 +228,7 @@ impl Mountain {
             m,
         };
         for &stamp in &self.stamps {
-            self.stamp(stamp, &mut land, seed)
+            Self::stamp(stamp, &mut land, seed)
         }
         fracture_rock(&mut land.h, n, seed, r);
         // Freefall supplies the raw banks. Grade the neighboring pistes over
@@ -413,10 +262,21 @@ impl Mountain {
             n,
         };
         crate::shapes::sculpt(self, scape);
+        let yard = self
+            .drops
+            .iter()
+            .position(|d| d.name == "The Flats")
+            .filter(|&i| self.id == "horseshoe" && i + 4 <= self.drops.len());
         for jump in &self.jumps {
+            if yard.is_some_and(|i| (i..i + 4).contains(&jump.line)) {
+                continue;
+            }
             jump.sculpt(&mut land, self.lip(jump));
         }
         drain(&mut land.h, n);
+        if let Some(first) = yard {
+            switchyard::build(&mut land, self, first);
+        }
         // Last, as the grid under a pipe is level with its deck and would look like
         // a dam across the way in.
         for shape in &self.curved.list {
@@ -432,175 +292,48 @@ impl Mountain {
         {
             kilometre::sculpt(&mut land, drop);
         }
+        if self.id == crate::HOME {
+            wishbone::sculpt(&mut land);
+        }
         Mountainside {
             mountain: self.clone(),
             ground: land.h,
             mask: land.mask,
-            park: None,
         }
     }
-    fn stamp(&self, stamp: Stamp, land: &mut Grid, seed: u64) {
+    fn stamp(stamp: Stamp, land: &mut Grid, seed: u64) {
         use Stamp::*;
-        let Grid { h, mask, n, m } = land;
-        let (n, m) = (*n, *m);
+        let Grid { h, n, .. } = land;
+        let n = *n;
         let (cx, cz, w, l, a) = match stamp {
-            Bowl(x, z, w, l, a)
-            | Couloir(x, z, w, l, a)
-            | Gully(x, z, w, l, a)
-            | Spines(x, z, w, l, a)
+            Spines(x, z, w, l, a)
             | CliffBand(x, z, w, l, a)
             | WindLip(x, z, w, l, a)
             | Roller(x, z, w, l, a)
             | Pillows(x, z, w, l, a)
-            | Piste(x, z, w, l, a)
-            | CatTrack(x, z, w, l, a)
-            | Flatten(x, z, w, l, a)
             | Raise(x, z, w, l, a)
-            | Lower(x, z, w, l, a)
-            | Smooth(x, z, w, l, a) => (x, z, w, l, a),
+            | Lower(x, z, w, l, a) => (x, z, w, l, a),
         };
-        let piste = matches!(stamp, Piste(..));
-        let cat = matches!(stamp, CatTrack(..));
-        let old = matches!(stamp, Smooth(..)).then(|| h.to_vec());
         let range =
             |c: f64, d: f64| ((c - d) * 0.5) as usize..=(((c + d) * 0.5) as usize).min(n - 1);
-        // The land the stamp is made to fit: the face of a ridge, or what is there.
-        let height = |z: f64, from_crest: f64| match &self.ground {
-            Ground::Ridge(ridge) => curve(&ridge.face, z - from_crest, false),
-            _ => (crate::weights(cx, z, 2., n).iter())
-                .map(|&(k, w)| h[k] as f64 * w)
-                .sum(),
-        };
-        let target = height(cz, 300.);
-        let pitch = ((height(cz - l, 0.) - height(cz + l, 0.)) / (2. * l)).clamp(0.03, 0.32);
         if matches!(stamp, Pillows(..)) {
             pillows(h, n, seed, cx, cz, w, l, a);
             return;
         }
-        let mut track = Vec::new();
-        if cat {
-            // Locate a gently descending contour, then round off tight hairpins.
-            for i in 0..n {
-                let elev = target - a * (i as f64 * 2. - cx);
-                let mut z = cz;
-                for j in range(cz, 420.) {
-                    if (h[j * n + i] as f64) <= elev {
-                        z = (j * 2) as f64;
-                        break;
-                    }
-                }
-                track.push(z)
-            }
-            for _ in 0..3 {
-                let raw = track.clone();
-                for (i, p) in track.iter_mut().enumerate() {
-                    let section = &raw[i.saturating_sub(10)..(i + 11).min(n)];
-                    *p = section.iter().sum::<f64>() / section.len() as f64;
-                }
-            }
-        }
-        for j in range(
-            cz,
-            if piste {
-                self.size as f64
-            } else if cat {
-                520.
-            } else {
-                1.4 * l + 24.
-            },
-        ) {
+        for j in range(cz, 1.4 * l + 24.) {
             let z = j as f64 * 2.;
             let dz = z - cz;
             let v = dz / l;
-            let bench = |z| self.piste_x(z).unwrap_or(cx);
-            let shelf = match &self.ground {
-                Ground::Ridge(ridge) => curve(&ridge.shoulder, z, false),
-                _ => target,
-            };
-            let turn = (bench(z) - cx) / 138.;
-            let tangent = (bench(z + 1.) - bench(z - 1.)) * 0.5;
-            for i in range(cx, if piste { 414. } else { 1.5 * w + 85. }) {
+            for i in range(cx, 1.5 * w + 85.) {
                 let x = i as f64 * 2.;
                 let dx = x - cx;
                 let u = dx / w;
                 let index = j * n + i;
                 let mut y = h[index] as f64;
-                let mut flags = 0;
                 let fade = (1. - u * u - v * v).max(0.).powi(2);
                 match stamp {
-                    Bowl(..) => {
-                        // Sweep a graded floor around a curved headwall. The end
-                        // moraine breaks into two banks at the spillway.
-                        let skew = 0.15 * sin(v * 3. + cx) + 0.048 * noise(seed, z / 126., cx);
-                        let scour = noise(seed ^ 67, x / 120., z / 191.)
-                            + 0.3 * noise(seed, x / 41., z / 54.);
-                        let side = (u - skew).abs();
-                        let arc = v - (0.28 + 0.095 * cos(cx) + 0.08 * u) * side * side;
-                        let depth = arc * l;
-                        let bank = side.powi(2) * a * 1.07;
-                        let wall = 0.58 * (-depth - 0.48 * l).max(0.).powi(2) / (0.56 * l);
-                        let toe = 0.35 * depth.max(0.).powi(2) / (1.52 * l);
-                        let moraine = 7.
-                            * ease(0.22, 0., (arc - 0.77).abs())
-                            * ease(0.06, 0.37, (u + 0.18).abs());
-                        let bed = target - 1.23 * a - 0.674 * depth + wall + toe + bank + moraine;
-                        let rim =
-                            (0.92 * side.powi(2) + (-arc).max(0.).powi(2)) * (1. + 0.18 * scour);
-                        let weight = ease(1.22, 0.55, rim) * ease(1.25, 0.38, arc);
-                        let lip =
-                            a * 0.28 * ease(0.23, 0., (rim - 0.94).abs()) * ease(0.52, -0.45, arc);
-                        y = lerp(y, bed, weight * (0.91 - 0.19 * ease(0.33, 0.95, rim))) + lip;
-                    }
                     Lower(..) => y -= a * fade,
                     Raise(..) | Roller(..) => y += a * fade,
-                    // Level across the hill, retaining a draining grade down it.
-                    Flatten(..) => y = lerp(y, target - pitch * dz, fade * a),
-                    Smooth(..) if fade > 0. => {
-                        let grid = old.as_ref().unwrap();
-                        let mut sum = 0.;
-                        for b in -3..=3 {
-                            for d in -3..=3 {
-                                sum += grid[j.saturating_add_signed(b).min(n - 1) * n
-                                    + i.saturating_add_signed(d).min(n - 1)]
-                                    as f64;
-                            }
-                        }
-                        y = lerp(y, sum / 49., a * fade)
-                    }
-                    Smooth(..) => (),
-                    Couloir(..) => {
-                        let bend = if cx > 1600. {
-                            26. * (ease(-0.39, 0.19, v) - 0.5) - 11. * ease(0.23, 0.7, v)
-                        } else {
-                            0.
-                        };
-                        let d = dx - 19. * sin(2.1 * v) - 6. * sin(6. * v) - bend;
-                        let fan = ease(0.15, 1., v);
-                        let width = 8. + 1.9 * sin(6.3 * v) + fan * 54.;
-                        let along = ease(-1.12, -0.74, v) * ease(1.25, 0.57, v);
-                        let slot = (d.abs() - width).max(0.);
-                        let rock = a
-                            * (0.93 + 0.18 * noise(seed, x / 26., z / 36.))
-                            * ease(0., 12., slot)
-                            * (1. - fan);
-                        let notch = 3.5 * ease(0.09, 0., (v + 0.86).abs()) * ease(16., 4., d.abs());
-                        let bed = target - a - 0.941 * dz
-                            + 0.00154 * dz.max(0.).powi(2)
-                            + rock
-                            + notch
-                            + 0.007 * d.clamp(-width, width).powi(2);
-                        y = lerp(y, bed, along * ease(w + 12., 10., slot) * 0.966);
-                        if slot < 15. && v.abs() < 1.2 {
-                            flags = CLEAR
-                        }
-                    }
-                    Gully(..) => {
-                        let d = (dx - 37. * sin(3. * v) - 12. * sin(6.5 * v)) / w;
-                        y -= a * ease(1., 0.58, v.abs()) * (1. - d * d).max(0.).powi(2);
-                        if d.abs() < 0.63 && v.abs() < 1. {
-                            flags = CLEAR
-                        }
-                    }
                     CliffBand(..) => {
                         let fracture = noise(seed, x / 37., cz / 34.);
                         let lip = dz
@@ -637,42 +370,8 @@ impl Mountain {
                     }
                     WindLip(..) => y += a * fade * ease(0.23, -0.08, v),
                     Pillows(..) => unreachable!(),
-                    CatTrack(..) => {
-                        let d = z - track[i];
-                        let centre = target - a * dx;
-                        y = lerp(
-                            y,
-                            centre - 0.025 * d,
-                            ease(1., 0.92, u.abs()) * ease(l + 22., l, d.abs()),
-                        );
-                        if u.abs() < 1. && d.abs() < l + 5. {
-                            flags = CLEAR;
-                            if d.abs() <= l {
-                                flags |= GROOM
-                            }
-                        }
-                    }
-                    Piste(..) => {
-                        let offset = x - bench(z);
-                        let d = offset / (1. + tangent * tangent).sqrt();
-                        let mut grade = shelf
-                            + offset * (-0.37 * tangent / (1. + tangent * tangent) + a * turn);
-                        for mid in [610., 699., 1690., 1748., 2460.] {
-                            grade += 1.32 * ease(25., 0., (z - mid).abs());
-                        }
-                        y = lerp(y, grade, ease(l, w + 4., d.abs()) * ease(0., cz - 4., z));
-                        if z >= cz - 4. && d.abs() < w + 9. {
-                            flags = CLEAR;
-                            if d.abs() <= w {
-                                flags |= GROOM | TRAIL
-                            }
-                        }
-                    }
                 }
                 h[index] = y as f32;
-                if i % 2 == 0 && j % 2 == 0 {
-                    mask[j / 2 * m + i / 2] |= flags;
-                }
             }
         }
     }
@@ -758,17 +457,29 @@ impl Entry {
 }
 
 impl Jump {
-    /// Raises the snow to a lip with a landing below it, steeper than the hill,
-    /// so that the skier comes down along the snow and not onto it.
-    fn sculpt(&self, land: &mut Grid, (at, d): ((f64, f64), (f64, f64))) {
-        let Grid { h, mask, n, m } = land;
-        let (n, m) = (*n, *m);
+    fn rise(&self, run: f64) -> f64 {
         let (face, landing, length) = match self.lip {
             Lip::Kicker => (3., 0.25, 30.),
             Lip::Drop => (3., 0.5, 34.),
             Lip::Boot => (2.6, 0.36, 38.),
             Lip::Hip => (2.8, 0.32, 34.),
         };
+        let up = (1. + run / self.ramp).clamp(0., 1.);
+        let up = match self.lip {
+            Lip::Kicker | Lip::Hip => up * up,
+            Lip::Boot => up * up * up,
+            Lip::Drop => ease(0., 1., up),
+        };
+        let tail = landing * (1. - run / length).clamp(0., 1.);
+        let down = lerp(tail, 1., ease(face, 0., run));
+        self.height * up * down
+    }
+
+    /// Raises the snow to a lip with a landing below it, steeper than the hill,
+    /// so that the skier comes down along the snow and not onto it.
+    fn sculpt(&self, land: &mut Grid, (at, d): ((f64, f64), (f64, f64))) {
+        let Grid { h, mask, n, m } = land;
+        let (n, m) = (*n, *m);
         let reach = 70. + 2. * self.width;
         let posts = |c: f64| {
             ((c - reach) * 0.5).max(0.) as usize..=(((c + reach) * 0.5) as usize).min(n - 1)
@@ -785,15 +496,7 @@ impl Jump {
                     raw_run
                 };
                 let side = across.abs() / self.width;
-                let up = (1. + run / self.ramp).clamp(0., 1.);
-                let up = match self.lip {
-                    Lip::Kicker | Lip::Hip => up * up,
-                    Lip::Boot => up * up * up,
-                    Lip::Drop => ease(0., 1., up),
-                };
-                let tail = landing * (1. - run / length).clamp(0., 1.);
-                let down = lerp(tail, 1., ease(face, 0., run));
-                let rise = self.height * up * down * ease(1.5, 1., side);
+                let rise = self.rise(run) * ease(1.5, 1., side);
                 if rise > 0. {
                     h[j * n + i] += rise as f32;
                 }
@@ -883,6 +586,8 @@ impl Run {
             && self.bank.is_finite()
             && self.clear.is_none_or(|c| c >= 0.)
             && (self.pitch).is_none_or(|(low, high)| 0. <= low && low < high && high < 80.)
+            && self.aprons.0 >= 0.
+            && self.aprons.1 >= 0.
             && (self.mouth).is_none_or(|(w, bank, l)| w > 0. && bank.is_finite() && l > 0.)
     }
     /// How far the opening has narrowed `at` metres down the line, 0 to 1.
@@ -978,7 +683,8 @@ impl Run {
                 }
             }
         }
-        let end = path.len() as f64;
+        let from = from.max(self.aprons.0);
+        let end = path.len() as f64 - self.aprons.1;
         // A graded line has its own floor from the start.
         let lead = match (self.pitch, self.mouth) {
             (_, Some(_)) => 25.,
@@ -1088,73 +794,6 @@ pub(crate) fn downstream(h: &[f32], n: usize, i: usize) -> (usize, f32) {
     }
     best
 }
-pub(crate) fn flow(h: &[f32], n: usize) -> Vec<f32> {
-    let mut order: Vec<_> = (0..h.len()).collect();
-    order.sort_unstable_by(|&i, &j| h[j].total_cmp(&h[i]));
-    let mut water = vec![1.; h.len()];
-    for i in order {
-        if i < n || i >= n * (n - 1) || i.is_multiple_of(n) || i % n == n - 1 {
-            continue;
-        }
-        let mut total = 0.;
-        let parts = neighbors(i, n).map(|(j, d)| {
-            let slope = ((h[i] - h[j]) * d).max(0.);
-            let weight = slope * slope * slope * d;
-            total += weight;
-            (j, weight)
-        });
-        if total > 0. {
-            for (j, p) in parts {
-                water[j] += water[i] * (p / total)
-            }
-        }
-    }
-    water
-}
-
-fn neighbors(i: usize, n: usize) -> [(usize, f32); 8] {
-    let d = std::f32::consts::FRAC_1_SQRT_2;
-    [
-        (i - 1, 1.),
-        (i + 1, 1.),
-        (i - n, 1.),
-        (i + n, 1.),
-        (i - n - 1, d),
-        (i - n + 1, d),
-        (i + n - 1, d),
-        (i + n + 1, d),
-    ]
-}
-
-fn erode(h: &mut [f32], n: usize, wear: Wear) {
-    for _ in 0..wear.rain {
-        drain(h, n);
-        let area = flow(h, n);
-        for i in n..h.len() - n {
-            if i % n == 0 || i % n == n - 1 {
-                continue;
-            }
-            let rise = hypotf(h[i + 1] - h[i - 1], h[i + n] - h[i - n]) * 0.5;
-            h[i] -= (0.004 * area[i].sqrt()).min(0.082) * rise;
-        }
-    }
-    for _ in 0..wear.slides {
-        let mut next = h.to_vec();
-        for i in n..h.len() - n {
-            if i % n == 0 || i % n == n - 1 {
-                continue;
-            }
-            for (j, d) in neighbors(i, n) {
-                let slip = 0.105 * ((h[i] - h[j]) * d - 7.6).max(0.);
-                next[i] -= slip;
-                next[j] += slip;
-            }
-        }
-        h.copy_from_slice(&next)
-    }
-    drain(h, n)
-}
-
 // Priority flood from the open boundary. One representable step guarantees
 // strict descent even on the filled flats of a long, narrow basin.
 pub(crate) fn drain(h: &mut [f32], n: usize) {

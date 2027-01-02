@@ -1,11 +1,61 @@
 use super::*;
 use crate::settings::MemoryStorage;
+use firn_sim::skier::Trick;
 
 /// Chosen like a mountain, but there at once.
 fn on_the_test_hill() -> GameSession {
     let mut settings = UserSettings::default();
     settings.choose_place(TEST_HILL);
     GameSession::new_sync(settings, false).unwrap()
+}
+
+#[cfg(all(feature = "private-tuning", not(target_arch = "wasm32")))]
+#[test]
+fn private_debug_tab_uses_settings_navigation_without_saving_tuning() {
+    let mut game = on_the_test_hill();
+    game.apply_command(UiCommand::DropTestHill);
+    let saved = game.settings.to_ron().unwrap();
+    let before = game.settings.feel;
+    let tick = game.last_snapshot.tick;
+    game.debug_shortcut();
+    assert!(matches!(
+        game.screen,
+        Screen::Settings {
+            return_to: ReturnTo::Pause
+        }
+    ));
+    assert_eq!(game.menus.options_tab, OptionsTab::Debug);
+    assert_eq!(OptionsTab::Audio.step(1), OptionsTab::Debug);
+    for row in 0..4 {
+        assert_eq!(game.menus.options_focus, row);
+        let previous = game.settings.feel;
+        game.step_settings(MenuActions {
+            right: true,
+            ..Default::default()
+        });
+        assert_ne!(game.settings.feel, previous);
+        game.step_settings(MenuActions {
+            down: true,
+            ..Default::default()
+        });
+    }
+    assert_eq!(game.settings.to_ron().unwrap(), saved);
+    game.step_settings(MenuActions {
+        confirm: true,
+        ..Default::default()
+    });
+    assert!(game.debug_tools);
+    game.step_settings(MenuActions {
+        back: true,
+        ..Default::default()
+    });
+    assert!(!game.debug_tools);
+    assert_eq!(game.menus.options_tab, OptionsTab::Debug);
+    game.apply_command(UiCommand::ResetOptions(OptionsTab::Debug));
+    assert_eq!(game.settings.feel, before);
+    game.debug_shortcut();
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.last_snapshot.tick, tick);
 }
 
 fn advance_hints(game: &mut GameSession, frames: usize) -> Option<hints::Cue> {
@@ -35,13 +85,13 @@ fn on_snow_cues_respond_to_sustained_actions_without_replaying_the_intro() {
     assert_eq!(advance_hints(&mut game, 24), Some(Push));
     game.last_snapshot.velocity = DVec3::Z * 12.;
     assert_eq!(advance_hints(&mut game, 24), None);
-    game.slide = Some(Default::default());
+    game.segment.slide = Some(Default::default());
     assert_eq!(advance_hints(&mut game, 16), Some(Rail));
-    game.settings.button_hints = false;
+    game.settings.ui.button_hints = false;
     assert_eq!(advance_hints(&mut game, 12), None);
-    game.settings.button_hints = true;
+    game.settings.ui.button_hints = true;
     game.apply_command(UiCommand::RestartRun);
-    assert!(game.slide.is_none());
+    assert!(game.segment.slide.is_none());
     assert_eq!(game.hints.feature, 0.);
     assert_eq!(advance_hints(&mut game, 12), None);
 }
@@ -68,7 +118,7 @@ fn only_the_stance_at_touchdown_can_trigger_face_forward() {
             ..Default::default()
         };
         let landed = Landed::Clean;
-        game.trick_note = Some((trick, landed, 1.8));
+        game.segment.trick_note = Some((trick, landed, 1.8));
         game.last_snapshot
             .events
             .push(SimEvent::Trick { trick, landed });
@@ -88,7 +138,7 @@ fn only_the_stance_at_touchdown_can_trigger_face_forward() {
         Default::default(),
     );
     ski(&mut game, 90);
-    assert!(game.trick_note.is_some());
+    assert!(game.segment.trick_note.is_some());
     assert_eq!(game.hints.switch, 1.);
     assert!(game.hints.cue.is_none(), "{:?}", game.hints);
     // The same result judged while riding backwards does offer it.
@@ -145,9 +195,9 @@ fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
         advance_hints(&mut game, 14);
         assert_eq!(game.hints.flight.turned, [2.9, 0.]);
         assert_eq!(game.hints.feature, 1.);
-        assert!(game.trick_note.is_none());
+        assert!(game.segment.trick_note.is_none());
         if scored {
-            game.trick_note = Some((
+            game.segment.trick_note = Some((
                 Trick {
                     spins: 1,
                     ..Default::default()
@@ -172,7 +222,7 @@ fn a_small_hop_cannot_announce_the_previous_landing_again() {
     let mut game = on_the_test_hill();
     game.begin_drop_in();
     ski(&mut game, 30);
-    game.trick_note = Some((
+    game.segment.trick_note = Some((
         Trick {
             spins: 4,
             ..Default::default()
@@ -181,7 +231,7 @@ fn a_small_hop_cannot_announce_the_previous_landing_again() {
         1.8,
     ));
     ski(&mut game, 1);
-    assert!(game.trick_note.is_some());
+    assert!(game.segment.trick_note.is_some());
     let skier = &mut game.ride.sim_mut().unwrap().skier;
     let [left, right] = &mut skier.feet;
     for body in [&mut skier.upper, &mut skier.pelvis, left, right] {
@@ -194,7 +244,10 @@ fn a_small_hop_cannot_announce_the_previous_landing_again() {
     }
     assert!(airborne);
     assert_eq!(game.last_snapshot.mode, SkierMode::Skiing);
-    assert!(game.trick_note.is_none(), "old grade returned on touchdown");
+    assert!(
+        game.segment.trick_note.is_none(),
+        "old grade returned on touchdown"
+    );
 }
 
 #[test]
@@ -210,17 +263,18 @@ fn parks_and_pistes_share_the_map_and_big_air_launches_directly() {
     }
     game.apply_command(UiCommand::Back);
     assert_eq!(game.screen, Screen::Title);
-    assert_eq!(game.settings.drop_index, 0);
+    assert_eq!(game.settings.run.drop_index, 0);
     game.apply_command(UiCommand::BigAir);
     assert_eq!(game.screen, Screen::Skiing);
-    assert_eq!(game.drop_infos[game.settings.drop_index].name, "Big Air");
+    assert_eq!(
+        game.drop_infos[game.settings.run.drop_index].name,
+        "Big Air"
+    );
 }
 
 #[test]
 fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
-    let mut settings = UserSettings::default();
-    settings.choose_place("firn");
-    let mut game = GameSession::new_sync(settings, false).unwrap();
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     let dummy = loader::tests::dummy("Dummy", "not in the game");
     game.install_world(World::build(&dummy).unwrap());
     assert_eq!(game.ride.place(), "dummy");
@@ -230,27 +284,27 @@ fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
     let mut pin = game.ride.sim().unwrap().here();
     pin.speed = 0.0;
     let elsewhere = firn_sim::sim::Spawn { x: 200.0, ..pin };
-    game.settings.pins.insert("firn".into(), elsewhere);
+    game.settings.set_run_pin(firn_world::HOME, Some(elsewhere));
     game.restore_pin();
     assert_eq!(game.ride.pin(), None);
-    game.settings.pins.insert("dummy".into(), pin);
+    game.settings.run.pins.insert("dummy/0".into(), pin);
     game.restore_pin();
     assert_eq!(game.ride.pin(), Some(pin));
 
-    // The settings say Mount Firn. The dummy must not stand in for it, not even
+    // The settings say Alderhorn. The dummy must not stand in for it, not even
     // when it only waits behind the Test Hill.
     for behind in [false, true] {
         if behind {
             game.install_world(World::build(&dummy).unwrap());
             game.apply_command(UiCommand::DropTestHill);
             assert!(game.cached_world.is_some());
-            game.settings.choose_place("firn");
+            game.settings.choose_place(firn_world::HOME);
         }
         game.begin_drop_in();
         let next = PostLoadTarget::DropIn;
         assert_eq!(game.screen, Screen::Loading { next });
         assert!(game.ride.hill.world().is_none() && game.cached_world.is_none());
-        assert_eq!(game.drop_infos[1].name, "Needle Gate");
+        assert_eq!(game.drop_infos[1].name, "North Bowl");
         game.screen = Screen::Title;
     }
 }
@@ -341,27 +395,27 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
 
     session.apply_command(UiCommand::EnterReplay);
     assert_eq!(session.screen, Screen::Replay);
-    assert!(session.replay_player.is_some());
+    assert!(session.replay.player.is_some());
     session.step_frame(
         1.0 / 60.0,
         InputFrame::default(),
         DVec2::ZERO,
         MenuActions::default(),
     );
-    assert!(session.last_replay_frame.is_some());
+    assert!(session.replay.frame.is_some());
 
     session.apply_command(UiCommand::Back);
     assert_eq!(session.screen, Screen::Skiing);
 
     assert_eq!(session.last_view.eye, live_eye);
-    assert!(session.replay_player.is_none());
+    assert!(session.replay.player.is_none());
 
     // Settings persistence check
     let store = MemoryStorage::default();
-    session.settings.fov = 65.0;
+    session.settings.view.fov = 65.0;
     session.settings_dirty = true;
     session.flush_settings(&store);
-    assert_eq!(UserSettings::load(&store).fov, 65.0);
+    assert_eq!(UserSettings::load(&store).view.fov, 65.0);
 }
 
 #[test]
@@ -407,7 +461,7 @@ fn mountain_map_is_a_pause_and_waypoints_never_move_the_restart_pin() {
     let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::SET_PIN);
     game.step_frame(dt, input, DVec2::ZERO, Default::default());
     let pin = game.ride.pin().unwrap();
-    let drop = game.settings.drop_index;
+    let drop = game.settings.run.drop_index;
     let saved = game.ride.snapshot().clone();
     let eye = game.last_view.eye;
     let track = game.trail.points().len();
@@ -440,7 +494,7 @@ fn mountain_map_is_a_pause_and_waypoints_never_move_the_restart_pin() {
     assert_eq!(game.ride.snapshot().tick, saved.tick);
     assert_eq!(game.ride.snapshot().pelvis, saved.pelvis);
     assert_eq!(game.ride.pin(), Some(pin));
-    assert_eq!(game.settings.drop_index, drop);
+    assert_eq!(game.settings.run.drop_index, drop);
     assert_eq!(game.trail.points().len(), track);
     press(&mut game, |a| a.mountain_map = true);
     assert!(game.map.on_mark());
@@ -533,7 +587,7 @@ fn menu_restart_cuts_history_and_dismisses_replay() {
     game.enter_replay();
     let replay_eye = game.last_view.eye;
     game.apply_command(UiCommand::RestartRun);
-    assert!(game.replay_player.is_none() && game.last_replay_frame.is_none());
+    assert!(game.replay.player.is_none() && game.replay.frame.is_none());
     assert_ne!(game.last_view.eye, replay_eye);
     let eye = game.last_view.eye;
     game.step_frame(0.0, Default::default(), DVec2::ZERO, MenuActions::default());
@@ -603,17 +657,19 @@ fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
 }
 
 #[test]
-fn holding_restart_on_redline_returns_to_the_drop_instead_of_a_jump() {
+fn holding_restart_below_a_jump_returns_to_the_drop() {
     let mut settings = UserSettings::default();
-    settings.choose_place("sidetrack");
-    settings.drop_index = 4;
+    settings.run.drop_index = 13;
     let mut game = GameSession::new_sync(settings, true).unwrap();
     game.drop_in_sync().unwrap();
     let top = game.ride.spawn();
-    assert!((top.x - 475.).abs() < 1. && top.z < 20., "{top:?}");
-    // A reset here used to pick the second jump's approach at z = 171 m.
+    let m = firn_world::home();
+    assert!((top.x, top.z) == m.drops[13].at, "{top:?}");
+    let jump = m.jumps().iter().filter(|j| j.line == 13).nth(1).unwrap();
+    let (x, z) = m.lip(jump).0;
+    let z = z + 60.;
     game.ride
-        .restart(Some(firn_sim::sim::Spawn { z: 307., ..top }));
+        .restart(Some(firn_sim::sim::Spawn { x, z, ..top }));
     assert!(game.ride.pin().is_none());
     let back = InputFrame {
         buttons: Buttons::RESTART,
@@ -632,22 +688,20 @@ fn holding_restart_on_redline_returns_to_the_drop_instead_of_a_jump() {
 
 #[test]
 fn a_spillway_restart_never_goes_back_to_pendulum() {
-    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
-    // A pin saved by a build which only knew the mountain, not the start.
+    // Release 0.1.0 could save a pin for the mountain without its start, in the
+    // coordinates of the smaller mountain.
+    let saved = "(place: \"alderhorn\", pins: {\"alderhorn\": \
+        (x: 1405.53, z: 2049.66, heading: (0.0, 0.0, 1.0), speed: 0.0)})";
+    let settings = UserSettings::from_ron_recover(saved);
+    let mut game = GameSession::new_sync(settings, true).unwrap();
     let pin = firn_sim::sim::Spawn {
-        x: 1405.53,
-        z: 2049.66,
+        x: 1405.53 + 1024.,
+        z: 2049.66 + 2048.,
         speed: 0.,
         heading: DVec3::Z,
     };
-    game.settings.pins.insert(firn_world::HOME.to_owned(), pin);
-    let pin = firn_sim::sim::Spawn {
-        x: pin.x + 1024.,
-        z: pin.z + 2048.,
-        ..pin
-    };
     let drop = |game: &mut GameSession, index| {
-        game.settings.drop_index = index;
+        game.settings.run.drop_index = index;
         game.drop_in_sync().unwrap();
     };
     drop(&mut game, 10);
@@ -698,10 +752,79 @@ fn press(game: &mut GameSession, set: impl Fn(&mut MenuActions)) {
     game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
 }
 
-fn nightjar() -> GameSession {
-    let mut settings = UserSettings::default();
-    settings.choose_place("nightjar");
-    let mut g = GameSession::new_sync(settings, true).unwrap();
+#[test]
+fn scouting_fishhook_moves_the_view_only_and_yields_to_the_sticks() {
+    let mut g = GameSession::new_sync(Default::default(), true).unwrap();
+    g.settings.ui.reduced_motion = false;
+    g.apply_command(UiCommand::EnterMountainMap);
+    let fishhook = g
+        .drop_infos
+        .iter()
+        .position(|d| d.name == "Fishhook")
+        .unwrap();
+    g.apply_command(UiCommand::MapRun(fishhook));
+    g.apply_command(UiCommand::GoOverview);
+    g.apply_command(UiCommand::ScoutDrop);
+    let idle = |game: &mut GameSession, n| {
+        for _ in 0..n {
+            game.step_frame(
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        game.last_view
+    };
+    let start = idle(&mut g, 1);
+    let tick = g.ride.snapshot().tick;
+    let here = g.last_snapshot.com;
+    let preview = idle(&mut g, 300);
+    assert!(
+        start.eye.distance(preview.eye) > 80.,
+        "preview stayed at {:?}",
+        start.eye
+    );
+    press(&mut g, |a| a.action_y = true);
+    let paused = g.last_view;
+    assert!(idle(&mut g, 60).eye.distance(paused.eye) < 1e-8);
+    press(&mut g, |a| a.action_y = true);
+    assert!(idle(&mut g, 60).eye.distance(paused.eye) > 12.);
+    let before = g.last_view;
+    g.step_frame(
+        1. / 60.,
+        InputFrame::default(),
+        DVec2::X,
+        MenuActions::default(),
+    );
+    assert!(g.last_view.eye.distance(before.eye) < 1.);
+    assert!(g.last_view.direction.angle_between(before.direction) < 0.035);
+    let stop = idle(&mut g, 60);
+    assert!(stop.eye.distance(before.eye) < 4.);
+    assert!(stop.direction.angle_between(before.direction) > 0.01);
+    assert!(idle(&mut g, 60).eye.distance(stop.eye) < 1e-5);
+    assert_eq!(g.ride.snapshot().tick, tick);
+    assert_eq!(g.last_snapshot.com, here);
+    assert_eq!(g.settings.run.drop_index, fishhook);
+    press(&mut g, |a| a.back = true);
+    assert_eq!(g.screen, Screen::Overview);
+    g.settings.ui.reduced_motion = true;
+    g.sync_settings_to_subsystems();
+    g.apply_command(UiCommand::ScoutDrop);
+    let still = idle(&mut g, 1);
+    assert_eq!(idle(&mut g, 180).eye, still.eye);
+    let forward = InputFrame::from_axes(0., 1., 0., 0., Default::default());
+    g.step_frame(1. / 60., forward, DVec2::ZERO, MenuActions::default());
+    let travel = still.eye.distance(g.last_view.eye);
+    assert!(travel > 0. && travel < 0.2, "first step {travel}");
+    press(&mut g, |a| a.confirm = true);
+    assert_eq!(g.screen, Screen::Skiing);
+    assert!(!g.scout_from_overview);
+    assert_eq!(g.settings.run.drop_index, fishhook);
+}
+
+fn on_the_mountain() -> GameSession {
+    let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
     g.drop_in_sync().unwrap();
     g
 }
@@ -734,7 +857,7 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
     let m = g.ride.hill.world().unwrap().mountain().clone();
     let stops = &m.stations[0].departures;
     for reduced in [false, true] {
-        g.settings.reduced_motion = reduced;
+        g.settings.ui.reduced_motion = reduced;
         for &line in stops {
             arrive(&mut g, 0);
             press(&mut g, |a| a.mountain_map = true);
@@ -751,7 +874,7 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
             }
             assert!((g.last_snapshot.com.z - m.stations[0].at.1).abs() < 40.);
             assert_eq!(g.screen, Screen::MountainMap);
-            assert_eq!(g.settings.drop_index, 0);
+            assert_eq!(g.settings.run.drop_index, 0);
             assert_eq!(g.map.selected, line);
             assert_eq!(g.nearby_lift().unwrap().drop, line);
             press(&mut g, |a| a.lift = true);
@@ -759,10 +882,180 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
                 g.finish_lift();
             }
             assert_eq!(g.screen, Screen::Skiing);
-            assert_eq!(g.settings.drop_index, line);
+            assert_eq!(g.settings.run.drop_index, line);
             assert_eq!(g.ride.ground(), ground);
             assert!((g.last_snapshot.com.z - m.drops[line].at.1).abs() < 1.);
         }
+    }
+}
+
+#[test]
+fn horseshoe_saves_an_inundated_pin_on_its_nearest_bank() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    let wet = firn_sim::sim::Spawn {
+        x: 2500.,
+        z: 2800.,
+        heading: glam::DVec3::Z,
+        speed: 0.,
+    };
+    settings.set_run_pin("horseshoe", Some(wet));
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    let bank = game.ride.hill.world().unwrap().dry_start(wet);
+    assert_ne!(bank, wet);
+    assert_eq!(game.ride.pin(), Some(bank));
+    assert_eq!(game.settings.run_pin("horseshoe"), Some(bank));
+}
+
+#[test]
+fn a_dip_in_the_lake_stays_in_the_replay_until_a_restart_by_hand() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    // Off a bank towards the nearest deep water.
+    let start = {
+        let w = g.ride.hill.world().unwrap();
+        let bank = w.shore(0)[0];
+        let way = |i: u32| {
+            let heading = glam::DQuat::from_rotation_y(f64::from(i) * 0.2) * DVec3::Z;
+            let deep = |r: &f64| {
+                w.water(bank.x + heading.x * r, bank.z + heading.z * r)
+                    .is_some_and(|p| p.depth > 1.)
+            };
+            (1..60).map(f64::from).find(deep).map(|r| (r, heading))
+        };
+        let (_, heading) = (0..32)
+            .filter_map(way)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        firn_sim::sim::Spawn {
+            x: bank.x - heading.x * 6.,
+            z: bank.z - heading.z * 6.,
+            heading,
+            speed: 15.,
+        }
+    };
+    g.ride.restart(Some(start));
+    g.finish_restart();
+    let mut wet = false;
+    let mut ashore = false;
+    for _ in 0..60 * 20 {
+        ski(&mut g, 1);
+        let events = &g.last_snapshot.events;
+        wet |= events
+            .iter()
+            .any(|e| matches!(e, SimEvent::WaterEntry { .. }));
+        ashore = wet && events.contains(&SimEvent::Restart);
+        if ashore {
+            break;
+        }
+    }
+    assert!(wet && ashore, "in the water {wet}, ashore {ashore}");
+    assert!(!g.history.has_rides());
+    ski(&mut g, 30);
+
+    let clip = g.replay_buffer.freeze_clip();
+    let cut = clip
+        .snapshots
+        .windows(2)
+        .find(|p| {
+            p[0].snapshot.mode == SkierMode::Crashed && p[1].snapshot.mode != SkierMode::Crashed
+        })
+        .expect("both the water and the shore are in the replay");
+    let [water, shore] = [&cut[0], &cut[1]];
+    assert_ne!(water.segment_id, shore.segment_id);
+    let between = (water.record_time + shore.record_time) / 2.;
+    let seen = clip.sample_snapshot(between).unwrap();
+    assert_eq!(seen.segment_id, water.segment_id);
+    assert_eq!(seen.snapshot.com, water.snapshot.com);
+
+    // Long enough for the ring, on the skis.
+    let held = InputFrame::from_axes(0., 0., 0., 0., Buttons::RESTART);
+    for _ in 0..60 {
+        g.step_frame(1. / 60., held, DVec2::ZERO, Default::default());
+    }
+    let clip = g.replay_buffer.freeze_clip();
+    assert!(
+        clip.snapshots
+            .iter()
+            .all(|s| s.snapshot.mode != SkierMode::Crashed),
+        "a restart by hand begins a new replay"
+    );
+    g.apply_command(UiCommand::Pause);
+    g.apply_command(UiCommand::ChooseReplay);
+    g.apply_command(UiCommand::PreviousRide(0));
+    assert!(
+        g.replay
+            .player
+            .as_ref()
+            .unwrap()
+            .clip()
+            .snapshots
+            .iter()
+            .any(|s| s.snapshot.mode == SkierMode::Crashed)
+    );
+}
+
+#[test]
+fn horseshoe_both_docks_board_the_crown() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    settings.ui.reduced_motion = true;
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    let here = g.grounds();
+    assert_eq!(here.place, "horseshoe");
+    for (from, drop) in [(0, 1), (1, 0), (2, 1), (3, 4), (4, 5), (5, 3)] {
+        arrive(&mut g, from);
+        press(&mut g, |a| a.mountain_map = true);
+        g.apply_command(UiCommand::MapRun(drop));
+        let lift = g.nearby_lift().unwrap();
+        assert_eq!(lift.drop, drop);
+        let dock = if matches!(from, 0 | 2) {
+            (1392., 2704.)
+        } else {
+            (3744., 3236.)
+        };
+        assert!(lift.bottom.distance(dock.into()) < 0.01);
+        press(&mut g, |a| a.lift = true);
+        assert_eq!(g.screen, Screen::Skiing);
+        assert_eq!(g.settings.run.drop_index, drop);
+        assert_eq!(g.grounds(), here);
+        let spawn = drop_spawn(g.ride.hill.world().unwrap(), drop).unwrap();
+        assert_eq!(g.ride.spawn(), spawn);
+    }
+    for (from, target, dock) in [
+        (0, 8, (1256., 2744.)),
+        (1, 9, (3928., 3264.)),
+        (8, 0, (1392., 2704.)),
+        (9, 1, (3744., 3236.)),
+    ] {
+        arrive(&mut g, from);
+        press(&mut g, |a| a.mountain_map = true);
+        g.apply_command(UiCommand::MapRun(target));
+        let lift = g.nearby_lift().unwrap();
+        assert_eq!(lift.drop, target);
+        assert!(lift.bottom.distance(dock.into()) < 0.01);
+        press(&mut g, |a| a.lift = true);
+        assert_eq!(g.settings.run.drop_index, target);
+        assert_eq!(g.grounds(), here);
+    }
+    // Ride up from the lake to either shore, then change for the summit.
+    for (from, shore, summit) in [(6, 6, 0), (7, 7, 1)] {
+        arrive(&mut g, from);
+        press(&mut g, |a| a.mountain_map = true);
+        g.apply_command(UiCommand::MapRun(shore));
+        assert_eq!(g.nearby_lift().unwrap().drop, shore);
+        press(&mut g, |a| a.lift = true);
+        assert_eq!(g.settings.run.drop_index, shore);
+        press(&mut g, |a| a.mountain_map = true);
+        g.apply_command(UiCommand::MapRun(summit));
+        assert_eq!(g.nearby_lift().unwrap().drop, summit);
+        press(&mut g, |a| a.lift = true);
+        assert_eq!(g.settings.run.drop_index, summit);
+        assert_eq!(g.grounds(), here);
     }
 }
 
@@ -772,10 +1065,10 @@ fn every_home_line_has_a_lift_connection_on_the_same_snow() {
     g.drop_in_sync().unwrap();
     let here = g.grounds();
     assert_eq!(here.place, firn_world::HOME);
-    assert_eq!(g.settings.drop_index, 0);
+    assert_eq!(g.settings.run.drop_index, 0);
     assert_eq!(g.drop_infos.len(), g.mapped_place().lines.len());
     assert_eq!(g.drop_infos[13].name, "Big Air");
-    g.settings.reduced_motion = true;
+    g.settings.ui.reduced_motion = true;
     // Arrive from the bowl, village and north face. Pick every route
     // advertised at that station, including both race starts.
     let ground = g.ride.ground();
@@ -796,7 +1089,7 @@ fn every_home_line_has_a_lift_connection_on_the_same_snow() {
             );
             press(&mut g, |a| a.lift = true);
             assert_eq!(g.screen, Screen::Skiing);
-            assert_eq!(g.settings.drop_index, drop);
+            assert_eq!(g.settings.run.drop_index, drop);
             assert_eq!(g.grounds(), here);
             assert_eq!(g.ride.ground(), ground);
             let spawn = drop_spawn(g.ride.hill.world().unwrap(), drop).unwrap();
@@ -830,38 +1123,69 @@ fn every_home_line_has_a_lift_connection_on_the_same_snow() {
 }
 
 #[test]
-fn lift_stations_are_reachable_from_all_nightjar_finishes() {
-    let mut g = nightjar();
+fn only_the_skier_boards_a_lift_and_it_goes_back_to_the_chosen_run() {
+    let mut g = on_the_mountain();
+    let m = g.ride.hill.world().unwrap().mountain().clone();
+    let (x, z) = m.route(0).nth(700).unwrap();
+    g.ride.restart(Some(firn_sim::sim::Spawn {
+        x,
+        z,
+        speed: 2.,
+        heading: DVec3::Z,
+    }));
+    g.finish_restart();
+    press(&mut g, |_| {});
     assert!(g.nearby_lift().is_none());
     press(&mut g, |a| a.mountain_map = true);
-    g.map.cursor = DVec2::new(919., 1618.);
+    g.map.cursor = m.stations[1].at.into();
     press(&mut g, |a| a.lift = true);
     assert!(g.map.ascent.is_none(), "moving the map cannot board");
     press(&mut g, |a| a.back = true);
-    for run in 0..g.ride.hill.world().unwrap().drop_points().len() {
+    // The runs from the village end there too.
+    let mut same = 0;
+    for &run in &m.stations[1].departures {
         arrive(&mut g, run);
-        g.settings.drop_index = run;
-        assert_eq!(
-            g.nearby_lift().map(|l| l.drop),
-            Some(run),
-            "at finish {run}"
-        );
+        g.settings.run.drop_index = run;
+        let lift = g.nearby_lift().unwrap();
+        if lift.drop == run {
+            same += 1;
+            continue;
+        }
+        // The closest platform wins, so its rope must unload elsewhere.
+        let world = g.ride.hill.world().unwrap();
+        let from = |r: &&firn_world::scenery::Rope| {
+            DVec2::new(r.posts[0].x, r.posts[0].z).distance(lift.bottom) < 1e-6
+        };
+        let top = *world
+            .ropes()
+            .iter()
+            .find(from)
+            .unwrap()
+            .posts
+            .last()
+            .unwrap();
+        let away = DVec2::new(top.x, top.z).distance(m.drops[run].at.into());
+        assert!(away > 105., "at finish {run}, {away} m from its top");
     }
+    assert!(same > 1, "{same} runs repeat from their own finish");
     g.expedition = Some(expedition::Expedition::new(19, g.settings.ski));
     assert!(g.nearby_lift().is_none());
 }
 
 #[test]
 fn lift_preserves_tracks_and_switches_pins_only_on_arrival() {
-    let mut g = nightjar();
+    /// Leaves from the village like the first run.
+    const OTHER: usize = 7;
+    let mut g = on_the_mountain();
+    let m = g.ride.hill.world().unwrap().mountain().clone();
     arrive(&mut g, 0);
-    g.settings.reduced_motion = false;
+    g.settings.ui.reduced_motion = false;
     let pin = g.ride.sim().unwrap().here();
     g.settings.set_run_pin(g.ride.place(), Some(pin));
     let sim = g.ride.sim_mut().unwrap();
     sim.set_pin(Some(pin));
-    sim.tiles.deposit(630., 700., 3., 0.4, 117.);
-    let depth = sim.tiles.height_change(630., 700.);
+    sim.tiles.deposit(2700., 4900., 3., 0.4, 117.);
+    let depth = sim.tiles.height_change(2700., 4900.);
     assert!(depth > 0.);
     let last = g.last_snapshot.clone();
     let segment = g.trail.points().last().unwrap().segment;
@@ -876,28 +1200,33 @@ fn lift_preserves_tracks_and_switches_pins_only_on_arrival() {
     assert_eq!(g.last_snapshot.pelvis, last.pelvis);
     assert_eq!(g.last_snapshot.tick, last.tick);
     press(&mut g, |a| a.mountain_map = true);
-    g.apply_command(UiCommand::MapRun(1));
+    g.apply_command(UiCommand::MapRun(OTHER));
     press(&mut g, |a| a.lift = true);
-    assert_eq!(g.map.ascent.unwrap().lift.drop, 1);
+    assert_eq!(g.map.ascent.unwrap().lift.drop, OTHER);
     press(&mut g, |a| a.back = true);
     assert_eq!(g.screen, Screen::MountainMap);
-    assert_eq!(g.map.selected, 1);
+    assert_eq!(g.map.selected, OTHER);
     assert_eq!(g.ride.pin(), Some(pin));
-    assert!(g.map.cursor.y < 200.);
+    let top = DVec2::from(m.drops[OTHER].at);
+    assert!(g.map.cursor.distance(top) < 1.);
     press(&mut g, |a| a.lift = true);
     press(&mut g, |a| a.confirm = true);
     assert_eq!(g.screen, Screen::Skiing);
-    assert_eq!(g.settings.drop_index, 1);
+    assert_eq!(g.settings.run.drop_index, OTHER);
     assert_eq!(
         g.ride.spawn(),
-        drop_spawn(g.ride.hill.world().unwrap(), 1).unwrap()
+        drop_spawn(g.ride.hill.world().unwrap(), OTHER).unwrap()
     );
     assert_eq!(g.ride.pin(), None);
-    assert_eq!(g.ride.sim().unwrap().tiles.height_change(630., 700.), depth);
+    assert_eq!(
+        g.ride.sim().unwrap().tiles.height_change(2700., 4900.),
+        depth
+    );
     assert_eq!(g.trail.points().last().unwrap().segment, segment + 1);
-    assert!(g.last_snapshot.com.z < 200.);
+    let com = g.last_snapshot.com;
+    assert!(DVec2::new(com.x, com.z).distance(top) < 1.);
     assert!(g.nearby_lift().is_none());
-    arrive(&mut g, 1);
+    arrive(&mut g, OTHER);
     press(&mut g, |a| a.mountain_map = true);
     g.apply_command(UiCommand::MapRun(0));
     press(&mut g, |a| a.lift = true);
@@ -907,10 +1236,13 @@ fn lift_preserves_tracks_and_switches_pins_only_on_arrival() {
 
 #[test]
 fn lift_unloads_once_in_both_motion_settings() {
-    let mut g = nightjar();
-    for (run, reduce) in [(2, false), (3, true)] {
-        arrive(&mut g, run);
-        g.settings.reduced_motion = reduce;
+    let mut g = on_the_mountain();
+    for (from, reduce) in [(6, false), (7, true)] {
+        arrive(&mut g, from);
+        // Nothing from the village goes up to Freefall.
+        g.settings.run.drop_index = 17;
+        g.settings.ui.reduced_motion = reduce;
+        let run = g.nearby_lift().unwrap().drop;
         press(&mut g, |a| a.lift = true);
         if !reduce {
             for _ in 0..181 {
@@ -919,12 +1251,13 @@ fn lift_unloads_once_in_both_motion_settings() {
         }
         assert_eq!(g.screen, Screen::Skiing);
         assert!(g.map.ascent.is_none());
-        assert_eq!(g.settings.drop_index, run);
+        assert_eq!(g.settings.run.drop_index, run);
         assert_eq!(
             g.ride.spawn(),
             drop_spawn(g.ride.hill.world().unwrap(), run).unwrap()
         );
-        assert!(g.last_snapshot.com.z < 540.);
+        let top = g.ride.hill.world().unwrap().mountain().drops[run].at;
+        assert!((g.last_snapshot.com.z - top.1).abs() < 1.);
     }
 }
 
@@ -962,13 +1295,13 @@ fn replay_pause_holds_the_directors_lens_as_well_as_the_skier() {
 fn replay_pointer_seek_holds_the_selected_frame_immediately() {
     let mut game = paused_run();
     game.enter_replay();
-    let clip = game.replay_player.as_ref().unwrap().clip();
+    let clip = game.replay.player.as_ref().unwrap().clip();
     let at = 0.5 * (clip.start_time() + clip.end_time());
     let selected = clip.sample_snapshot(at).unwrap().snapshot;
     game.apply_command(UiCommand::ReplayScrub(at));
     assert_eq!(game.last_snapshot.time, selected.time);
     assert_eq!(game.last_snapshot.pelvis, selected.pelvis);
-    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    assert!(game.replay.player.as_ref().unwrap().is_paused());
     press(&mut game, |_| {});
     assert_eq!(game.last_snapshot.time, selected.time);
 }
@@ -1002,7 +1335,7 @@ fn camera_preview_uses_the_title_skier_and_preserves_a_live_camera_choice() {
     let mut game = paused_run();
     game.apply_command(UiCommand::Resume);
     press(&mut game, |a| a.camera_cycle = true);
-    assert_eq!(game.camera.mode, CamMode::Helmet);
+    assert_eq!(game.camera.mode, CamMode::Chase);
     press(&mut game, |a| a.pause = true);
     let tick = game.ride.snapshot().tick;
     let actual = game.view();
@@ -1019,8 +1352,8 @@ fn camera_preview_uses_the_title_skier_and_preserves_a_live_camera_choice() {
     press(&mut game, |a| a.back = true);
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.ride.snapshot().tick, tick);
-    assert_eq!(game.camera.mode, CamMode::Helmet);
-    assert_eq!(game.settings.camera, CameraPreset::Action);
+    assert_eq!(game.camera.mode, CamMode::Chase);
+    assert_eq!(game.settings.view.camera, CameraPreset::Action);
 }
 
 #[test]
@@ -1047,10 +1380,10 @@ fn frame_limit_focus_recovers_when_the_display_changes_during_preview() {
     press(&mut game, |a| a.down = true);
     press(&mut game, |a| a.down = true);
     press(&mut game, |a| a.action_y = true);
-    let focused = |g: &GameSession| g.options_tab.options()[g.options_focus];
+    let focused = |g: &GameSession| g.menus.options_tab.options()[g.menus.options_focus];
     assert_eq!(focused(&game), OptionId::FrameRate);
     let original = game.settings.clone();
-    game.pacing.as_mut().unwrap().goal.refresh = 1. / 60.;
+    game.pacing.as_mut().unwrap().goal.refresh = 1. / 30.;
     press(&mut game, |_| {});
     assert!(game.settings_preview);
     assert_eq!(focused(&game), OptionId::VSync);
@@ -1076,8 +1409,8 @@ fn cancelling_a_preview_keeps_the_paused_run_and_its_recording() {
     let store = MemoryStorage::default();
     game.flush_settings(&store);
     let saved = UserSettings::load(&store);
-    assert_eq!(saved.time_of_day, original.time_of_day);
-    assert_eq!(saved.weather_index, original.weather_index);
+    assert_eq!(saved.run.time_of_day, original.run.time_of_day);
+    assert_eq!(saved.run.weather_index, original.run.weather_index);
     game.apply_command(UiCommand::ScoutDrop);
     press(&mut game, |a| a.back = true);
     assert_eq!(game.screen, Screen::Overview);
@@ -1092,7 +1425,7 @@ fn cancelling_a_preview_keeps_the_paused_run_and_its_recording() {
     game.apply_command(UiCommand::SelectTimeOfDay(TimeOfDay::Night));
     game.apply_command(UiCommand::DropIn);
     assert_eq!(game.screen, Screen::Skiing);
-    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.run.time_of_day, TimeOfDay::Night);
     assert!(!game.ride.is_recording());
 }
 
@@ -1113,14 +1446,14 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
     let mut game = paused_run();
     let last = game.pause_items().len() - 1;
     press(&mut game, |a| a.up = true);
-    assert_eq!(game.pause_focus, last);
+    assert_eq!(game.menus.pause_focus, last);
     press(&mut game, |a| a.confirm = true);
     assert_eq!(game.confirm, Some(Confirm::Quit));
 
     // Confirming straight away is a safe no, and the menu behind stays put.
     press(&mut game, |a| a.confirm = true);
     assert_eq!((game.confirm, game.quit_requested), (None, false));
-    assert_eq!((game.screen, game.pause_focus), (Screen::Pause, last));
+    assert_eq!((game.screen, game.menus.pause_focus), (Screen::Pause, last));
 
     // Back closes the dialog without also resuming the run.
     press(&mut game, |a| a.confirm = true);
@@ -1187,10 +1520,8 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
 
 #[test]
 fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
-    use firn_sim::skier::SkierSize;
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
-    // As in runs from before everybody weighed the same.
-    game.skier_tune.size = SkierSize::Heavy;
+    game.skier_tune.most_edge *= 0.8;
     for (_, k) in &mut game.snow_tune.stiffness {
         *k *= 0.6;
     }
@@ -1206,22 +1537,17 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     }
     let end = game.ride.snapshot().clone();
     let tape = game.ride.stop_recording().unwrap();
-    // This run also predates free pipe entrances.
-    let recorded = ron::to_string(&tape).unwrap();
-    let old = recorded.replace(",free_entry:true", "");
-    assert_ne!(old, recorded);
+    let taped = tape.skier.clone();
+    let saved = ron::to_string(&tape).unwrap();
     game.snow_tune = SnowTuning::default();
-    game.skier_tune.size = SkierSize::Standard;
     // Distinguish keeping the live values from resetting to defaults.
-    game.skier_tune.most_edge *= 0.9;
+    game.skier_tune.most_edge *= 1.1;
     game.snow_tune.stiffness[0].1 *= 1.1;
     let live = (game.skier_tune.clone(), game.snow_tune.clone());
     for natural in [true, false] {
         game.apply_command(UiCommand::DropTestHill);
-        game.start_playback(ron::from_str(&old).unwrap()).unwrap();
-        let sim = game.ride.sim().unwrap();
-        assert!((sim.skier.mass() - 102.).abs() < 1e-9);
-        assert!(!sim.skier.tune.ride.free_entry);
+        game.start_playback(ron::from_str(&saved).unwrap()).unwrap();
+        assert_eq!(game.ride.sim().unwrap().skier.tune, taped);
         if natural {
             while game.ride.is_playing_back() {
                 game.step_frame(0.05, Default::default(), DVec2::ZERO, Default::default());
@@ -1234,7 +1560,7 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
         }
         game.apply_command(UiCommand::RestartRun);
         assert!(game.ride.began_with_playback());
-        assert!(!game.ride.sim().unwrap().skier.tune.ride.free_entry);
+        assert_eq!(game.ride.sim().unwrap().skier.tune, taped);
         game.apply_command(UiCommand::DropTestHill);
         let sim = game.ride.sim().unwrap();
         assert!(!game.ride.began_with_playback());
@@ -1254,6 +1580,10 @@ fn every_view_takes_a_replay_that_goes_back() {
     game.enter_replay();
     for view in CameraPreset::ALL {
         press(&mut game, |a| a.replay_view = true);
+        assert_eq!(
+            game.replay.camera.as_ref().unwrap().mode,
+            CamMode::from_preset(view)
+        );
         for frame in 0..110 {
             let was = game.last_snapshot.time;
             let actions = MenuActions {
@@ -1269,6 +1599,8 @@ fn every_view_takes_a_replay_that_goes_back() {
             );
         }
     }
+    press(&mut game, |a| a.replay_view = true);
+    assert!(game.replay.camera.is_none(), "back to the director");
 }
 
 #[test]
@@ -1288,7 +1620,7 @@ fn transient_save_failure_keeps_pending_settings_for_retry() {
     assert!(game.settings_dirty);
     let storage = MemoryStorage::default();
     game.flush_settings(&storage);
-    assert_eq!(UserSettings::load(&storage).drop_index, 5);
+    assert_eq!(UserSettings::load(&storage).run.drop_index, 5);
     assert!(!game.settings_dirty);
 }
 
@@ -1378,7 +1710,7 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     game.enter_replay();
     assert_eq!(game.audible_sluff().unwrap().mass(), 0.);
     let new_snow = |game: &mut GameSession| {
-        let tiles = game.replay_tiles.as_mut();
+        let tiles = game.replay.tiles.as_mut();
         tiles.is_some_and(|t| t.take_cleared())
     };
     assert!(new_snow(&mut game));
@@ -1419,7 +1751,7 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
 
     // Pause, then scrub to end and verify the end mark populates inside replay_tiles.
     game.apply_command(UiCommand::ReplayTogglePause);
-    let clip_end = game.replay_player.as_ref().unwrap().clip().end_time();
+    let clip_end = game.replay.player.as_ref().unwrap().clip().end_time();
     game.apply_command(UiCommand::ReplayScrub(clip_end));
     game.step_frame(
         1.0 / 60.0,
@@ -1456,13 +1788,17 @@ fn every_drop_has_its_own_squalls_and_keeps_them() {
     let snow = |place: &str, drop| {
         let mut settings = UserSettings::default();
         settings.choose_place(place);
-        settings.drop_index = drop;
+        settings.run.drop_index = drop;
         let setup = build_setup(&settings, storm);
         [0.0, 20.0, 40.0].map(|t| setup.weather(t).snow)
     };
-    let one = snow("firn", 0);
-    assert_eq!(one, snow("firn", 0));
-    for other in [snow("firn", 1), snow("cinderbank", 0), snow("park", 0)] {
+    let one = snow(firn_world::HOME, 0);
+    assert_eq!(one, snow(firn_world::HOME, 0));
+    for other in [
+        snow(firn_world::HOME, 1),
+        snow(firn_world::HOME, 2),
+        snow(TEST_HILL, 0),
+    ] {
         let off = one.iter().zip(other).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0.0, f64::max) > 0.05, "{one:?} {other:?}");
     }
@@ -1481,7 +1817,7 @@ fn skiing_through_the_selected_park_finish_awards_one_saved_unlock() {
     g.apply_command(UiCommand::MapRun(chosen));
     g.apply_command(UiCommand::MapStart);
     assert_eq!(g.screen, Screen::Skiing);
-    assert_eq!(g.settings.drop_index, chosen);
+    assert_eq!(g.settings.run.drop_index, chosen);
     assert_eq!(g.settings.progress.next(), Some((1, "Puffer jacket")));
     let world = g.ride.hill.world().unwrap();
     let target = world
@@ -1517,7 +1853,7 @@ fn skiing_through_the_selected_park_finish_awards_one_saved_unlock() {
             .style(crate::character::look::Part::Jacket, 1)
     );
     assert_eq!(profile.progress.next(), Some((1, "Float skis")));
-    assert_eq!(profile.drop_index, chosen);
+    assert_eq!(profile.run.drop_index, chosen);
 }
 
 #[test]
@@ -1525,7 +1861,7 @@ fn gear_access_follows_the_next_drop() {
     use crate::progression::Mode;
     let mut game = on_the_test_hill();
     game.settings.progress.mode = Mode::Earn;
-    game.overview_tab = OverviewTab::GearAndLight;
+    game.menus.overview_tab = OverviewTab::GearAndLight;
     game.apply_command(UiCommand::SelectSki(SkiPreset::AllMountain));
     game.apply_command(UiCommand::SelectSki(SkiPreset::Float));
     assert_eq!(game.settings.ski, SkiPreset::AllMountain);
@@ -1570,15 +1906,15 @@ fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
     use crate::settings::{GraphicsTier, Resolution};
     let mut game = paused_run();
     let original = game.render_cfg;
-    game.settings.camera = CameraPreset::Chest;
-    game.settings.motion_blur = 0.4;
-    game.settings.camera_shake = 0.85;
-    game.settings.lens_snow = 0.6;
-    game.settings.graphics.bloom = false;
-    game.settings.graphics.sharpening = 0.25;
-    game.settings.graphics.particles = 0.5;
-    game.settings.graphics.shading = false;
-    game.settings.resolution = Resolution::Percent50;
+    game.settings.view.camera = CameraPreset::First;
+    game.settings.view.motion_blur = 0.4;
+    game.settings.view.camera_shake = 0.85;
+    game.settings.view.lens_snow = 0.6;
+    game.settings.picture.graphics.bloom = false;
+    game.settings.picture.graphics.sharpening = 0.25;
+    game.settings.picture.graphics.particles = 0.5;
+    game.settings.picture.graphics.shading = false;
+    game.settings.picture.resolution = Resolution::Percent(50);
     game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
     for _ in 0..8 {
         game.sync_settings_to_subsystems();
@@ -1591,8 +1927,8 @@ fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
         assert_eq!(cfg.glass, 0.6);
         assert!(cfg.far_shadows());
     }
-    game.settings.tier = GraphicsTier::Low;
-    game.settings.reduced_motion = true;
+    game.settings.picture.tier = GraphicsTier::Low;
+    game.settings.ui.reduced_motion = true;
     game.apply_command(UiCommand::SaveSettings);
     assert!(!game.render_cfg.far_shadows());
     assert_eq!(game.view().shot.shutter, 0.);
@@ -1600,9 +1936,9 @@ fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
     let store = MemoryStorage::default();
     game.flush_settings(&store);
     assert_eq!(UserSettings::load(&store), game.settings);
-    game.settings.tier = GraphicsTier::High;
-    game.settings.reduced_motion = false;
-    game.settings.resolution = Resolution::Automatic;
+    game.settings.picture.tier = GraphicsTier::High;
+    game.settings.ui.reduced_motion = false;
+    game.settings.picture.resolution = Resolution::Automatic;
     game.render_cfg.particles = 0.3;
     game.render_cfg.effects = 0.45;
     game.sync_settings_to_subsystems();
@@ -1616,10 +1952,10 @@ fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
     assert_eq!((restored.effects, restored.particles), (0.45, 0.3));
     assert_eq!(restored.bloom, original.bloom);
     assert_eq!(restored.sharpen, original.sharpen);
-    assert_eq!(game.camera.mode, CamMode::Chest);
+    assert_eq!(game.camera.mode, CamMode::Helmet);
 }
 
-#[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn music_fader_is_the_second_audio_row_and_survives_relaunch() {
     use crate::options::Control;
@@ -1628,7 +1964,7 @@ fn music_fader_is_the_second_audio_row_and_survives_relaunch() {
     game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Audio));
     let old = game.settings.volumes.to_mix(false);
     press(&mut game, |a| a.down = true);
-    let music = game.options_tab.options()[game.options_focus];
+    let music = game.menus.options_tab.options()[game.menus.options_focus];
     assert_eq!(music.label(), "Music");
     let value = |s: &UserSettings| {
         let Control::Slider(slider) = music.control(s, None) else {
@@ -1655,4 +1991,101 @@ fn music_fader_is_the_second_audio_row_and_survives_relaunch() {
     assert_eq!(muted.volumes.to_mix(false), old);
     game.apply_command(UiCommand::ResetOptions(OptionsTab::Audio));
     assert_eq!(value(&game.settings), "100%");
+}
+
+#[test]
+fn a_run_falls_with_the_backpack_it_started_with() {
+    use crate::character::look::Part;
+    let mut game = on_the_test_hill();
+    let pack = |game: &GameSession| game.ride.sim().unwrap().setup.pack;
+    game.settings.look.part_mut(Part::Pack).style = 1;
+    game.apply_command(UiCommand::RestartRun);
+    assert!(pack(&game));
+    // Taking it off in the menu counts from the next start.
+    game.settings.look.part_mut(Part::Pack).style = 0;
+    game.sync_settings_to_subsystems();
+    assert!(pack(&game));
+    game.apply_command(UiCommand::RestartRun);
+    assert!(!pack(&game));
+
+    let worn = firn_sim::sim::Setup {
+        pack: true,
+        ..Default::default()
+    };
+    let text = ron::to_string(&worn).unwrap();
+    let read = |text: &str| ron::from_str::<firn_sim::sim::Setup>(text).unwrap().pack;
+    assert!(read(&text));
+    assert!(text.contains(",pack:true"), "{text}");
+    assert!(!read(&text.replace(",pack:true", "")));
+}
+
+#[test]
+fn replay_history_survives_restarts_and_exports_the_selected_ride() {
+    let mut g = on_the_test_hill();
+    g.begin_drop_in();
+    let mut ends = Vec::new();
+    for seconds in 1..=4 {
+        ski(&mut g, seconds * 60);
+        // Finish between two recorded poses.
+        g.step_frame(
+            1. / 240.,
+            Default::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        ends.push(g.ride.snapshot().time);
+        g.apply_command(UiCommand::RestartRun);
+    }
+    g.apply_command(UiCommand::RestartRun);
+    press(&mut g, |a| a.pause = true);
+    let watch = g
+        .pause_items()
+        .iter()
+        .position(|i| i.label == "Watch replay")
+        .unwrap();
+    g.menus.pause_focus = watch;
+    press(&mut g, |a| a.confirm = true);
+    let rows = g.pause_items();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].label, "Previous ride");
+    assert!(rows[0].detail.ends_with("0:04"));
+    let live = g.ride.snapshot().com;
+    for (i, end) in ends.iter().rev().take(3).enumerate() {
+        if i != 0 {
+            press(&mut g, |a| a.down = true);
+        }
+        press(&mut g, |a| a.confirm = true);
+        assert_eq!(g.screen, Screen::Replay);
+        let clip = g.replay.player.as_ref().unwrap().clip();
+        assert_eq!(clip.snapshots.last().unwrap().snapshot.time, *end);
+        g.apply_command(UiCommand::ReplaySaveClip);
+        assert_eq!(g.replay.playback.clip, playback::ClipState::Requested);
+        let saved = movie::Bookmark::start(&mut g, 0.).unwrap();
+        g.step_movie(0.25);
+        assert!(g.last_snapshot.time > 0.);
+        saved.restore(&mut g);
+        g.replay.playback.clip = playback::ClipState::Idle;
+        g.apply_command(UiCommand::ExitReplay);
+        assert_eq!(g.last_snapshot.com, live);
+        assert_eq!(g.menus.pause_focus, i);
+    }
+    press(&mut g, |a| a.back = true);
+    assert_eq!(g.menus.pause_focus, watch);
+    assert_eq!(g.screen, Screen::Pause);
+    press(&mut g, |a| a.back = true);
+    assert_eq!(g.screen, Screen::Skiing);
+    ski(&mut g, 135);
+    g.apply_command(UiCommand::Pause);
+    g.apply_command(UiCommand::ChooseReplay);
+    assert_eq!(g.pause_items()[0].label, "Current ride");
+    press(&mut g, |a| a.confirm = true);
+    assert!(!g.replay.previous);
+    assert_eq!(
+        g.replay.player.as_ref().unwrap().clip().end_time(),
+        g.replay_buffer.record_time()
+    );
+    g.apply_command(UiCommand::ExitReplay);
+    g.apply_command(UiCommand::QuitToTitle);
+    g.begin_drop_in();
+    assert!(!g.history.has_rides());
 }

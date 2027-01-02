@@ -13,8 +13,8 @@ use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Setup, Spawn},
     ski::SkiPreset,
-    skier::SkierTuning,
-    snapshot::{SkierMode, Snapshot},
+    skier::{Landed, SkierTuning},
+    snapshot::{SimEvent, SkierMode, Snapshot},
     terrain::Terrain,
     test_hill::Lane,
 };
@@ -22,8 +22,12 @@ use glam::DVec3;
 use std::path::Path;
 
 const DT: f64 = 1. / 60.;
+const MOOD_TICK: u64 = 1_000_006;
 
 pub(super) const POSES: [&str; 7] = ["stand", "glide", "turn", "tuck", "stop", "air", "crash"];
+/// What a skier does after a fall, with the seconds since they are up behind it:
+/// `brush0.9`, `shake1.2`, `hands0.8`.
+const MOODS: [&str; 3] = ["brush", "shake", "hands"];
 /// Two more: the middle of a long jump, and just before its landing.
 const JUMP: [&str; 2] = ["flight", "reach"];
 pub(super) const VIEWS: [&str; 6] = ["front", "quarter", "side", "back", "close", "chase"];
@@ -41,7 +45,12 @@ pub(super) struct Scene {
 
 impl Scene {
     pub fn new(pose: &str, renderer: &mut Renderer) -> Result<Self, String> {
+        let mood = MOODS.iter().find_map(|name| {
+            let after = pose.strip_prefix(name)?.parse::<f64>().ok()?;
+            Some((*name, after))
+        });
         let (plan, seconds, speed) = match pose {
+            _ if mood.is_some() => (Plan::Glide, 0.7, 0.),
             "stand" => (Plan::Glide, 0.7, 0.),
             "glide" | "air" | "flight" | "reach" => (Plan::Glide, 1.6, 9.),
             "turn" => (Plan::Hold(0.55), 2.6, 12.),
@@ -110,6 +119,34 @@ impl Scene {
                 if frame - since > 34 {
                     break;
                 }
+            }
+        }
+        if let Some((name, after)) = mood {
+            let still = snapshot.clone();
+            let why = match name {
+                "hands" => SimEvent::Trick {
+                    trick: Default::default(),
+                    landed: Landed::Clean,
+                },
+                _ => SimEvent::BodyImpact {
+                    position: still.com,
+                    speed: if name == "shake" { 13. } else { 3. },
+                },
+            };
+            for i in 0..=(after / DT) as u64 {
+                let mut s = still.clone();
+                // A moment, and above blows, at which the skier is in the mood for it.
+                s.tick = MOOD_TICK + i * 17;
+                // Later than the last frame, or this one is taken for the same.
+                s.time += (i + 1) as f64 * DT;
+                s.velocity = DVec3::ZERO;
+                s.control = Default::default();
+                s.events = vec![];
+                if i == 0 {
+                    s.events = vec![why, SimEvent::BackUp];
+                }
+                renderer.animate(&s, &*ride.hill);
+                snapshot = s;
             }
         }
         if pose == "air" || JUMP.contains(&pose) {
@@ -403,7 +440,18 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
                     height,
                     build,
                     shape,
+                    fine: [0; 3],
                 };
+                continue;
+            }
+            // `face=14:31.15:-20`: landmarks and where they stand.
+            if what == "face" {
+                for edit in to.split('.') {
+                    let (i, at) = edit.split_once(':').ok_or_else(wrong)?;
+                    let i = i.parse().ok().filter(|i| *i < 30 && *i != 12);
+                    let at = at.parse().map_err(|_| wrong())?;
+                    look.sculpt.set_place(i.ok_or_else(wrong)?, at);
+                }
                 continue;
             }
             let part = Part::ALL.into_iter().find(|p| p.label() == what);
@@ -429,6 +477,7 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
             height: most * (i & 1),
             build: most * (i >> 1 & 1),
             shape: most * (i >> 2),
+            fine: [0; 3],
         };
         let looks = (0..8).map(|i| Look {
             body: body(i),

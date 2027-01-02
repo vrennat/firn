@@ -1,43 +1,101 @@
-# Mountains and parks
+# Mountains
 
-Each place to ski is a file in `data/mountains`. Its name without `.ron` is the
-place's id. The command line, settings, run logs and saved worlds use the id, so
-do not change it later.
+Alderhorn is home and hosts the public mountain. The native game also offers
+Horseshoe under Visit. Each mountain has a stable ID (`alderhorn` or
+`horseshoe`) for remembered drops, pins, logs and cached worlds. Start every
+race ID with the mountain ID and a slash so best times stay separate.
+
+Each mountain has three base files in `data/mountains`. The RON describes the
+runs, the `.heights` file holds the starting ground and the `.map` file is
+the relief in the menu. The Test Hill needs none of these.
+
+## Horseshoe
+
+Keel and Sounding leave The Crown together, split around a fin and meet
+on The Perch. Walkaround avoids Keel's step. Keel and the start on
+The Perch follow the west shore to West Dock. Sounding turns east at
+the fork to East Dock. Keep Keel at 0, Sounding at 1 and The Perch at 2.
+Append new starts to preserve the indices of saved pins.
+
+Bowline, Anchor and East Rim leave The Crown toward the North Comb
+and finish at East Dock. East Notch cuts from Anchor to Bowline. Both
+docks have a direct lift to The Crown. The west line has 24 towers and
+the east line has 28, each between two 26 m leads. Check their spacing
+and the clearance under both cabin tracks on the settled snow after
+changing a run or a pad.
+
+Shore Pine (6) leaves West Dock and passes the lone pine on Long Spur.
+Lakeside (7) starts at East Dock and crosses the old mill bench. Both
+turn south through the same arch at Icehouse. Two shuttles climb back
+to the docks, with 17 towers to the west and 16 to the east. The last
+turns must clear the first two towers on each shore. Keep the green
+line below 17 degrees over any 24 m of the route.
+
+The Slab Lift crosses the west shoulder from West Dock to Crowbar.
+Pry (8) curls round a wind scoop under the ridge. From East Dock the
+Sugar Lift reaches Sugarhouse. Sugar Bush (9) banks through two bends
+in Sap Creek. Both routes return to the dock they left.
+
+The Twins uses a second survey in `data/mountains/twins.heights`. Starting
+at (1400, 1800), each of 701 rows has 601 posts, 4 m apart west to east.
+Each post is two little-endian u16s, elevation above 1500 m in 4 cm steps
+and blend weight from 0 to 65535. Zero leaves a marked run untouched.
+The generator for the base heights leaves this survey alone.
+
+Each basin in `horseshoe/twins.rs` floods out from its seed up to its own
+level. Both the lake (0) and the pond (1) start at 1820 m. Keep a dry
+divide above Icehouse. On the islands and dry ground, `Terrain::water`
+returns `None`. Elsewhere it gives the basin, level and depth in metres.
+`World::snow_bed` always samples the bed. Keep the order of `Terrain::shore`
+stable as it settles ties between safe places for a skier to stand.
+
+The generator in `crates/firn-world/examples/heights/horseshoe.rs` shapes
+the basin and chutes. The two-metre grid in `crates/firn-world/src/horseshoe.rs`
+holds the lip and landing, the stopping shelf and the terminal pads.
+Regenerate the heights first, copy the printed bounds into the RON and
+build the map before running the checks. Keep the outlet at the south
+edge on the same elevation scale (1624 to 3986 m). Changing either end
+rounds the heights everywhere and can shift the snow bands on The Crown.
+
+```sh
+cargo run --locked -p firn-world --example heights -- horseshoe
+cargo xtask world horseshoe
+cargo test --locked -p firn-world --lib horseshoe
+PLACE=horseshoe WEATHER=0 PACE=20 PUSH=1 cargo run --locked -p firn-world --example descents
+cargo run --release --locked -p firn-app --bin firn-app -- --place horseshoe
+```
 
 ## Alderhorn
 
-`alderhorn.ron` describes the home mountain. Its `stations` list maps each
-boarding area to the runs it serves. A drop with `itinerary: true` follows
-existing terrain. The `ways` join runs without adding starts to the map.
-The two race courses use `through: true` so the descent continues past the
-finish. The height generator lives in
+Its `stations` list maps each boarding area to the runs it serves. A drop with
+`itinerary: true` follows existing terrain. The `ways` join runs without adding
+starts to the map. The height generator lives in
 `crates/firn-world/examples/heights/alderhorn.rs`.
 
-## Add a place
+## Change it
 
-1. Write `data/mountains/<id>.ron`. `firn.ron` is a complete example.
-2. If the ground is a stored grid, write `data/mountains/<id>.heights` too.
-3. Add `place!("<id>")` to `PLACES` in `crates/firn-world/src/mountain.rs`, or
-   `place!("<id>", heights)` if there is a `.heights` file. The game lists places
-   in this order. The first one stays first: old settings and run logs mean it.
-4. Check it:
+1. Edit `data/mountains/alderhorn.ron`. For the large shape of the land, edit the
+   height generator and run `cargo run --release -p firn-world --example heights`.
+2. Look at it:
 
    ```sh
-   cargo xtask world <id>                            # maps and views in evidence/<id>
-   cargo test --locked -p firn-world --lib          # names any mistake in the file
-   PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
-   cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
-   cargo run --release -p firn-app -- --capture over-south --mountain <id> --out DIR # all of it
-   cargo run --release -p firn-app -- --capture line-1 --mountain <id> --out DIR # on the way down
+   cargo xtask world                                 # maps and views in evidence/alderhorn
+   cargo test --locked -p firn-world --lib           # names any mistake in the file
+   cargo run --release -p firn-world --example descents # and jumps, lines, flats
+   cargo run --release -p firn-app -- --capture drop-1 --out DIR
+   cargo run --release -p firn-app -- --capture over-south --out DIR # all of it
+   cargo run --release -p firn-app -- --capture line-1 --out DIR # on the way down
    ```
 
-   `cargo xtask world <id>` also writes `data/mountains/<id>.map`, the small
-   model that the menu shows. Commit it. Run the command again when the shape has
-   changed, or the tests will ask for it. `cargo xtask world all` does every place.
+`cargo xtask world` also writes `alderhorn.map`. Commit it. Run the command again
+when the shape has changed, or the tests will ask for it.
 
-A world is built the first time somebody goes there, in 1 to 3 seconds, and saved
-as `cache/<id>.bin`. It is built again when its files or the builder change.
+The world is built the first time the game starts and saved as
+`cache/alderhorn.bin`. It is built again when its files or the builder change.
 Nobody has to raise a version or delete anything.
+
+Tests that need ground which Alderhorn does not have write a small mountain of
+their own and read it with `Mountain::parse`.
 
 ## Fields
 
@@ -47,30 +105,26 @@ above the sea. Unknown fields are errors.
 | Field | Meaning |
 | --- | --- |
 | `name`, `about` | What the menu shows. `about` is one or two short sentences |
-| `credit` | Who measured the ground, for real elevation data |
-| `kind` | `Mountain` or `Park` |
-| `size` | Length of each side of the square. A multiple of 32, from 320 to 4800 |
+| `size` | Length of each side of the square, a multiple of 32 |
 | `heights` | Lowest and highest ground |
 | `seed` | Rock, forest and detail follow from this |
 | `sun` | Degrees added to the compass bearing of the sun. 0 if left out |
 | `trees` | `full` forest below one height, `none` above the other, `density` (1 is usual), and `south: Some((from, to))` where it thins out to the south |
-| `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))`, `Slope([(z, height), ..])` or `Lanes((..))`, see below |
-| `relief` | `Some((detail, ridge, rock))`, how strong the invented detail is. Fitted to real mountains if left out |
-| `drops` | Places to start with `name`, `note`, `at` and `line`. Optional fields include `facing` (bearing at the start), `on_piste`, `entry`, `run` and `itinerary`. |
+| `relief` | `(detail, rock)`, how strong the invented detail is |
+| `stations` | Meeting points with `name`, `at` and the drops they serve |
+| `drops` | Places to start with `name`, `note`, `at` and `line`. Optional fields include `facing` (bearing at the start), `freestyle`, `entry`, `run` and `itinerary` |
 | `ways` | Shaped ways without a start, as `(path, run)`: branches and shortcuts |
 | `jumps` | Jumps beside the lines. `line` counts the drops from 0 |
-| `bands` | Heights of layers of hard rock |
-| `stamps` | Bowls, cliffs, rollers and so on, put on in order |
-| `rails` | Rails, boxes and logs to slide on. See `docs/rails.md` |
+| `stamps` | Cliffs, spines, rollers and so on, put on in order |
+| `rails` | Rails, boxes and logs to slide on. See [rails.md](rails.md) |
 | `shapes` | Pipes, quarterpipes, bowls and hips, see below |
-| `laps` | `true` where lines are skied over and over: a restart goes to the top of the line one is on. Its last stretch is the way out, from where it goes back to the start one came from |
-| `courses` | Race courses: gates and a clock on one of the drops. See `docs/courses.md` |
-| `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
+| `courses` | Race courses: gates and a clock on one of the drops. See [courses.md](courses.md) |
+| `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See [scenery.md](scenery.md) |
 
 Use `itinerary: true` to mark another way down the same snow. The map draws
 the line and lifts can serve the start. It leaves the drifts, trees and other
 obstacles in place along the entire line, including at both ends. Check the
-start, finish and every turn. Leave out `entry`, `run` and `on_piste`.
+start, finish and every turn. Leave out `entry` and `run`.
 
 `line` lists the corners of the suggested way down after the start. Lines may run
 in any direction. `entry` lays a graded, banked floor from the start:
@@ -82,33 +136,25 @@ are smoothed), `clear` (no trees, rocks or strewn scenery this far to each side)
 degrees all the way, with its start and end where they were), `mouth: Some((46, 10,
 340))` (a wider opening: half width and bank at the start, and after how many metres
 it has narrowed to the rest; nothing stands within 1.6 half widths there) and
-`groomed: true` for a piste.
+`groomed: true` for a piste. At a shared dock, `aprons: (36, 0)` leaves
+the first 36 m to the station grade. The second number reserves space
+at the finish. Both default to zero.
 
 A skier who does not steer well yet needs room: give a steep start a mouth of 40 m or
-more to each side, and point it where the ground falls. `--example mountain` with
-`PLACE=<id>` counts how often blind stick patterns fall.
+more to each side, and point it where the ground falls. `--example mountain` counts
+how often blind stick patterns fall.
 
 ## Ground
 
-- `Ridge` draws a ridge along the north side with one face down to a valley in the
-  south, from a few curves. Only this kind takes the `Piste` stamp and `on_piste`.
-- `Stored` starts from the grid in `<id>.heights`: raw little-endian `u16`, a
-  square of posts, rows from north to south, no header. 0 stands for the first of
-  `heights` and 65535 for the second. The game uses a post every 8 m, so
-  `size / 8 + 1` posts to a side is best. Any other number is resampled. `rain`
-  and `slides` are rounds of erosion, and 0 leaves the shape alone.
-- `Lanes` is a terrain park: lanes of jumps side by side down a small hill, see
-  [parks.md](parks.md). Every lane becomes a drop, so leave out `drops`, `ways`,
-  `jumps`, `bands` and `stamps`.
-- `Slope` is one even hillside, the same from west to east: heights at a few
-  distances from the north edge, with a smooth curve through them. For parks.
-
-All kinds but `Lanes` then get the same erosion, detail, stamps, entries, runs, ways and
-jumps, in that order.
+`alderhorn.heights` is raw little-endian `u16`, a square of posts, rows from north
+to south, no header. 0 stands for the first of `heights` and 65535 for the second.
+There is a post every 8 m, so `size / 8 + 1` posts to a side. Detail, stamps, entries,
+runs, ways, scenery shapes and jumps follow in that order. Then every hollow is filled
+so that a slow skier is not caught in one. The beds of the pipes and the speed run
+White Arrow are cut last.
 
 The land outside the square, the weather and the haze were made for a valley at
-1642 m. They move up or down with the lower of `heights`, so any place has snow
-in its valley.
+1642 m. They move up or down with the lower of `heights`.
 
 ## Curved walls
 
@@ -144,54 +190,39 @@ begins and ends, so that a skier feels it come. `lip` is the radius of the round
 corner at the top: 0.16 m is a cut lip, 1.5 m and more is a natural bank. A wrong
 size, such as a bend that ends above the lip, is named when the game starts.
 
-The size of the superpipe follows the rules of the World Cup: walls of 22 feet
-(6.7 m), 19 to 21 m from lip to lip, 18 degrees give or take one, more than 150 m to
-ride and level decks of 8 m. Ours is 330 m long with decks of 12 m
+The section of Spillway follows the rules of the World Cup: walls of 22 feet (6.7 m)
 ([FIS, HP Venue Requirements](https://assets.fis-ski.com/f/252177/83cfe3584c/hp-venue-requirements.pdf)).
 The steepness of the top of the wall is not in there. 82 degrees is our choice.
 
 `cargo run --release -p firn-world --example walls` sends a robot with two keys down
-every drop of `halfmoon` (or `PLACE=<id>`) and prints each time up a wall.
-`--capture walls-1 --mountain halfmoon` films it, and with `COST=1` times every frame of
-it. `--example laps` sends robots that
-press late, sometimes too early and with go held a third of the time, and counts airs,
-height, seconds between them and bails. `DROP`, `RIDES` and `SKI` choose, `SHOW=3`
-prints every hit of one of them and `RUN=file.csv` skis the keys of a played run.
+Spillway and prints each time up a wall. `--capture walls-9` films it, and with
+`COST=1` times every frame of it. `--example laps` sends robots that press late,
+sometimes too early and with go held a third of the time, and counts airs, height,
+seconds between them and bails. `RIDES` and `SKI` choose, and `SHOW=3` prints every
+hit of one of them.
+
+## Big Air
+
+Glide straight between the flags for three jumps, or tuck for longer flights.
+The groomed `entry` profile sets the floor under the kickers and the pitch of the
+landings. The lips sit 100, 280 and 640 m from the start. Route sample zero is one
+metre out, so their `at` values are 99, 279 and 639. After changing the profile,
+check `alderhorn_big_air` for speed carried between jumps and write the small model
+again.
 
 ## In the menu
 
-The list of mountains shows, for each place, its model with the lines on it, the
-name, `kind`, top height, vertical, length, `about`, the names of the drops and the
-`credit`. All of it comes from these files, so a new place needs no other work. The
-model is turned so that the lines run towards the viewer.
+The map shows the small model with the lines on it, and the name, `about` and the
+names of the drops from the file.
 
-A `.map` file holds 161 by 161 posts, rows from north to south. First come their
-heights as little-endian `u16`, in steps of 0.1 m from 100 m below the lower of
-`heights`. Then comes a byte for each: three bits for forest, three for rock and
-two for groomed snow. That is 78 KB for a place of any size.
+`alderhorn.map` holds 289 by 289 posts, rows from north to south. First come their
+heights as little-endian `u16`, in steps of 0.05 m from 100 m below the lower of
+`heights`. Then comes a `u16` for each with forest, rock, groomed snow, piste and
+cliff.
 
-## What it costs
+## Keeping it as it is
 
-| | Mount Firn (3.2 km) |
-| --- | --- |
-| First visit, building the ground | 1.6 s |
-| Later visits, reading it from `cache/` | 0.16 s |
-| Laying the snow, every time | 0.3 s |
-| Saved world | 13 MB |
-
-Only one place is in memory at a time: 98 MB for Mount Firn. macOS keeps memory
-that was freed for a while, so the process grows by about 13 MB with every change
-of place or snow and levels off near 1 GB after a hundred.
-
-## Keeping a place as it is
-
-`cargo run --release -p firn-world --example checksum <id>` prints checksums of
-the built world: ground, trails, skyline, trees and rocks, the snow of each
+`cargo run --release -p firn-world --example checksum` prints checksums of
+the built world: ground, trails, trees and rocks, the snow of each
 weather, rails and scenery, and where a fallen skier goes on. Run it before and
-after a change to the builder. Recorded runs only replay on the ground they were
-skied on.
-
-macOS, Windows and Linux print the same numbers. That holds because `firn-world` and
-`firn-sim` take `hypot`, `tan` and the like from `firn_sim::math` and never from the
-C library of the system, where the last digit differs. Lint refuses those, see
-`crates/firn-world/clippy.toml`.
+after a change to the builder.

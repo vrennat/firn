@@ -6,11 +6,17 @@ use crate::{camera::View, ride::Ride};
 use firn_sim::snapshot::Snapshot;
 use std::{fs::File, io::Write, path::Path};
 
-pub(super) fn mix(synth: &mut Synth, s: &Snapshot, mut state: SoundState, samples: &mut [f32]) {
+pub(super) fn mix(
+    synth: &mut Synth,
+    s: &Snapshot,
+    ride: &Ride,
+    mut state: SoundState,
+    samples: &mut [f32],
+) {
     state.volumes = crate::settings::Volumes::default().to_mix(false);
     synth.set_state(state);
     for ev in &s.events {
-        if let Some(cue) = SoundEvent::from_sim_event(ev, s, state.head_yaw) {
+        if let Some(cue) = SoundEvent::from_sim_event(ev, s, state.head_yaw, &*ride.hill) {
             synth.push_event(cue);
         }
     }
@@ -49,7 +55,7 @@ impl Film {
         let state =
             SoundState::on_hill(s, ride, ride.sim().map(|sim| &sim.tiles.sluff), view, storm);
         let mut samples = [0_f32; 1600];
-        mix(&mut self.synth, s, state, &mut samples);
+        mix(&mut self.synth, s, ride, state, &mut samples);
         self.image.write_all(rgba)?;
         self.audio.write_all(bytemuck::cast_slice(&samples))?;
         let flow = &ride.sim().unwrap().tiles.sluff;

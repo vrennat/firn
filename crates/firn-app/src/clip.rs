@@ -4,6 +4,7 @@
 //! Where the view jumps, whole rings are new. Those around the places it is known to
 //! jump to are worked out before. Of any other place the wide rings come at once, and
 //! the ground close by gets finer over the next frames.
+mod strips;
 use crate::{
     camera::View,
     groundwork::{each, until},
@@ -49,6 +50,7 @@ pub struct Clip {
     /// The same, worked out during play.
     more: Vec<Sheet>,
     begun: Option<Begun>,
+    ahead: strips::Strips,
     base: Texture,
     material: Texture,
     grains: TextureView,
@@ -164,9 +166,13 @@ struct Begun {
 // Dynamic landings are drawn analytically. Baking them into some rows
 // would double their height and leave seams on the next camera move.
 fn bed(hill: &Hill, x: f64, z: f64) -> firn_sim::terrain::SurfacePoint {
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     if let Hill::Descent(slope) = hill {
         return slope.bed(x, z);
+    }
+    if let Hill::Mountain(world) = hill
+        && hill.bounds().contains(x, z)
+    {
+        return world.snow_bed(x, z);
     }
     crate::range::surface(&**hill, x, z)
 }
@@ -229,6 +235,18 @@ pub fn sheets(hill: &Hill, places: &[DVec2]) -> Vec<Sheet> {
     wanted.into_iter().map(whole).collect()
 }
 
+// On a cliff the wide grid can lose the crest between two vertices.
+// Estimate the loss from curvature in the four existing slope samples.
+// Limit it to a fraction of the drop and never exceed a measured height.
+fn crest_height(y: f64, sides: [f64; 4], spacing: f64) -> f64 {
+    let high = sides.into_iter().fold(y, f64::max);
+    let low = sides.into_iter().fold(y, f64::min);
+    let steep = firn_sim::math::smoothstep(1.3 * spacing, 3. * spacing, high - low);
+    let bend = y - 0.25 * sides.into_iter().sum::<f64>();
+    let rise = (2. * bend).min(high - y).min((y - low) / 3.);
+    y + steep * rise.clamp(0., 1.5 * spacing)
+}
+
 /// The rows of `rect` from number `from`, as many as can be begun before `late`.
 fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -> Vec<Row> {
     let spacing = spacing(l);
@@ -269,10 +287,16 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
                         bed(hill, x, z).height
                     }
                 };
+                let height = at(x, z);
+                let sides = [at(x + d, z), at(x - d, z), at(x, z + d), at(x, z - d)];
                 firn_sim::terrain::SurfacePoint {
-                    height: at(x, z),
-                    dhdx: (at(x + d, z) - at(x - d, z)) / (2. * d),
-                    dhdz: (at(x, z + d) - at(x, z - d)) / (2. * d),
+                    height: if l <= COARSE + 1 {
+                        crest_height(height, sides, spacing)
+                    } else {
+                        height
+                    },
+                    dhdx: (sides[0] - sides[1]) / (2. * d),
+                    dhdz: (sides[2] - sides[3]) / (2. * d),
                 }
             } else {
                 bed(hill, x, z)
@@ -390,6 +414,7 @@ impl Clip {
             ready: Default::default(),
             more: vec![],
             begun: None,
+            ahead: Default::default(),
             centre: [None; LEVELS],
             middle: None,
             far: false,
@@ -407,6 +432,7 @@ impl Clip {
     /// Draws every ring afresh on the next `update()`.
     pub fn reset(&mut self) {
         self.centre = [None; LEVELS];
+        self.ahead = Default::default();
         self.middle = None;
         self.ready = Default::default();
         self.more.clear();
@@ -563,6 +589,10 @@ impl Clip {
                 break;
             };
             rect.strips(have, |r| {
+                if let Some(sheet) = self.ahead.get(l, r, self.datum[l]) {
+                    self.put(q, sheet);
+                    return;
+                }
                 let rows = rows(hill, l, r, self.datum[l], f64::INFINITY, 0);
                 self.put(q, &Sheet::new(l, r, self.datum[l], rows));
             });
@@ -586,6 +616,13 @@ impl Clip {
         let late = start + HOLD[1];
         if let Some(place) = next.filter(|_| self.live && whole && now() < late) {
             self.prepare(hill, place, late);
+        }
+        if whole
+            && !far
+            && hill.world().is_some()
+            && let Some(last) = last
+        {
+            self.ahead.prepare(hill, centre, centre - last, &self.datum);
         }
         levels
     }
@@ -632,6 +669,18 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_steep_convex_lip_can_lift_a_coarse_vertex() {
+        let height = |sides| crest_height(100., sides, 1.6);
+        assert_eq!(height([105., 95., 103., 97.]), 100.); // plane
+        assert_eq!(height([105., 99., 103., 98.]), 100.); // hollow
+        assert_eq!(height([100.1, 99.4, 99.9, 99.8]), 100.); // rolling snow
+        assert_eq!(height([99., 95., 92., 99.]), 100.); // already the crest
+        let lip = height([101., 89., 99., 100.]);
+        assert!(lip > 100. && lip <= 101.);
+        assert!(height([110., 75., 80., 102.]) <= 102.4);
+    }
 
     #[test]
     fn strips_keep_both_triangles_of_each_cell_outside_the_hole() {

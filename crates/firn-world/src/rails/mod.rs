@@ -54,12 +54,8 @@ const AROUND: [f64; 2] = [12.0, 22.0];
 
 impl Rails {
     pub fn build(world: &World) -> Self {
-        let mut placed: Vec<_> = world.mountain().rails.iter().collect();
-        for track in world.park().iter().flat_map(|p| p.tracks()) {
-            placed.extend(track.rails());
-        }
         let ground = |x: f64, z: f64| world.surface(x, z).height;
-        let all: Vec<_> = (placed.iter())
+        let all: Vec<_> = (world.mountain().rails.iter())
             .map(|p| {
                 let turn = p.turn.to_radians();
                 let along = DVec3::new(sin(turn), 0.0, cos(turn));

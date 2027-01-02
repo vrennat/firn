@@ -31,6 +31,9 @@ pub struct Traits {
     /// Nose: share by which it is wider, longer by, higher bridge by, tip up by, and share
     /// by which it stands out less.
     pub nose: [f32; 5],
+    /// How much longer the nose and how much higher its tip is made by hand. It shifts
+    /// the lip and the bridge with it, where a preset only moves the nose.
+    reach: [f32; 2],
     /// Shares by which the lips are fuller and the mouth is wider.
     pub lips: f32,
     pub mouth: f32,
@@ -67,6 +70,7 @@ const MIDDLE: Traits = Traits {
     broad_arch: 0.,
     ridge: 0.,
     nose: [0.; 5],
+    reach: [0.; 2],
     lips: 0.,
     mouth: 0.,
     stretch: 0.,
@@ -259,6 +263,10 @@ impl Traits {
             let neck = t.neck;
             t = Self::new(face, 0.5 + 0.5 * sculpt.offset(13), girth);
             t.neck = neck;
+            // Past the faces of both, these would leave their range.
+            for share in [&mut t.lashes, &mut t.age, &mut t.freckles] {
+                *share = share.clamp(0., 1.);
+            }
         }
         // Fade in the extra reach between the last two original landmarks.
         // Keep all seven of the original shapes exactly where they were.
@@ -270,23 +278,21 @@ impl Traits {
         t.chin_at[1] += 6. * sculpt.offset(1);
         t.projection = end(1, -15., 26.);
         t.bone += 3.6 * sculpt.offset(2) + end(2, -10., 10.);
-        t.broad_arch = sculpt.extension(2).abs();
+        t.broad_arch = sculpt.extension(2).abs().min(1.);
         t.eyes[2] += 3.2 * sculpt.offset(3) + end(3, -8.8, 10.);
         t.eyes[0] += 1.8 * sculpt.offset(4);
         t.eye_height += end(4, -0.46, 0.66);
         t.brows[1] += 4.5 * sculpt.offset(5) + end(5, -6., 12.);
         t.nose[0] += 0.18 * sculpt.offset(6);
         t.nose[2] += 4.5 * sculpt.offset(7);
+        t.reach = [3.6 * sculpt.offset(14), 3.2 * sculpt.offset(15)];
         t.mouth += 0.14 * sculpt.offset(8);
         t.lips += 0.48 * sculpt.offset(9);
         t.stretch = end(8, -0.36, 0.36);
         t.pout = end(9, -1., 1.);
-        for (step, amount) in [
-            (sculpt.level(10), &mut t.age),
-            (sculpt.level(11), &mut t.freckles),
-        ] {
-            if step != 0 {
-                *amount = f32::from(step - 1) / f32::from(Sculpt::LAST - 1);
+        for (i, amount) in [(10, &mut t.age), (11, &mut t.freckles)] {
+            if let Some(at) = sculpt.place(i) {
+                *amount = f32::from(at + Sculpt::END) / f32::from(2 * Sculpt::END);
             }
         }
         t
@@ -349,6 +355,14 @@ impl Traits {
         let out = (p.z - 92.).max(0.) * step(20., 14., p.x);
         q.z -= flat * out * step(25., 32., p.y) * step(92., 66., p.y);
         q.y += up * bridge * step(33., 42., p.y) * step(60., 46., p.y);
+        if self.reach != [0.; 2] {
+            let [long, up] = self.reach;
+            let foot = step(30., 15., p.x) * front * step(5., 35., p.y) * step(78., 44., p.y);
+            q.y -= long * foot;
+            q.z += 0.4 * long * foot * step(18., 4., p.x) * step(22., 33., p.y);
+            let tip = step(19., 5., p.x) * front * step(26., 42., p.y) * step(78., 46., p.y);
+            q.y += up * tip;
+        }
         // The mouth.
         let mouth = step(34., 25., p.x) * step(-9., 0., p.y) * step(25., 18., p.y) * front;
         q.x *= 1. + self.mouth * mouth;

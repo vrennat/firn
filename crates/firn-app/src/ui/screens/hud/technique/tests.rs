@@ -15,6 +15,25 @@ fn skier() -> GameSession {
 }
 
 #[test]
+fn the_live_counter_names_multiple_flips_in_both_directions() {
+    let mut game = skier();
+    let theme = UiTheme::load_embedded();
+    game.hints.flight.on = true;
+    for (turns, expected) in [
+        (-0.25, "Backflip"),
+        (-1.49, "Backflip"),
+        (-1.5, "Double Backflip"),
+        (-3., "Triple Backflip"),
+        (0.25, "Frontflip"),
+        (2., "Double Frontflip"),
+        (2.5, "Triple Frontflip"),
+    ] {
+        game.hints.flight.turned = [0., turns * std::f64::consts::TAU];
+        assert_eq!(live_result(&game, &theme).unwrap().name, expected);
+    }
+}
+
+#[test]
 fn corner_ink_stays_close_to_the_speed_and_controls() {
     let mut game = skier();
     game.hints.cue = Some(Cue::Start);
@@ -34,7 +53,7 @@ fn corner_ink_stays_close_to_the_speed_and_controls() {
         Shape::Text(text) => Some(text.galley.text()),
         _ => None,
     });
-    let unit = game.settings.units.speed(0.).1;
+    let unit = game.settings.ui.units.speed(0.).1;
     assert!(labels.clone().any(|t| t == unit));
     assert!(labels.into_iter().any(|t| t == "Turn"));
     // Both labels are visible. Neither corner should darken the open
@@ -62,32 +81,23 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
         .map(|(s, _)| s)
         .collect::<Vec<_>>()
     };
-    for layout in [
-        SkiControls::Classic,
-        SkiControls::TwoFeet,
-        SkiControls::TriggerTurns,
-        SkiControls::Carve,
-    ] {
-        game.settings.ski_controls = layout;
+    for layout in [SkiControls::Classic, SkiControls::Advanced] {
+        game.settings.controls.ski_controls = layout;
         for cue in [Cue::Start, Cue::Pop, Cue::Air, Cue::Grab] {
             game.hints.cue = Some(cue);
             let pad = labels(&mut game, Gamepad, vec![]);
             let count = |word| pad.iter().filter(|s| s.as_str() == word).count();
-            let trigger = layout == SkiControls::TriggerTurns;
             let (left, right) = match cue {
                 Cue::Start => {
-                    assert_eq!(count("Push"), usize::from(trigger));
-                    assert_eq!(count("Tuck"), usize::from(trigger));
-                    assert_eq!(count("Carve"), usize::from(layout == SkiControls::Carve));
-                    (
-                        usize::from(!trigger),
-                        usize::from(trigger || layout == SkiControls::TwoFeet),
-                    )
+                    let advanced = layout == SkiControls::Advanced;
+                    assert_eq!(count("Slide"), usize::from(advanced));
+                    assert_eq!(count("L2"), 1);
+                    (1, usize::from(advanced))
                 }
-                Cue::Pop => (usize::from(layout == SkiControls::TwoFeet), 1),
-                Cue::Air if trigger => (1, 2),
-                Cue::Air => (2, 1),
-                Cue::Grab if trigger => (1, 0),
+                Cue::Air | Cue::Grab => {
+                    assert_eq!((count("L1"), count("R1")), (1, 1), "{layout:?} {pad:?}");
+                    (if cue == Cue::Air { 2 } else { 0 }, 0)
+                }
                 _ => (0, 1),
             };
             assert_eq!(
@@ -106,10 +116,13 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
                 modifiers: egui::Modifiers::NONE,
             };
             let keyboard = labels(&mut game, KeyboardMouse, vec![wiggle(), key]);
-            assert!(!keyboard.iter().any(|s| s == "L" || s == "R"));
+            assert!(
+                !keyboard
+                    .iter()
+                    .any(|s| matches!(s.as_str(), "L" | "R" | "L1" | "R1"))
+            );
             if cue == Cue::Start {
                 assert!(keyboard.iter().any(|s| s == "Go"));
-                assert!(!keyboard.iter().any(|s| s == "Tuck"));
             }
             if cue == Cue::Pop {
                 assert!(keyboard.iter().any(|s| s == "Space"));
@@ -132,10 +145,10 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
     );
 }
 #[test]
-fn combo_grade_sits_clear_of_the_runout_controls() {
+fn combo_grade_sits_clear_of_the_controls() {
     use firn_sim::skier::{Grab, Trick};
     let mut game = skier();
-    game.hints.cue = Some(Cue::Runout);
+    game.hints.cue = Some(Cue::Rail);
     game.hints.feature = 1.;
     game.hints.opacity = 1.;
     let trick = Trick {
@@ -143,7 +156,7 @@ fn combo_grade_sits_clear_of_the_runout_controls() {
         spins: 0,
         grab: Some(Grab::Tail),
     };
-    game.trick_note = Some((trick, Landed::Sketchy, 1.));
+    game.segment.trick_note = Some((trick, Landed::Sketchy, 1.));
     let ctx = egui::Context::default();
     let size = vec2(1280., 720.);
     let texts = painted(&ctx, &mut game, size, vec![]).0;
@@ -160,7 +173,7 @@ fn combo_grade_sits_clear_of_the_runout_controls() {
     assert!((result.center().x - size.x / 2.).abs() < 24.);
     assert!(result.top() > size.y * 0.85);
     assert!(!title.intersects(grade));
-    assert!(result.right() + 12. < find("Hold for another run").left());
+    assert!(result.right() + 12. < find("Tap to turn").left());
 }
 
 #[test]
@@ -168,10 +181,10 @@ fn landing_stays_below_the_sightline_and_clear_of_both_corners() {
     use crate::settings::UiSize;
     use firn_sim::skier::{Grab, Trick};
     let mut game = skier();
-    game.settings.ui_size = UiSize::Large;
+    game.settings.ui.ui_size = UiSize::Large;
     game.hints.feature = 1.;
     game.hints.opacity = 1.;
-    game.hints.cue = Some(Cue::Runout);
+    game.hints.cue = Some(Cue::Air);
     let ctx = egui::Context::default();
     for (trick, landed, title, grade) in [
         (
@@ -205,7 +218,7 @@ fn landing_stays_below_the_sightline_and_clear_of_both_corners() {
             "Clean",
         ),
     ] {
-        game.trick_note = Some((trick, landed, 1.));
+        game.segment.trick_note = Some((trick, landed, 1.));
         for [w, h] in [
             [960., 540.],
             [1024., 768.],
@@ -265,7 +278,7 @@ fn the_trick_outranks_its_verdict_on_a_single_dark_surface() {
         (Landed::Sketchy, "Sketchy", theme.accent_warm()),
         (Landed::Bail, "Bail", theme.accent_alert()),
     ] {
-        game.trick_note = Some((trick, landed, 1.));
+        game.segment.trick_note = Some((trick, landed, 1.));
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
             ..Default::default()
@@ -309,7 +322,7 @@ fn the_trick_outranks_its_verdict_on_a_single_dark_surface() {
 fn grades_follow_the_hud_even_with_button_help_off() {
     use firn_sim::skier::Trick;
     let mut game = skier();
-    game.settings.button_hints = false;
+    game.settings.ui.button_hints = false;
     game.hints.feature = 1.;
     let ctx = egui::Context::default();
     let clean = |game: &mut GameSession| {
@@ -319,7 +332,7 @@ fn grades_follow_the_hud_even_with_button_help_off() {
             .any(|(s, _)| s == "Clean")
     };
     assert!(!clean(&mut game));
-    game.trick_note = Some((
+    game.segment.trick_note = Some((
         Trick {
             spins: 2,
             ..Default::default()
@@ -328,9 +341,48 @@ fn grades_follow_the_hud_even_with_button_help_off() {
         1.,
     ));
     assert!(clean(&mut game));
-    game.settings.hud = HudMode::Off;
+    game.settings.ui.hud = HudMode::Off;
     assert!(!clean(&mut game));
-    game.settings.hud = HudMode::Minimal;
+    game.settings.ui.hud = HudMode::Minimal;
     game.last_snapshot.mode = SkierMode::Airborne;
     assert!(!clean(&mut game));
+}
+
+#[test]
+fn first_carve_shows_one_amount_then_distinguishes_gain_from_total() {
+    let mut game = skier();
+    let ctx = egui::Context::default();
+    for size in [vec2(800., 450.), vec2(1280., 720.), vec2(1920., 1080.)] {
+        let mut draw = |links: u32, pending, name: &str, gain| {
+            game.segment.score.pending = pending;
+            game.segment.score.links = links;
+            game.segment.score.multiplier = links.max(1);
+            game.segment.score.last = Some((name.into(), gain));
+            painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+                draw_skiing(ctx, theme, g, Gamepad, scale)
+            })
+            .0
+            .into_iter()
+            .filter(|(label, _)| {
+                label.contains("Carve")
+                    || label.contains("carve")
+                    || label.contains("Banked")
+                    || label.contains("100")
+                    || label.contains("250")
+                    || label.starts_with('×')
+            })
+            .map(|(label, rect)| {
+                assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(rect));
+                label
+            })
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(draw(1, 100, "Carve", 100), ["Carve", "100"]);
+        assert_eq!(draw(2, 250, "Carve", 150), ["Carve  +150", "250", "×2"]);
+        assert_eq!(
+            draw(2, 250, "Skidded switch carve", 150),
+            ["Skidded switch carve  +150", "250", "×2"]
+        );
+        assert_eq!(draw(0, 0, "Banked", 250), ["Banked  +250"]);
+    }
 }

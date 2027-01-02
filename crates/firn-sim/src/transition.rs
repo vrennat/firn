@@ -412,6 +412,8 @@ const STEP: f64 = 0.02;
 pub const MARGIN: f64 = 3.0;
 /// Past the ends of a shape the ground is the hill's again after this far, m.
 const RUN_OUT: f64 = 24.0;
+/// How far past the circle round a shape the ground is laid out for it, m.
+const SPREAD: f64 = 60.0;
 
 /// Level place of a point in a shape, each value with its slope along `a` and `b`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -856,7 +858,7 @@ impl Shape {
     /// stays on it and it casts no shadow into the pipe. With it comes how much
     /// of the height is the hill's, 0 to 1.
     pub fn bed(&self, x: f64, z: f64, hill: f64) -> Option<(f64, f64)> {
-        if !self.near(x, z, 60.0) {
+        if !self.near(x, z, SPREAD) {
             return None;
         }
         let (a, b) = self.local(x, z);
@@ -885,6 +887,10 @@ impl Shape {
         // The floor goes on in the same slope past both ends. A hill that bends away
         // from that has it back soon, or a rise below a pipe would become a trench.
         let share = fmax(rise(0.0, far, out).0, rise(0.0, RUN_OUT, ends).0);
+        // Next to a much higher hill the bank gets steeper instead of ending in a cliff.
+        let (dx, dz) = (x - self.middle.0, z - self.middle.1);
+        let gone = sqrt(dx * dx + dz * dz) - self.reach;
+        let share = fmax(share, rise(0.0, SPREAD - 2.0, gone).0);
         (share < 1.0).then_some((top + (hill - top) * share, share))
     }
 
@@ -1215,6 +1221,36 @@ mod tests {
                 (y - hill).abs() < 0.01,
                 "{y} for {hill} {past} m past the end"
             );
+        }
+    }
+
+    /// A hill far above or below a shape meets the ground laid out for it. Where that
+    /// ended half way, a cliff stood beside the next piste.
+    #[test]
+    fn the_ground_around_a_shape_ends_at_the_hill() {
+        for plan in every_form() {
+            let shape = Shape::new(plan).unwrap();
+            let ((x, z), reach) = shape.circle();
+            for i in 0..72 {
+                let (s, c) = (
+                    crate::math::sin(i as f64 * 0.0873),
+                    crate::math::cos(i as f64 * 0.0873),
+                );
+                for high in [-60.0, 60.0] {
+                    let at = |r: f64| {
+                        let (x, z) = (x + c * r, z + s * r);
+                        let hill = shape.floor(shape.local(x, z).0) + high;
+                        shape.bed(x, z, hill).map_or(high, |b| b.0 - hill + high)
+                    };
+                    let edge = at(reach + SPREAD - 0.01);
+                    assert!((edge - high).abs() < 0.01, "{}: {edge}", shape.plan.name);
+                    for r in 0..40 {
+                        let r = reach + 20.0 + r as f64;
+                        let step = at(r + 1.0) - at(r);
+                        assert!(step.abs() < 5.0, "{}: {step} in a metre", shape.plan.name);
+                    }
+                }
+            }
         }
     }
 

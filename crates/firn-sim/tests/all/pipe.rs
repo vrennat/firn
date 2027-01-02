@@ -22,7 +22,11 @@ fn superpipe() -> Shaped {
 
 /// The same with a deck of another width, m.
 fn pipe(deck: f64) -> Shaped {
-    let plan = Plan {
+    shaped(pipe_plan(deck))
+}
+
+fn pipe_plan(deck: f64) -> Plan {
+    Plan {
         name: "pipe".into(),
         at: (0.0, 0.0, 0.0),
         bearing: 180.0,
@@ -42,9 +46,12 @@ fn pipe(deck: f64) -> Shaped {
         },
         deck,
         ends: (18.0, 14.0),
-    };
+    }
+}
+
+fn shaped(plan: Plan) -> Shaped {
     Shaped {
-        plane: Plane::preset(17.0, SnowPreset::FirmGroomed),
+        plane: Plane::preset(plan.pitch, SnowPreset::FirmGroomed),
         shapes: Shapes::new(&[plan]).unwrap(),
     }
 }
@@ -114,6 +121,46 @@ fn the_pipe_never_turns_for_the_skier() {
                 }
             }
         }
+    }
+}
+
+/// A held arc across a low bank should still build angle near the middle.
+/// Letting go and turning downhill remain entirely the rider's choice.
+#[test]
+fn the_skier_can_keep_cutting_across_a_low_bank() {
+    let hill = shaped(Plan {
+        pitch: 15.35,
+        form: Form::Pipe {
+            floor: 6.1,
+            length: 210.,
+            wander: None,
+            twin: None,
+        },
+        wall: Wall {
+            height: 4.8,
+            radius: 7.,
+            steep: 54.,
+            ease: 1.8,
+            lip: 1.8,
+        },
+        ends: (22., 25.),
+        ..pipe_plan(7.)
+    });
+    for side in [-1., 1.] {
+        let spawn = Spawn {
+            x: 0.1 * side,
+            z: 40.,
+            ..start(16., 24. * side)
+        };
+        let sim = Sim::new(&hill, spawn, Setup::default());
+        let response = |stick| {
+            let mut ride = sim.skier.ride;
+            ride.step(&sim.skier, stick, &hill, TICK);
+            ride.stick.unwrap()
+        };
+        assert!(response(-side) * -side > 0.2);
+        assert_eq!(response(0.), 0.);
+        assert_eq!(response(side), side);
     }
 }
 
@@ -325,9 +372,14 @@ fn a_stick_pressed_too_early_still_reaches_the_wall() {
         (-0.7, 0.5),
         (1.0, 1.5),
     ];
-    let highest = |tune: SkierTuning, turned: f64| {
+    let highest = |turned: f64| {
         let hill = superpipe();
-        let mut sim = Sim::with_tuning(&hill, start(12.6, turned * 58.0), Setup::default(), tune);
+        let mut sim = Sim::with_tuning(
+            &hill,
+            start(12.6, turned * 58.0),
+            Setup::default(),
+            Default::default(),
+        );
         let (mut top, mut left) = (0f64, 0.0);
         let mut keys = pressed.iter();
         let mut stick = 0.0;
@@ -350,19 +402,9 @@ fn a_stick_pressed_too_early_still_reaches_the_wall() {
         }
         top
     };
-    let mut before = SkierTuning::default();
-    before.ride.carry = [400.0, 401.0];
     for turned in [1.0, -1.0] {
-        let (now, then) = (
-            highest(SkierTuning::default(), turned),
-            highest(before.clone(), turned),
-        );
-        println!("{now:.1} m up the wall, {then:.1} m before");
-        assert!(now > 5.0, "only {now:.1} m up a wall");
-        assert!(
-            then < 4.0,
-            "the old way got {then:.1} m up, so this shows nothing"
-        );
+        let top = highest(turned);
+        assert!(top > 5.0, "only {top:.1} m up a wall");
     }
 }
 
@@ -474,16 +516,14 @@ fn only_the_wall_catches_a_high_air() {
     assert!(outcome(-6.0), "stands after landing on the flat");
 }
 
-/// Playtest, 2026-12-25: the animations in the halfpipes "feel super janky". A spin that
-/// went out over a narrow deck was forgotten in the middle of the air, because no wall
-/// was below any more, and the skier came apart. Now it goes on until there is snow.
+/// A spin that goes out over a narrow deck has no wall below any more. It goes on until
+/// there is snow.
 #[test]
 fn a_spin_goes_on_past_the_deck() {
     let hill = pipe(3.0);
     // Seconds in the air past everything of the wall, and of those in the trick.
-    let outcome = |beyond: bool| {
-        let mut tune = SkierTuning::default();
-        tune.ride.beyond = beyond;
+    let (past, turning) = {
+        let tune = SkierTuning::default();
         let mut sim = Sim::with_tuning(&hill, start(16.0, 65.0), Setup::default(), tune);
         // A pop off the lip with the stick held over is a spin.
         let mut rider = Rider::new(Keys {
@@ -519,15 +559,10 @@ fn a_spin_goes_on_past_the_deck() {
                 turning += if s.trick.on { TICK } else { 0.0 };
             }
         }
-        println!("beyond {beyond}: {past:.2} s past the deck, {turning:.2} s in the trick");
         (past, turning)
     };
-    let (past, turning) = outcome(true);
     assert!(past > 0.2, "only {past} s past the deck");
     assert!(turning > past - 0.02, "{turning} s of {past} s");
-    // What runs of that day did, and still do.
-    let (past, turning) = outcome(false);
-    assert!(turning < 0.5 * past, "{turning} s of {past} s");
 }
 
 /// The hidden help turns the skier in the air and moves the landing toward or

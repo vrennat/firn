@@ -13,6 +13,7 @@ pub(crate) struct PhotoInput {
     pub spot: bool,
     pub roll: i8,
     pub lens: i8,
+    pub next_lens: bool,
     pub grid: bool,
     pub fine: bool,
     pub hide: bool,
@@ -71,6 +72,7 @@ impl Controls {
             pad_down: down,
             focus_tools: key(KeyN) || pad.left_click && !old.left_click,
             spot: key(KeyB) || pad.right_click && !old.right_click,
+            next_lens: key(KeyCode::KeyL) || pad.lb && pad.rb && !(old.lb && old.rb),
             roll: i8::from(held(KeyE) || pad.rb) - i8::from(held(KeyQ) || pad.lb),
             lens: i8::from(held(BracketRight) || pad.dpad_right)
                 - i8::from(held(BracketLeft) || pad.dpad_left),
@@ -146,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_and_pad_use_the_camera_even_in_two_feet() {
+    fn keyboard_and_pad_use_the_camera_even_in_advanced() {
         for keyboard in [true, false] {
             let mut c = test_controls(HashSet::new());
             let mut game = GameSession::new_sync(Default::default(), false).unwrap();
@@ -168,7 +170,7 @@ mod tests {
                     c.select_pad(&[(0, pad)])
                 };
                 let options = InputOptions {
-                    layout: SkiControls::TwoFeet,
+                    layout: SkiControls::Advanced,
                     riding: g.wants_active_haptics(),
                     framing: g.photo.is_some(),
                     ..Default::default()
@@ -189,7 +191,7 @@ mod tests {
                 },
             );
             assert_eq!(game.screen, Screen::Pause);
-            game.pause_focus = game
+            game.menus.pause_focus = game
                 .pause_items()
                 .iter()
                 .position(|m| matches!(m.command, UiCommand::Photo(_)))
@@ -256,7 +258,7 @@ mod tests {
             let focused = game.view();
             assert_eq!((focused.fov, focused.roll), (camera.fov, camera.roll));
             assert!(focused.shot.focus.distance > camera.shot.focus.distance);
-            assert_eq!(focused.shot.focus.aperture, 5.6);
+            assert_eq!(focused.shot.focus.aperture, 4.5);
             frame(
                 &mut game,
                 &[KeyB],
@@ -342,7 +344,7 @@ mod tests {
                 },
             );
             assert_eq!(game.screen, Screen::Replay);
-            assert!(game.replay_player.as_ref().unwrap().is_paused());
+            assert!(game.replay.player.as_ref().unwrap().is_paused());
             assert_eq!(game.last_snapshot.time, at);
         }
     }

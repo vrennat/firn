@@ -92,7 +92,7 @@ fn flat_skis_slip_and_edges_stop_them() {
         "does not stand still"
     );
     for _ in 0..seconds(1.0) {
-        sim.step(&hill, &stick(0.0, 0.0, 1.0));
+        sim.step(&hill, &stick(0.0, 0.0, 0.75));
     }
     let slip = sim.snapshot().velocity.dot(down);
     assert!(sim.fall().is_none() && slip > 1.0, "slips at {slip:.2} m/s");
@@ -105,6 +105,15 @@ fn flat_skis_slip_and_edges_stop_them() {
     println!("slip {slip:.2} m/s, stopped in {gone:.2} m");
     assert!(sim.fall().is_none(), "fell while stopping");
     assert!(s.velocity.dot(down) < 0.2 && gone < 2.0, "slid {gone:.2} m");
+
+    let start = s.com;
+    for _ in 0..seconds(1.0) {
+        sim.step(&hill, &stick(0.0, 0.0, 1.0));
+    }
+    let s = sim.snapshot();
+    let drift = (s.com - start).dot(down).abs();
+    println!("full brake drift {drift:.3} m in 1 s");
+    assert!(sim.fall().is_none() && drift < 0.1, "drifted {drift:.3} m");
 }
 
 #[test]
@@ -625,7 +634,7 @@ fn gliding_slightly_off_the_fall_line_stays_quiet() {
             let f = &s.control.sense;
             let chest = s.upper.pose.forward();
             let twist = chest.dot(f.right).atan2(chest.dot(f.heading));
-            peak_edge = peak_edge.max(s.control.edge.abs().to_degrees());
+            peak_edge = peak_edge.max(s.control.edge().abs().to_degrees());
             peak_twist = peak_twist.max(twist.abs().to_degrees());
             assert!(sim.fall().is_none());
             assert_eq!(s.poles, DVec3::ZERO);
@@ -875,6 +884,50 @@ fn jumps_onto_a_slope_land_and_onto_the_flat_do_not() {
         let fly = run_in(&flat, 16.0);
         let f = fly(0.0, 0.0);
         assert!(f.fell, "{snow:?}: skied away from {:.1} m/s", f.hit);
+    }
+}
+
+/// Nothing pushes on a body whose skis have just left a steep face. A trunk
+/// that swings up there looks like it is thrown back.
+#[test]
+fn the_trunk_keeps_its_lean_off_a_steep_face() {
+    let hill = Jump::shaped(SnowPreset::ColdPowder, |z| match z {
+        z if z < 0.0 => tan(30.0),
+        z if z < 3.0 => 2.0,
+        _ => tan(38.0),
+    });
+    let spawn = Spawn {
+        z: -16.8,
+        ..start(DVec3::Z, 14.0)
+    };
+    let mut sim = Sim::new(&hill, spawn, Setup::default());
+    let tucked = InputFrame::from_axes(0.0, 0.0, 1.0, 0.0, Buttons::default());
+    // How far the trunk leans ahead of the path, degrees.
+    let lean = |sim: &Sim| {
+        let s = sim.snapshot();
+        let up = s.upper.q * DVec3::Y;
+        (up.z.atan2(up.y) - (-s.velocity.y).atan2(s.velocity.z)).to_degrees()
+    };
+    let (mut air, mut left, mut swing) = (0.0, 0.0, 0.0_f64);
+    crate::ski_until(6_000, "a landing below the drop", || {
+        sim.step(&hill, &tucked);
+        assert!(sim.fall().is_none(), "fell after {air:.2} s of air");
+        let loaded = sim.skier.skis.iter().any(|ski| ski.report.load > 0.0);
+        if sim.snapshot().com.z < 0.0 || loaded && air < 0.3 {
+            left = lean(&sim);
+        } else if !loaded {
+            air += TICK;
+            if air < 0.6 {
+                swing = swing.max((lean(&sim) - left).abs());
+            }
+        }
+        air > 0.3 && loaded
+    });
+    assert!(air > 0.8, "only {air:.2} s of air");
+    assert!(swing < 5.0, "the trunk swung {swing:.1} degrees");
+    for _ in 0..seconds(1.5) {
+        sim.step(&hill, &tucked);
+        assert!(sim.fall().is_none(), "fell on the landing");
     }
 }
 
@@ -1599,7 +1652,7 @@ fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
                         touched = true;
                         splay = splay.max(a.angle_between(b).to_degrees());
                     }
-                    let wedge = sim.skier.control.wedge;
+                    let wedge = sim.skier.control.wedge();
                     wedges += usize::from(!wedged && wedge > 0.6);
                     wedged = wedge > if wedged { 0.3 } else { 0.6 };
                 }

@@ -182,7 +182,7 @@ impl Plant {
 /// A wrist can flick a pole across a right angle in about a fifth of a
 /// second. Apply that limit after the hand, the shoulder and the plant
 /// have all had their say. A fixed tip and the snow still take precedence.
-const SWING: f64 = 9.0;
+pub(super) const SWING: f64 = 9.0;
 
 /// During a get-up a low hand can sweep the shaft through almost half a
 /// turn. Turn the basket around the hand on the snow. A three-dimensional
@@ -206,7 +206,7 @@ pub(super) fn brace(
     let yaw = up.dot(from.cross(to)).atan2(from.dot(to));
     // The target can sweep around behind a glove, through the seam at
     // half a turn. Brake the old swing before starting the opposite one.
-    let rate = 2.5 + 4.5 * smoothstep(0.22, 0.74, rise) - 4. * smoothstep(0.78, 1., rise);
+    let rate = 2.5 + 2.3 * smoothstep(0.22, 0.74, rise) - 1.8 * smoothstep(0.78, 1., rise);
     let wanted = (14. * yaw).clamp(-rate, rate);
     let change = (wanted - *swing) * (1. - (-34. * dt).exp());
     *swing += change;

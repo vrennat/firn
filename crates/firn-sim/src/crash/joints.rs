@@ -172,12 +172,15 @@ impl Ragdoll {
         let mut offset = DVec3::ZERO;
         let mut mass = 0.;
         for &i in &self.order {
-            if !self.linked(i) {
-                continue;
-            }
             let mut b = self.bodies[i];
             b.velocity = (b.pose.p - old[i].p) / h;
             b.spin = shortest(b.pose.q * old[i].q.conjugate()).xyz() * (2. / h);
+            if !self.linked(i) {
+                // A loose ski that is pushed off the body has to slow down
+                // with it, or it goes on into the body at full speed.
+                self.bodies[i] = b;
+                continue;
+            }
             if i != 0 {
                 let j = self.joints[i - 1];
                 let p = self.bodies[j.parent].pose;

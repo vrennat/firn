@@ -281,6 +281,8 @@ pub struct Flight {
     near: f64,
     /// Really off balance: the arms fight for it.
     pub fight: f64,
+    /// Forearms up for a hard impact, even when the skier is still upright.
+    brace: f64,
     /// Left of a landing that was only just held, 1 to 0.
     wobble: f64,
     /// Low before a lip, and still low after a landing: how low that asks for, and is.
@@ -314,10 +316,12 @@ pub struct Flight {
     /// left one, -1 the right one.
     grab: DampedSpring1,
     kind: Option<Grab>,
+    hand: Option<firn_sim::skier::GrabHand>,
     held: f64,
     side: f64,
-    /// Extension of the free leg while the right arm reaches across for a Mute.
-    extension: DampedSpring1,
+    /// Extension of the left and the right leg, whichever is free while the arm on its
+    /// side reaches across for a Mute.
+    extension: [DampedSpring1; 2],
     /// The legs bring a ski the rest of the way to the hand, seen from the hips, m.
     meets: [DVec3; 2],
     /// Hands and poles as wanted now, for the left and the right.
@@ -437,6 +441,14 @@ impl Flight {
         // Not with a hand still on a ski, or tucked up in a trick.
         let near = near * (1. - s.trick.tuck);
         ease(&mut self.reach, up * near, 0.05);
+        // Dropping fast along a steep slope is fine. It is the speed into
+        // the landing that brings the gloves up. Let the skier finish a grab.
+        let threat = end.filter(|e| e.secs < 0.45).map_or(0., |e| {
+            let arrival = s.velocity + pull * e.secs;
+            let into = -arrival.dot(normal(ground, e.place));
+            smoothstep(10.5, 13., into) * smoothstep(0.45, 0.13, e.secs)
+        });
+        ease(&mut self.brace, threat, 0.07);
         let together = smoothstep(c.gather[0], c.gather[1], self.time);
         ease(
             &mut self.gathered,
@@ -450,12 +462,21 @@ impl Flight {
         // --- What the player asks for ---
         // One hand lets go before another grab begins.
         let grab = s.trick.grab.filter(|_| off);
-        let holds = grab.is_some() && (grab == self.kind || self.grab.pos < 0.1);
-        if holds && grab != self.kind || self.grab.pos < 0.02 {
+        use firn_sim::skier::GrabHand;
+        let hand = s
+            .trick
+            .hand
+            .filter(|_| grab.is_some() && grab != Some(Grab::TruckDriver));
+        let same = grab == self.kind && hand == self.hand;
+        let holds = grab.is_some() && (same || self.grab.pos < 0.1);
+        if holds && !same || self.grab.pos < 0.02 {
+            self.hand = hand;
             self.kind = grab;
             self.held = 0.;
             let ways = [s.trick.rate[0], s.control.stick];
             self.side = match grab {
+                _ if hand == Some(GrabHand::Left) => 1.,
+                _ if hand == Some(GrabHand::Right) => -1.,
                 Some(Grab::Mute | Grab::Tail) => -1.,
                 // The hand on the side of a spin or of the stick, or that of this flight.
                 Some(Grab::Safety) => {
@@ -469,10 +490,18 @@ impl Flight {
         let hold = self.grab.pos.clamp(0., 1.);
         // Make room while letting go of the previous grab. Keep that
         // space on the way out until the glove is past the knee again.
-        let cross = grab == Some(Grab::Mute) && (self.kind == grab || hold < 0.85)
+        let cross = grab == Some(Grab::Mute) && (same || hold < 0.85)
             || self.kind == Some(Grab::Mute) && hold > 0.25;
-        self.extension
-            .step(f64::from(cross), 1.25 * c.grabs.quick, 1., dt);
+        // It makes room before the hand that is asked for has taken over.
+        let reaching = match (grab, hand) {
+            (Some(Grab::Mute), Some(GrabHand::Left)) => 1.,
+            (Some(Grab::Mute), _) => -1.,
+            _ => self.side,
+        };
+        for (leg, sign) in self.extension.iter_mut().zip([1., -1.]) {
+            let free = cross && sign == reaching;
+            leg.step(f64::from(free), 1.25 * c.grabs.quick, 1., dt);
+        }
         let [from, full] = c.grabs.tweak;
         let tweak = smoothstep(from, full, self.held);
         let mut held = self.kind.map_or(Held::default(), |g| {
@@ -505,7 +534,7 @@ impl Flight {
         // A tap turns them less than that.
         let turns = trick.turned.iter().any(|turned| turned.abs() > 0.6);
         let curled = off && trick.on && (self.curled || turns && trick.tuck > 0.3);
-        if curled && !self.curled && spin.abs() > 0.3 && grab.is_none() {
+        if curled && !self.curled && spin.abs() > 0.3 && grab.is_none() && hold < 0.1 {
             // The outer arm goes round ahead of the chest and the inner one behind it.
             self.side = spin.signum();
         }
@@ -546,8 +575,25 @@ impl Flight {
         // opens, and back, and so does one with a hand on the boot.
         let own = -self.side * a.turn * open.max(hold) * (1. - self.reach);
         let own = own * (1. - self.stick.pos.abs()).max(0.);
-        let turn = (-stick * lerp(0.35, 1., size) + own) * (1. - hold);
+        // First grab down, then roll the same thumb past the diagonal.
+        // The same hand stays on the ski. Let the shoulders unwind with
+        // the legs near the snow, even if the player still holds on.
+        let safety = self.kind == Some(Grab::Safety);
+        let roll = if safety && holds {
+            let side = s.control.side;
+            let past = side.abs() - s.control.draw.abs().max(0.6);
+            -side.signum() * smoothstep(0., 0.2, past) * hold * (1. - self.near)
+        } else {
+            0.
+        };
+        let turn = (-stick * lerp(0.35, 1., size) + own) * (1. - hold) + 0.65 * roll;
         let grip = self.side * hold;
+        // On a short safety the ski and the shoulder travel together.
+        // Start gathering as soon as the hand leaves its free position.
+        let pickup = if safety && holds { c.grabs.quick } else { 0. };
+        // Lead a spinning flip with one shoulder. Fold the knee on that
+        // side deeper and leave the other ski a little farther ahead.
+        let cork = spin.clamp(-1., 1.) * self.ball * self.tuck * (1. - hold) * (1. - self.reach);
         // Everything is back in its place before the skis touch, or within a tenth of a
         // second when they touch too soon.
         let hang = up * (1. - self.near);
@@ -574,17 +620,29 @@ impl Flight {
             let lead = sign * (self.side * a.lead + a.boots * slow(0.31, 7.));
             let apart = sign * self.side * (0.35 + 0.65 * open) * (1. - hold);
             let lift = f64::from(sign == self.side * across) * held.lift * hold;
+            let free_ski = f64::from(safety && sign != self.side) * hold;
+            let extend = (-sign * cork).max(0.);
             let to = [
                 stance.boots[0] + 0.3 * a.boots * slow(0.4, 8. + k),
                 stance.boots[1]
                     + (a.boots * slow(0.52 + 0.07 * k, 10. + k) + a.step[0] * apart) * loose * size
-                    + lift,
-                stance.boots[2] + (lead + a.step[1] * apart) * loose * size,
+                    + lift
+                    - 3. * a.step[0] * extend
+                    - 0.5 * held.lift * free_ski,
+                stance.boots[2] + (lead + a.step[1] * apart) * loose * size
+                    - 1.5 * a.step[1] * sign * cork
+                    + a.step[1] * free_ski * (1. + 1.7 * roll * self.side),
                 turn * sh.skis + held.turn * grip - sign * held.cross * hold
                     + 0.5 * a.tips * loose * slow(0.43, 12. + k),
-                stance.tips + a.tips * loose * slow(0.57 + 0.06 * k, 14. + k),
+                stance.tips * (1. - 0.55 * free_ski)
+                    + a.tips * loose * slow(0.57 + 0.06 * k, 14. + k),
             ];
-            follow(&mut self.legs[i], to.map(|v| v * hang), leg_rate, dt);
+            follow(
+                &mut self.legs[i],
+                to.map(|v| v * hang),
+                leg_rate + pickup,
+                dt,
+            );
         }
 
         // --- Hips and chest ---
@@ -603,8 +661,13 @@ impl Flight {
             stance.hips[1] * up + 0.04 * self.load,
             hips * up,
             // Tipped far forward already, the chest folds less, and the skier
-            // still sees where they are going. A hand on a ski has to stay there.
-            (stance.fold - 0.8 * (self.lay[0].pos + tipped * calm).max(0.) * (1. - hold)) * up
+            // still sees where they are going. It only takes the fold away: bending
+            // back as well would stand the skier up over every steep roll.
+            // A hand on a ski has to stay there.
+            (stance.fold
+                - (0.8 * (self.lay[0].pos + tipped * calm).max(0.) * (1. - hold))
+                    .min(stance.fold.max(0.)))
+                * up
                 + c.load.fold * self.load
                 + c.settle.fold * self.low,
             // From the hips, which turn already.
@@ -614,17 +677,32 @@ impl Flight {
                 + c.turning.wind * s.control.stick * s.control.draw.max(0.) * (1. - up),
             (stick * sh.lean * lerp(0.5, 1., size) + tilt - held.lean * grip) * up,
         ];
-        follow(&mut self.trunk, to, c.quick[1], dt);
+        follow(&mut self.trunk, to, c.quick[1] + pickup, dt);
 
         // --- Hands ---
+        let cover = self.brace * self.approach();
+        // Open the arms to check a spin. When the rotation runs out
+        // before the snow arrives, carry the grips low and forward.
+        let coast = self.wide
+            * (1. - smoothstep(0.06, 0.32, self.turning()))
+            * (1. - hold)
+            * (1. - self.reach);
         for (i, sign) in [(0, 1.), (1, -1.)] {
             let k = i as f64;
             let [x, y, z] = stance.hands;
+            let x = lerp(x, c.float.hands[0], coast);
+            let y = lerp(y, c.roll.hands[1], coast);
+            let z = lerp(z, 0.5 * (c.float.hands[2] + c.down.hands[2]), coast);
             let small = a.hands * loose;
-            // Opened out, one arm is high and ahead and the other low and behind. Going
-            // round, both stay where they are.
-            let apart =
-                sign * self.side * open.max(self.wide) * (1. - self.reach) * (1. - self.turning());
+            // Opened out or leading a diagonal rotation, one arm is high
+            // and ahead and the other low and behind.
+            let apart = sign
+                * self.side
+                * open.max(self.wide)
+                * (1. - self.reach)
+                * (1. - self.turning())
+                * (1. - 0.7 * coast)
+                + sign * cork;
             // Skis to the right leave the left hand behind and high.
             let left_behind = (-sign * turn).max(0.);
             let to = DVec3::new(
@@ -642,6 +720,7 @@ impl Flight {
             );
             let free = f64::from(!self.hand_on(sign)) * hold;
             let to = to.lerp(DVec3::from(c.grabs.free_hand), free);
+            let to = to + DVec3::new(0., 0.32, -0.06) * cover;
             self.hands[i] = to * DVec3::new(sign, 1., 1.);
         }
         self.poles = stance.poles;
@@ -749,12 +828,8 @@ impl Flight {
         for (i, sign) in [(0, 1.), (1, -1.)] {
             let [out, up, ahead, turn, tips] = legs[i];
             let boot = RigidTransform::new(s.boots[i].p, s.boots[i].q);
-            // The right ski levels out as the other comes up to the hand.
-            let extend = if i == 1 {
-                self.extension.pos * self.hanging()
-            } else {
-                0.
-            };
+            // The free ski levels out as the other comes up to the hand.
+            let extend = self.extension[i].pos * self.hanging();
             let q = DQuat::from_axis_angle(hips * DVec3::Y, turn)
                 * boot.q
                 * DQuat::from_rotation_x(0.68 * extend - tips);
@@ -820,6 +895,11 @@ impl Flight {
     /// Both arms are free to prepare for contact after a grab.
     pub fn approach(&self) -> f64 {
         self.reach * self.aloft * (1. - self.grab.pos.clamp(0., 1.))
+    }
+
+    /// How much of the usual pole grip remains during a trick.
+    pub fn unoccupied(&self) -> f64 {
+        1. - self.turning().max(self.grab.pos.clamp(0., 1.))
     }
 
     /// Empty hands stay low over a roller. Give them to the flight

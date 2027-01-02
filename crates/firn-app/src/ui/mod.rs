@@ -1,8 +1,10 @@
 //! Unified egui overlay renderer supporting both interactive `winit` windows
 //! and headless offscreen PNG captures (`cargo xtask scenario shell`).
 
+mod prefs;
 pub mod prompts;
 pub mod relief;
+mod results;
 pub mod screens;
 pub mod theme;
 
@@ -11,13 +13,13 @@ use crate::{
     game::{GameSession, UiCommand},
     render::{Gpu, attachment},
 };
+pub use prefs::{HudMode, Prefs, TRICKS_LEARNT, UiSize, Units};
 use theme::UiTheme;
 use wgpu::{LoadOp, TextureFormat, TextureView};
 use winit::window::Window;
 
 pub struct UiOverlay {
     pub theme: UiTheme,
-    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     pub(crate) replace_hud: bool,
     ctx: egui::Context,
     paint: egui_wgpu::Renderer,
@@ -34,17 +36,6 @@ fn captures_keyboard(ctx: &egui::Context) -> bool {
 }
 
 impl UiOverlay {
-    fn replaces_hud(&self) -> bool {
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        {
-            self.replace_hud
-        }
-        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
-        {
-            false
-        }
-    }
-
     /// Creates a windowed UI overlay bound to `window`.
     pub fn new_windowed(gpu: &Gpu, window: &Window, format: TextureFormat) -> Self {
         let ctx = egui::Context::default();
@@ -59,7 +50,6 @@ impl UiOverlay {
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
             theme: UiTheme::load_embedded(),
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             replace_hud: false,
             ctx,
             paint,
@@ -79,7 +69,6 @@ impl UiOverlay {
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
             theme: UiTheme::load_embedded(),
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             replace_hud: false,
             ctx,
             paint,
@@ -181,7 +170,7 @@ impl UiOverlay {
             .take_egui_input(window);
         // The shell already handled navigation. Do not also activate or edit
         // the last clicked egui button or slider with the same keystroke.
-        if !self.wants_keyboard_input() && !modal_text_open {
+        if !self.wants_keyboard_input() && !modal_text_open && session.name_editor.is_none() {
             raw.events.retain(|event| {
                 !matches!(
                     event,
@@ -281,9 +270,9 @@ impl UiOverlay {
         let mut warmup = self
             .ctx
             .run_pass(make_raw(self.headless_time, Vec::new()), |ctx| {
-                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui.ui_size);
                 theme.apply_to_ctx(ctx, scale);
-                if !self.replaces_hud() {
+                if !self.replace_hud {
                     let _ = screens::draw_screen(ctx, &theme, session, device, scale);
                 }
             });
@@ -330,9 +319,9 @@ impl UiOverlay {
         let mut cmd = UiCommand::None;
         let theme = self.theme;
         let mut output = self.ctx.run_pass(raw, |ctx| {
-            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui.ui_size);
             theme.apply_to_ctx(ctx, scale);
-            if self.replaces_hud() {
+            if self.replace_hud {
                 screens::paint_version(ctx, &theme, session, scale);
             } else {
                 cmd = screens::draw_screen(ctx, &theme, session, device, scale);

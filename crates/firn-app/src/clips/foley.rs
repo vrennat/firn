@@ -20,7 +20,7 @@ impl Cues {
         let mut state = SoundState::on_hill(
             s,
             &game.ride,
-            game.replay_tiles.as_ref().map(|tiles| &tiles.sluff),
+            game.replay.tiles.as_ref().map(|tiles| &tiles.sluff),
             game.last_view,
             game.ride.weather(s.time).murk as f32,
         );
@@ -29,7 +29,8 @@ impl Cues {
         // slow motion. A seek to the first frame emits none.
         let mut events = EventQueue::new();
         for event in &s.events {
-            if let Some(cue) = SoundEvent::from_sim_event(event, s, state.head_yaw)
+            if let Some(cue) =
+                SoundEvent::from_sim_event(event, s, state.head_yaw, &*game.ride.hill)
                 && !events.push(cue)
             {
                 break;

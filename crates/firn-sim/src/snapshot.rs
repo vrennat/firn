@@ -48,9 +48,7 @@ pub enum RagdollBone {
 /// One ski and the snow under it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SkiSnap {
-    /// Which unloaded shape these nodes bend. Older captures and the
-    /// kinematic demo may only carry the nodes.
-    #[serde(default)]
+    /// Which unloaded shape these nodes bend. The kinematic demo has none.
     pub preset: Option<SkiPreset>,
     /// Ski frame at the boot centre, on the ski base.
     pub pose: Pose,
@@ -109,13 +107,10 @@ pub struct ControlSnap {
     pub stroke: f64,
     /// Stick to the right, -1 to 1, as fast as a skier follows it. In the air
     /// `edge_target` goes back to flat, so this says where they want to turn.
-    #[serde(default)]
     pub stick: f64,
     /// The right stick: 1 draws the knees up, -1 stretches out.
-    #[serde(default)]
     pub draw: f64,
     /// The right stick to the right, -1 to 1.
-    #[serde(default)]
     pub side: f64,
 }
 
@@ -184,6 +179,15 @@ pub enum SimEvent {
         ski: usize,
         strength: f64,
     },
+    /// A fallen skier goes into the water, at a point of its surface.
+    WaterEntry {
+        position: DVec3,
+        velocity: DVec3,
+        /// Depth of the water there, m.
+        depth: f64,
+        /// How flat the trunk meets the surface: 0 upright or head first, 1 lying.
+        flat: f64,
+    },
 }
 
 /// State at the end of a tick.
@@ -205,12 +209,9 @@ pub struct Snapshot {
     pub com: DVec3,
     pub velocity: DVec3,
     pub control: ControlSnap,
-    #[serde(default)]
     pub grind: GrindSnap,
-    #[serde(default)]
     pub trick: TrickSnap,
     /// How far a fallen skier is on the way up, 0 to 1.
-    #[serde(default)]
     pub rise: f64,
     /// Events since the last tick.
     pub events: Vec<SimEvent>,

@@ -18,8 +18,10 @@ const PITCH: [(f64, f64); 8] = [
     (990., 54.),
     (1380., 55.),
     (1690., 41.),
-    (1950., 0.),
-    (2100., 0.),
+    // The integrated fall from 1690 to 2100 m must stay 130 * tan(41°)
+    // so the upper course and its neighbouring lift keep their elevations.
+    (1_914.072_576_369, 3.),
+    (2100., 3.),
 ];
 const RUNOUT: f64 = 1790.;
 
@@ -35,6 +37,9 @@ pub(super) fn sculpt(land: &mut Grid, drop: &Descent) {
         elevation[i] = elevation[i + 1] + (b - a) * (g + next) * 0.5;
     }
     let floor = |along: f64| {
+        if along >= 2100. {
+            return RUNOUT;
+        }
         let i = grade[1..PITCH.len() - 1].partition_point(|&(d, _)| d <= along);
         let (a, g) = grade[i];
         let (b, next) = grade[i + 1];

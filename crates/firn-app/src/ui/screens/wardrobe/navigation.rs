@@ -85,7 +85,7 @@ pub(super) fn draw(
                 strip
             };
             // Share spare space equally after measuring the labels. Longer
-            // names like "Nose & lips" still fit between the trigger badges.
+            // names like "Facial hair" still fit between the trigger badges.
             let labels: Vec<_> = parts
                 .iter()
                 .map(|&tab| {
@@ -155,8 +155,8 @@ mod tests {
     fn skier() -> GameSession {
         let mut settings = UserSettings::default();
         settings.choose_place(TEST_HILL);
-        settings.reduced_motion = true;
-        settings.ui_size = UiSize::Large;
+        settings.ui.reduced_motion = true;
+        settings.ui.ui_size = UiSize::Large;
         let mut game = GameSession::new_sync(settings, false).unwrap();
         game.apply_command(UiCommand::OpenWardrobe);
         game
@@ -182,7 +182,8 @@ mod tests {
             // The broader sculpt layout test also checks the interior tabs.
             for strip in [
                 [left, "Shape", "Facial hair", right],
-                ["Section", "Next", "Random face", "Done"],
+                ["Section", "Next", "Random face", "Random page"],
+                ["Random face", "Random page", "Undo", "Done"],
             ] {
                 let mut end = 0.;
                 for label in strip {

@@ -67,7 +67,7 @@ fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
     for (i, side) in [1., -1.].into_iter().enumerate() {
         let arm = 4 + 3 * i;
         let leg = 10 + 2 * i;
-        let shoulder = DVec3::new(side * 0.205, 0.095, 0.);
+        let shoulder = Ragdoll::SHOULDER * DVec3::new(side, 1., 1.);
         let hip = crate::skier::HIP[i];
         j[arm - 1] = joint(
             2,
@@ -91,28 +91,22 @@ impl Ragdoll {
         Self::enter(s, tune, board::Board::new(&shape))
     }
 
-    pub(crate) fn with_rail_seats(mut self, seats: bool) -> Self {
-        self.rail_seats = seats;
-        self
-    }
-
     pub(crate) fn equipped(s: &CrashStart, shape: &crate::ski::SkiShape) -> Self {
         Self::enter(s, CrashTuning::default(), board::Board::new(shape))
     }
 
-    fn enter(s: &CrashStart, mut tune: CrashTuning, board: board::Board) -> Self {
-        // A legacy run can have a different equipped mass. Its torso carries
-        // the difference. Leave the two legs, boots and skis alone.
-        let total = s.upper.mass + s.pelvis.mass + s.feet[0].mass + s.feet[1].mass;
-        let load =
-            tune.masses[10..14].iter().sum::<f64>() + tune.masses[SKI] + tune.masses[SKI + 1];
-        let torso = tune.masses[..10].iter().sum::<f64>() + tune.masses[14];
-        if total > load && total != torso + load {
-            let scale = (total - load) / torso;
-            for i in (0..10).chain([14]) {
-                tune.masses[i] *= scale;
-            }
-        }
+    /// With a backpack or without.
+    pub fn wearing(mut self, pack: bool) -> Self {
+        self.pack = pack;
+        self
+    }
+
+    /// Whether this part has a shape that can touch anything.
+    pub(super) fn solid(&self, i: usize) -> bool {
+        i != PACK || self.pack
+    }
+
+    fn enter(s: &CrashStart, tune: CrashTuning, board: board::Board) -> Self {
         let mut rag = Self::fit(s, tune, Box::new(board));
         rag.transfer = Some(Box::new(transfer::Transfer::new(&mut rag, s)));
         rag
@@ -176,21 +170,26 @@ impl Ragdoll {
             joints,
             order,
             attached: s.attached,
+            pack: false,
             cuffs: [None; 2],
             tune,
-            rail_seats: true,
             rng: Pcg32::new(s.seed, 10),
             profile: ContactProfile::default(),
             elapsed: 0.,
+            walled: 0.,
+            wet: None,
+            heap: None,
             quiet: 0.,
             last_contact: None,
             separating_until: 0.,
+            trunk_roll: 0.,
             speed: s.pelvis.velocity.length(),
             hip_velocity: s.pelvis.velocity,
             grip: 0.,
             worst: 0.,
             hits: 0,
             rested: 0.,
+            perched: 0.,
             asked: false,
             rise: None,
             mind: Mind::new([DQuat::IDENTITY; N]),

@@ -1,10 +1,13 @@
 //! The replay controls use viewing time, never the clip clock. Seeking or
 //! looping a short run must not bring the controls back by itself.
+use super::{
+    Camera, GameSession, ReplayFrame, ReplayPlayer, UiSound, exit_free_orbit, replay_toggle_pause,
+    scrub, toggle_slow_motion,
+};
 use crate::replay::buffer::TimedEvent;
 use firn_sim::snapshot::SimEvent;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const HIGHLIGHT_SECONDS: u32 = 12;
+pub(super) const JUMP_SECONDS: f64 = 0.32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Moment {
@@ -28,14 +31,85 @@ pub(crate) enum ClipState {
     Failed(String),
 }
 
+/// Manual trim marks use recorded seconds, independent of viewing speed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) enum Trim {
+    #[default]
+    Off,
+    From(f64),
+    Selected {
+        start: f64,
+        end: f64,
+    },
+}
+
+/// What is being watched: the clip, the controls over it and the snow of that moment.
+/// Leaving the replay drops all of it.
+#[derive(Default)]
+pub(crate) struct Watching {
+    pub player: Option<ReplayPlayer>,
+    pub(crate) previous: bool,
+    pub playback: Playback,
+    /// The skier's own camera. None shows the director's shots.
+    pub camera: Option<Camera>,
+    /// The frame on screen.
+    pub frame: Option<ReplayFrame>,
+    /// Snow with only the tracks made so far.
+    pub tiles: Option<firn_sim::snow::SnowTiles>,
+    /// Segment and time up to which `tiles` has the tracks.
+    pub(super) marks_cursor: Option<(u32, f64)>,
+    /// The same for the spray that was thrown.
+    pub(super) spray_cursor: Option<(u32, f64)>,
+}
+
+impl Watching {
+    /// The next frame works out its snow and spray from the start of the clip.
+    pub(super) fn forget_snow(&mut self) {
+        self.tiles = None;
+        self.marks_cursor = None;
+        self.spray_cursor = None;
+    }
+}
+
+/// Spray and tracks that the renderer has yet to pick up, from skiing or from a replay.
+#[derive(Default)]
+pub(crate) struct Queued {
+    /// Each with the time of the simulation it was thrown at.
+    pub spray: Vec<(f64, firn_sim::snow::Thrown)>,
+    /// Spray that is in the air already goes first.
+    pub clear: bool,
+    pub marks: Vec<firn_sim::snow::SkiMark>,
+}
+
+impl Queued {
+    pub(super) fn clear_spray(&mut self) {
+        self.spray.clear();
+        self.clear = true;
+    }
+
+    /// Nothing of the ride before is drawn.
+    pub(super) fn start_over(&mut self) {
+        self.clear_spray();
+        self.marks.clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Playback {
     idle: f32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) friend: Option<Box<super::friend::Follow>>,
     pub moments: Vec<Moment>,
     #[cfg(not(target_arch = "wasm32"))]
     pub clip: ClipState,
     #[cfg(not(target_arch = "wasm32"))]
+    pub trim: Trim,
+    #[cfg(not(target_arch = "wasm32"))]
     pub show_clip: bool,
+    /// The transport draws after the frame. Pick up a click before the next step.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub note_requested: bool,
     /// How long the result of the last export has been on screen, s.
     #[cfg(not(target_arch = "wasm32"))]
     notice_age: f32,
@@ -54,7 +128,7 @@ impl Playback {
                 SimEvent::Landing { .. } | SimEvent::Crash { .. } | SimEvent::RailOn { .. } => {
                     if let Some((takeoff, segment)) = air.take()
                         && segment == e.segment_id
-                        && now - takeoff >= 0.32
+                        && now - takeoff >= JUMP_SECONDS
                     {
                         moments.push(Moment::Jump {
                             takeoff,
@@ -171,17 +245,75 @@ impl Playback {
     }
 }
 
+impl GameSession {
+    pub(super) fn replay_pause(&mut self) {
+        if let Some(p) = &mut self.replay.player {
+            replay_toggle_pause(p);
+            self.play_ui(UiSound::Select);
+        }
+    }
+
+    pub(super) fn replay_slow_motion(&mut self) {
+        if let Some(p) = &mut self.replay.player {
+            toggle_slow_motion(p);
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    pub(super) fn replay_shot(&mut self, turn_to: fn(&mut ReplayPlayer)) {
+        if let Some(p) = &mut self.replay.player {
+            turn_to(p);
+            self.refresh_replay();
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    pub(super) fn replay_orbit(&mut self) {
+        if let Some(p) = &mut self.replay.player {
+            if p.is_free_orbit() {
+                exit_free_orbit(p);
+            } else {
+                p.orbit_from(self.last_view.eye, self.last_view.fov.to_radians());
+            }
+            self.camera_cut_needed = true;
+            self.refresh_replay();
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    pub(super) fn replay_recenter(&mut self) {
+        if let Some(p) = &mut self.replay.player
+            && p.is_free_orbit()
+        {
+            p.recenter_orbit(&self.last_snapshot);
+            self.camera_cut_needed = true;
+            self.refresh_replay();
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    pub(super) fn replay_scrub(&mut self, time: f64) {
+        if let Some(p) = &mut self.replay.player {
+            if !p.is_paused() {
+                replay_toggle_pause(p);
+            }
+            scrub(p, time);
+            self.refresh_replay();
+        }
+    }
+}
+
 impl super::GameSession {
     /// The speed on screen, or the slow motion that Play returns to. None
     /// while paused at automatic speed, which depends on the moment.
     pub(crate) fn replay_rate(&self) -> Option<f64> {
-        let player = self.replay_player.as_ref()?;
+        let player = self.replay.player.as_ref()?;
         if player.manual_slow_motion() {
             Some(self.replay_cfg.director.slow_mo_scale)
         } else if player.is_paused() {
             None
         } else {
-            self.last_replay_frame.as_ref().map(|f| f.playback_speed)
+            self.replay.frame.as_ref().map(|f| f.playback_speed)
         }
     }
 }
@@ -189,33 +321,131 @@ impl super::GameSession {
 #[cfg(not(target_arch = "wasm32"))]
 impl super::GameSession {
     pub(crate) fn full_replay_duration(&self) -> Option<f64> {
-        let (_, frames) = self
-            .replay_player
-            .as_ref()?
-            .full_movie_range(crate::clips::FPS)?;
-        (frames > (crate::clips::FPS * HIGHLIGHT_SECONDS) as usize)
-            .then_some(frames as f64 / f64::from(crate::clips::FPS))
+        let player = self.replay.player.as_ref()?;
+        if self.replay.playback.trim == Trim::Off
+            && self.jump_clip().is_none()
+            && !player.has_cuts_or_slow_motion()
+        {
+            return None;
+        }
+        let (_, frames) = player.full_movie_range(crate::clips::FPS)?;
+        Some(frames as f64 / f64::from(crate::clips::FPS))
+    }
+
+    pub(crate) fn highlight_command(&self) -> super::UiCommand {
+        if matches!(self.replay.playback.trim, Trim::From(_)) {
+            super::UiCommand::ReplayTrim
+        } else {
+            super::UiCommand::ReplaySaveClip
+        }
+    }
+
+    /// An export owns the clip, its camera and its clock. Leaving would
+    /// drop all three under it, so Back cancels first.
+    pub(super) fn export_command(&mut self, cmd: &super::UiCommand) {
+        use super::UiCommand::{Back, ExitReplay, ReplayCancelClip};
+        if matches!(cmd, Back | ExitReplay | ReplayCancelClip) && self.replay.playback.cancel_clip()
+        {
+            self.play_ui(UiSound::Back);
+        }
+    }
+
+    pub(super) fn show_clip(&mut self) {
+        let saved = (self.replay.playback.notice(false)).is_some_and(|(_, failed, _)| !failed);
+        if self.screen == super::Screen::Replay
+            && saved
+            && self.photo.is_none()
+            && !self.note_open
+            && self.confirm.is_none()
+        {
+            self.replay.playback.show_clip = true;
+        }
+    }
+
+    pub(super) fn save_clip(&mut self) {
+        if self.screen == super::Screen::Replay
+            && self.confirm.is_none()
+            && !self.note_open
+            && (self.replay.player.as_ref()).is_some_and(|p| !p.clip().is_empty())
+        {
+            self.replay.playback.request_clip();
+            self.play_ui(UiSound::Select);
+        }
+    }
+
+    pub(super) fn mark_trim(&mut self) {
+        if self.screen != super::Screen::Replay
+            || self.confirm.is_some()
+            || self.note_open
+            || self.photo.is_some()
+            || self.replay.playback.exporting()
+        {
+            return;
+        }
+        let Some(player) = self.replay.player.as_ref() else {
+            return;
+        };
+        let now = player.replay_time();
+        let trim = match self.replay.playback.trim {
+            Trim::Off => Trim::From(now),
+            Trim::From(first) => {
+                if (now - first).abs() * f64::from(crate::clips::FPS) < 1. - 1e-8 {
+                    self.show_banner("Move to another frame to finish the trim", 2.);
+                    return;
+                }
+                Trim::Selected {
+                    start: first.min(now),
+                    end: first.max(now),
+                }
+            }
+            Trim::Selected { .. } => Trim::Off,
+        };
+        if trim != Trim::Off && !player.is_paused() {
+            self.apply_command(super::UiCommand::ReplayTogglePause);
+        }
+        self.replay.playback.trim = trim;
+        self.replay.playback.wake();
     }
 
     pub(super) fn step_clip_shortcuts(&mut self, actions: crate::controls::MenuActions) {
-        if actions.back {
+        if actions.back || self.replay.playback.exporting() {
             return;
         }
-        if actions.map_start {
-            self.apply_command(super::UiCommand::ReplaySaveClip);
+        if actions.action_g {
+            self.apply_command(self.highlight_command());
         } else if actions.map_skier {
             self.request_full_replay();
+        } else if self
+            .replay
+            .player
+            .as_ref()
+            .is_some_and(|p| !p.is_free_orbit())
+        {
+            // In orbit the triggers belong exclusively to camera zoom.
+            match self.replay.playback.trim {
+                Trim::From(_) if actions.outfit_prev => {
+                    self.replay.playback.trim = Trim::Off;
+                    self.replay.playback.wake();
+                }
+                Trim::From(_) if actions.outfit_next => {
+                    self.apply_command(super::UiCommand::ReplayTrim)
+                }
+                Trim::Off | Trim::Selected { .. } if actions.outfit_prev => {
+                    self.apply_command(super::UiCommand::ReplayTrim)
+                }
+                _ => {}
+            }
         }
     }
 
     pub(super) fn request_full_replay(&mut self) {
-        if self.playback.exporting() || self.full_replay_duration().is_none() {
+        if self.replay.playback.exporting() || self.full_replay_duration().is_none() {
             return;
         }
-        // Use the same screen, dialog and photo guards as Save clip.
+        // Use the same screen, dialog and photo guards as Save run.
         self.apply_command(super::UiCommand::ReplaySaveClip);
-        if self.playback.clip == ClipState::Requested {
-            self.playback.clip = ClipState::RequestedFull;
+        if self.replay.playback.clip == ClipState::Requested {
+            self.replay.playback.clip = ClipState::RequestedFull;
         }
     }
 }

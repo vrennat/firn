@@ -180,25 +180,50 @@ fn paint_changes_without_ordering_a_new_head() {
 
 #[test]
 fn freckle_rows_break_up_on_both_cheeks_and_across_the_bridge() {
-    // Sample at the skin shader's cell pitch. In a regular row all samples
-    // have the same phase, so the unit vectors add up to the sample count.
-    let pitch = 1. / 330.;
-    for centre in [-0.039, 0., 0.039] {
+    use glam::Mat2;
+
+    // A step along either cell axis makes one turn around a unit circle.
+    // In straight rows the phases all agree. Sample each grid in its own
+    // coordinates so a rotation alone cannot pass for scatter.
+    let coherence = |centre: f32, grid: Mat2, depth: f32| {
+        let spacing = grid.inverse();
         let mut phase = [Vec2::ZERO; 2];
         let mut count = 0.;
-        for i in -4..=4 {
-            for j in 0..=5 {
-                let p = Vec2::new(centre, 0.040) + Vec2::new(i as f32, j as f32) * pitch;
-                let uv = head::skin_uv(p, 0.09);
+        // Stay inside the same cheek or nose patch as each grid turns.
+        for i in -5..=5 {
+            for j in -5..=5 {
+                let offset = spacing * Vec2::new(i as f32, j as f32);
+                if offset.x.abs() > 0.0125 || offset.y.abs() > 0.0075 {
+                    continue;
+                }
+                let p = Vec2::new(centre, 0.0475) + offset;
                 assert_eq!(head::skin_uv(p, -0.09), p);
+                let cell = grid * head::skin_uv(p, depth);
                 for axis in 0..2 {
-                    phase[axis] += Vec2::from_angle(std::f32::consts::TAU * uv[axis] / pitch);
+                    phase[axis] += Vec2::from_angle(std::f32::consts::TAU * cell[axis]);
                 }
                 count += 1.;
             }
         }
-        for sum in phase {
-            assert!(sum.length() < 0.6 * count, "centre {centre}: {sum}");
+        phase.map(|sum| sum.length() / count)
+    };
+
+    // Keep the two bases in step with visage in the skin shader.
+    let shader = include_str!("../../../skier.wgsl");
+    assert!(shader.contains("uv * 278."));
+    assert!(shader.contains("mat2x2f(1.08, .79, -.79, 1.08) * p"));
+    assert!(shader.contains("freckle(q, full)"));
+    let fine = Mat2::from_cols_array(&[1.08, 0.79, -0.79, 1.08]);
+    for centre in [-0.039, 0., 0.039] {
+        // The back keeps plain UVs. The old 330 cells/m grid must register
+        // straight rows along both axes there.
+        for score in coherence(centre, Mat2::IDENTITY * 330., -0.09) {
+            assert!(score > 0.99, "missed regular rows at {centre}: {score}");
+        }
+        for grid in [Mat2::IDENTITY, fine] {
+            for score in coherence(centre, grid * 278., 0.09) {
+                assert!(score < 0.6, "centre {centre}, grid {grid:?}: {score}");
+            }
         }
     }
     // Some other landmarks use the same coordinates for their paint.
@@ -300,7 +325,7 @@ fn the_bridge_of_the_sunglasses_does_not_hide_an_empty_socket() {
     let mut look = bare(Look::default());
     look.set_features(0);
     look.part_mut(Part::Eyewear).style = 2;
-    look.sculpt = Sculpt([7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1]);
+    look.sculpt = Sculpt::of([7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1]);
     for detail in [Detail::Close, Detail::Near] {
         let form = Form::of(look.body, look.features(), look.sculpt);
         let mesh = closet.parts(&look, detail, &[Part::Face, Part::Eyewear]);
@@ -329,10 +354,11 @@ fn spreading_the_sockets_keeps_the_knit_above_the_nose() {
         height: 0,
         build: 0,
         shape: 0,
+        fine: [0; 3],
     };
     look.set_features(0);
     look.part_mut(Part::Face).style = 3;
-    look.sculpt = Sculpt([7, 1, 1, 7, 7, 1, 7, 7, 7, 1, 0, 0, 0, 1]);
+    look.sculpt = Sculpt::of([7, 1, 1, 7, 7, 1, 7, 7, 7, 1, 0, 0, 0, 1]);
     let form = Form::of(look.body, look.features(), look.sculpt);
     let mesh = Closet::default().parts(&look, Detail::Near, &[Part::Face]);
     let skin = Cloth::new(&mesh, &[Slot::Skin]);
@@ -362,18 +388,27 @@ fn spreading_the_sockets_keeps_the_knit_above_the_nose() {
 fn lenses_and_coverings_clear_edited_faces() {
     let mut closet = Closet::default();
     let high = [7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1];
-    for (face, steps) in [
-        (0, high),
-        (1, high),
-        (1, [7; 14]),
-        (2, [1; 14]),
-        (2, [1, 1, 1, 7, 7, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
-        (2, high),
-        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
+    let mixed = [1, 1, 1, 7, 7, 7, 1, 1, 1, 1, 1, 1, 1, 7];
+    for (face, steps, nose) in [
+        (0, high, [0, 0]),
+        (1, high, [0, 0]),
+        (1, [7; 14], [0, 0]),
+        (2, [1; 14], [0, 0]),
+        (2, mixed, [0, 0]),
+        (2, high, [0, 0]),
+        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7], [0, 0]),
+        (0, high, [31, 31]),
+        (1, high, [31, -31]),
+        (2, [4; 14], [-31, 31]),
+        (2, high, [31, 31]),
+        (3, mixed, [-31, -31]),
     ] {
         let mut look = bare(Look::default());
         look.set_features(face);
-        look.sculpt = Sculpt(steps);
+        look.sculpt = Sculpt::of(steps);
+        for (i, to) in nose.into_iter().enumerate() {
+            look.sculpt.set_place(Sculpt::FIRST_LATER + i, to);
+        }
         let form = Form::of(look.body, face, look.sculpt);
         for detail in [Detail::Close, Detail::Near] {
             for (glasses, cover) in [(0, 0), (1, 0), (2, 0), (4, 2), (4, 3)] {
@@ -442,7 +477,7 @@ fn fitted_gear_follows_the_face_but_the_haircut_stays_in_place() {
         };
         let before = fitted(&mut closet, &look);
         for step in [1, 7] {
-            look.sculpt = Sculpt([step; 14]);
+            look.sculpt = Sculpt::of([step; 14]);
             assert!(original == haircut(&look), "hair {hair}, step {step}");
             let worn = fitted(&mut closet, &look);
             assert!(
@@ -451,6 +486,46 @@ fn fitted_gear_follows_the_face_but_the_haircut_stays_in_place() {
             );
             if step == 7 && glasses != 3 {
                 assert!(worn != before, "unchanged glasses {glasses}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_nose_of_any_length_moves_its_tip_and_never_folds_the_skin() {
+    for face in 0..FACES.len() {
+        let of = |edits: [(usize, i8); 4]| {
+            let mut sculpt = Sculpt::default();
+            for (i, to) in edits {
+                sculpt.set_place(i, to);
+            }
+            traits::Traits::sculpted(face, 0.5, 0., sculpt)
+        };
+        let tip = |long, up| {
+            of([(14, long), (15, up), (6, 0), (7, 0)])
+                .moved(Vec3::new(0., 42., 108.))
+                .y
+        };
+        assert!(tip(31, 0) < tip(0, 0) - 3. && tip(-31, 0) > tip(0, 0) + 3.);
+        assert!(tip(0, 31) > tip(0, 0) + 2. && tip(0, -31) < tip(0, 0) - 2.);
+        for ends in 0..16 {
+            let end = |i: u32, most: i8| if ends >> i & 1 == 0 { -most } else { most };
+            let t = of([
+                (14, end(0, 31)),
+                (15, end(1, 31)),
+                (6, end(2, 36)),
+                (7, end(3, 36)),
+            ]);
+            for x in 0..18 {
+                for y in 16..80 {
+                    for z in [84., 94., 104.] {
+                        let p = Vec3::new(x as f32 + 0.5, y as f32, z);
+                        let by = |d: Vec3| (t.moved(p + d) - t.moved(p - d)) / 0.2;
+                        let [a, b, c] = [Vec3::X, Vec3::Y, Vec3::Z].map(|d| by(d * 0.1));
+                        let room = a.cross(b).dot(c);
+                        assert!(room > 0.2, "face {face} ends {ends:04b} at {p}: {room}");
+                    }
+                }
             }
         }
     }

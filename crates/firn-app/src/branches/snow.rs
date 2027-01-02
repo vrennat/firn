@@ -470,8 +470,21 @@ mod tests {
 
     #[test]
     fn a_gust_shakes_some_snow_out_of_a_wood_and_a_breeze_none() {
-        let world = firn_world::World::build(firn_world::mountain("firn").unwrap()).unwrap();
-        let wood = DVec3::new(377.80, 2127.08, 1397.60);
+        let world = firn_world::World::build(firn_world::home()).unwrap();
+        // The thickest wood of the mountain.
+        let trees = |x: f64, z: f64| {
+            let mut n = 0;
+            world.obstacles(x, z, 40., &mut |o| {
+                n += usize::from(o.kind == ObstacleKind::Tree && o.is_whole());
+            });
+            n
+        };
+        let wood = (1..(world.size() / 100.) as usize)
+            .flat_map(|i| (1..(world.size() / 100.) as usize).map(move |k| (i, k)))
+            .map(|(i, k)| (i as f64 * 100., k as f64 * 100.))
+            .max_by_key(|&(x, z)| trees(x, z))
+            .map(|(x, z)| DVec3::new(x, world.height(x, z), z))
+            .unwrap();
         let storm = Setup::in_weather(SkiPreset::Powder, &presets()[2]);
         let breeze = Setup {
             wind: storm.wind.normalize() * 3.,

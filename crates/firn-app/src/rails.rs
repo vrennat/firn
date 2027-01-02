@@ -23,7 +23,6 @@ const STEP: f64 = 0.2;
 pub(crate) type Colour = [f32; 4];
 // The thin crown needs contrast even when the snow and the glint are sunlit.
 const STEEL: Colour = [0.14, 0.17, 0.215, 2.6];
-#[cfg(any(test, all(feature = "rhythm", not(target_arch = "wasm32"))))]
 const ICE: Colour = [0.018, 0.084, 0.13, 2.16];
 const MARK: Colour = [0.74, 0.78, 0.82, 2.16];
 const DARK: Colour = [0.035, 0.045, 0.07, 2.12];
@@ -212,12 +211,18 @@ fn sheets(long: f64) -> Vec<(f64, f64, Sheet)> {
 }
 
 /// Everything of one rail around its start.
-fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
+fn build(rail: &Rail, box_finish: Option<Colour>, park: bool) -> (DVec3, PropMesh) {
     let home = rail.at(0.).p;
     let mut kit = Kit::new(home);
     let seed = (rail.plan.name.bytes()).fold(7u64, |h, b| h.wrapping_mul(31) + u64::from(b));
     let mut rng = Pcg32::new(seed, 5);
-    let paint = PAINT[seed as usize % PAINT.len()];
+    // At the top of a lane only a few pixels separate the deck and the
+    // snow. Use the entire skirt and the turned-down ends as colour cues.
+    let paint = match rail.plan.style {
+        Style::Box if park => [1., 0.34, 0.008, 2.06],
+        Style::Tube | Style::Square if park => [0.96, 0.028, 0.008, 2.08],
+        _ => PAINT[seed as usize % PAINT.len()],
+    };
     let width = rail.plan.width as f32;
     let long = rail.length();
     let path = frames(rail, 0., long);
@@ -225,6 +230,7 @@ fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
     match rail.plan.style {
         Style::Tube | Style::Square => {
             let hooks = rail.hooks();
+            let worn = if park { 0.90 } else { 0.55 };
             // Worn to bare steel where skis go, with paint at both ends.
             for (part, crown) in [
                 (path.as_slice(), STEEL),
@@ -236,7 +242,7 @@ fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
                         part,
                         14,
                         |_| width * 0.5,
-                        |d| if d.y > 0.55 { crown } else { paint },
+                        |d| if d.y > worn { crown } else { paint },
                     );
                 } else {
                     let (x, b) = (width * 0.5, width * 0.14);
@@ -251,7 +257,11 @@ fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
                         Vec2::new(x, -b),
                     ];
                     kit.walls(part, &ring, |i| {
-                        if matches!(i, 0 | 1 | 7) { crown } else { paint }
+                        if i == 0 || (!park && matches!(i, 1 | 7)) {
+                            crown
+                        } else {
+                            paint
+                        }
                     });
                 }
             }
@@ -270,6 +280,11 @@ fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
             let deck = box_finish.unwrap_or(paint);
             let x = width * 0.5;
             let deep = 0.17;
+            let (top, bottom) = if park {
+                (-0.04, -0.15)
+            } else {
+                (-0.075, -0.10)
+            };
             let edge = 0.028;
             // The sheets, a steel lip on each side, and a dark skirt with a stripe.
             let up = Vec2::Y;
@@ -299,22 +314,27 @@ fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
                 kit.sweep(&path, [(at(x, 0.), side), (at(x, -0.03), side)], STEEL);
                 kit.sweep(
                     &path,
-                    [(at(x - 0.012, -0.03), side), (at(x - 0.012, -0.075), side)],
+                    [(at(x - 0.012, -0.03), side), (at(x - 0.012, top), side)],
                     DARK,
                 );
                 kit.sweep(
                     &path,
-                    [(at(x - 0.012, -0.075), side), (at(x - 0.012, -0.10), side)],
+                    [(at(x - 0.012, top), side), (at(x - 0.012, bottom), side)],
                     shade(paint, 0.8),
                 );
                 kit.sweep(
                     &path,
-                    [(at(x - 0.012, -0.10), side), (at(x - 0.012, -deep), side)],
+                    [(at(x - 0.012, bottom), side), (at(x - 0.012, -deep), side)],
                     DARK,
                 );
             }
             for (i, f) in ends.iter().enumerate() {
-                kit.cap(f, &around(width - 0.02, deep, 0.002), i == 0, DARK);
+                kit.cap(
+                    f,
+                    &around(width - 0.02, deep, 0.002),
+                    i == 0,
+                    if park { paint } else { DARK },
+                );
             }
         }
         Style::Log => {
@@ -429,14 +449,17 @@ struct Drawn {
     home: DVec3,
     middle: DVec3,
     reach: f32,
+    /// Those of this frame, as a part of all instances.
+    seen: std::ops::Range<u32>,
 }
 
 #[derive(Default)]
 pub struct Rails {
     all: Vec<Drawn>,
-    /// One for each, rewritten every frame.
+    /// How far to the side the same ones stand again.
+    copies: Vec<f64>,
+    /// One for each copy in sight, rewritten every frame.
     instances: Option<Buffer>,
-    seen: Vec<bool>,
     ground: Option<u64>,
 }
 
@@ -448,43 +471,58 @@ impl Rails {
         }
         // The Afterglow mask preserves the original material near a ski.
         // Give the underlying box the same blue finish as its icy surface.
-        let box_finish = match &ride.hill {
-            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-            crate::ride::Hill::Descent(_) => Some(ICE),
-            _ => None,
+        // Its valleys repeat, and so do the boxes in them.
+        let (rails, box_finish) = match &ride.hill {
+            crate::ride::Hill::Descent(slope) => {
+                self.copies = firn_afterglow::slope::valleys().collect();
+                (slope.boxes(), Some(ICE))
+            }
+            hill => {
+                self.copies = vec![0.];
+                (hill.rails(), None)
+            }
         };
-        self.all = (ride.hill.rails().iter())
+        let park = ride
+            .hill
+            .world()
+            .is_some_and(|w| w.mountain().id == "horseshoe");
+        self.all = (rails.iter())
             .map(|rail| {
-                let (home, m) = build(rail, box_finish);
+                let (home, m) = build(rail, box_finish, park);
                 let (middle, reach) = rail.ball();
                 Drawn {
                     mesh: Mesh::new(d, &m.vertices, &m.indices),
                     home,
                     middle,
                     reach: reach as f32 + 1.5,
+                    seen: 0..0,
                 }
             })
             .collect();
-        self.instances =
-            (!self.all.is_empty()).then(|| buffer(d, 48 * self.all.len(), BufferUsages::VERTEX));
+        let count = self.all.len() * self.copies.len();
+        self.instances = (count > 0).then(|| buffer(d, 48 * count, BufferUsages::VERTEX));
     }
 
     /// `planes` look into the view. Near ones are drawn anyway for their shadows.
     pub fn update(&mut self, q: &Queue, eye: DVec3, planes: &[Vec4]) {
-        self.seen.clear();
         let mut data = Vec::with_capacity(self.all.len());
-        for r in &self.all {
-            let c = (r.middle - eye).as_vec3();
-            let inside = |pl: &Vec4| pl.truncate().dot(c) + pl.w > -r.reach;
-            let away = c.length() - r.reach;
-            self.seen
-                .push(away < 90. || away < FAR && planes.iter().all(inside));
-            let fade = ((FAR - away) / 60.).clamp(0., 1.);
-            data.push([
-                (r.home - eye).as_vec3().extend(1.),
-                Vec4::new(1., 0., 0., fade),
-                Vec4::new(-1., 0., 0., 0.),
-            ]);
+        for r in &mut self.all {
+            let first = data.len() as u32;
+            for &x in &self.copies {
+                let c = (r.middle + DVec3::X * x - eye).as_vec3();
+                let inside = |pl: &Vec4| pl.truncate().dot(c) + pl.w > -r.reach;
+                let away = c.length() - r.reach;
+                if away >= 90. && (away >= FAR || !planes.iter().all(inside)) {
+                    continue;
+                }
+                let fade = ((FAR - away) / 60.).clamp(0., 1.);
+                data.push([
+                    (r.home + DVec3::X * x - eye).as_vec3().extend(1.),
+                    Vec4::new(1., 0., 0., fade),
+                    Vec4::new(-1., 0., 0., 0.),
+                ]);
+            }
+            r.seen = first..data.len() as u32;
         }
         if let Some(instances) = &self.instances {
             q.write_buffer(instances, 0, bytemuck::cast_slice(&data));
@@ -497,10 +535,8 @@ impl Rails {
             return;
         };
         p.set_vertex_buffer(1, instances.slice(..));
-        for (i, r) in self.all.iter().enumerate() {
-            if self.seen[i] {
-                r.mesh.draw(p, i as u32..i as u32 + 1);
-            }
+        for r in self.all.iter().filter(|r| !r.seen.is_empty()) {
+            r.mesh.draw(p, r.seen.clone());
         }
     }
 }
@@ -542,8 +578,8 @@ mod tests {
             lip: Default::default(),
         };
         let rail = Rail::build(&plan, &|_, z| -0.28 * z, 0., 0., DVec3::Z);
-        let (home, standard) = build(&rail, None);
-        let (origin, ice) = build(&rail, Some(ICE));
+        let (home, standard) = build(&rail, None, false);
+        let (origin, ice) = build(&rail, Some(ICE), false);
         assert_eq!(home, origin);
         assert_eq!(standard.indices, ice.indices);
         assert_eq!(standard.vertices.len(), ice.vertices.len());
@@ -569,10 +605,10 @@ mod tests {
 
     #[test]
     fn what_is_drawn_is_what_skis_slide_on() {
-        let world = firn_world::World::build(firn_world::mountain("park").unwrap()).unwrap();
+        let world = firn_world::World::build(firn_world::home()).unwrap();
         for rail in world.rails() {
             let name = &rail.plan.name;
-            let (home, mesh) = build(rail, None);
+            let (home, mesh) = build(rail, None, false);
             assert!(
                 mesh.indices.len() % 3 == 0 && mesh.indices.len() < 60_000,
                 "{name}"

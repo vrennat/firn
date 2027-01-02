@@ -12,7 +12,56 @@ use firn_sim::{
     weather::presets,
 };
 
-const BIG_AIR: usize = 13;
+pub(super) const BIG_AIR: usize = 13;
+// Minimum speed, airtime and height on the first jump in a tuck.
+const FIRST_TUCK: (f64, f64, f64) = (27., 4., 11.);
+
+fn start_gate(w: &World) -> Spawn {
+    let dp = &w.drop_points()[BIG_AIR];
+    Spawn {
+        x: dp.position.x,
+        z: dp.position.z,
+        heading: dp.facing.with_y(0.).normalize(),
+        speed: 2.5,
+    }
+}
+
+/// However often snow is laid, it has the fill once.
+#[test]
+fn the_first_landing_is_filled_once() {
+    let mut w = World::build(mountain(HOME).unwrap()).unwrap();
+    let gate = start_gate(&w);
+    let landing = |w: &World| w.height(gate.x, gate.z + 136.);
+    let weather = &presets()[2];
+    w.apply_conditions(weather, &SnowTuning::default());
+    let laid = landing(&w);
+    w.apply_conditions(weather, &SnowTuning::default());
+    assert_eq!(landing(&w), laid);
+    w.grade_landing();
+    assert!((landing(&w) - laid - 0.95).abs() < 0.0001);
+}
+
+pub(super) fn check_first_drop(w: &World, jump: &Leap, weather: &WeatherPreset) {
+    // The ordinary 18 m/s fixture starts 69 m into the run. Keep it as
+    // an underspeed control without requiring a fall on the short landing.
+    let ski = SkiPreset::AllMountain;
+    let short = jump.from;
+    assert_eq!(short.speed, 18.);
+    let slow = crate::leaps::leap(w, jump, short, WAYS[3], ski);
+    println!("{} short approach: {slow:.5?}", jump.name);
+    let (speed, air, _) = FIRST_TUCK;
+    assert!(
+        slow.speed < speed && slow.air > 0. && slow.air < air,
+        "{slow:?}"
+    );
+
+    // Build speed from the actual drop. Require the same speed, flight
+    // and clean landing as the first jump of a linked run.
+    for way in [WAYS[0], WAYS[3]] {
+        let mut sim = Sim::new(w, start_gate(w), Setup::in_weather(ski, weather));
+        link_jumps(w, &mut sim, &[jump], way, 0., &weather.name).unwrap();
+    }
+}
 
 #[test]
 fn alderhorn_big_air() {
@@ -31,13 +80,20 @@ fn alderhorn_big_air() {
     for index in [0, 1, 3, 6] {
         let weather = &presets()[index];
         w.apply_with_workers(weather, &SnowTuning::default(), 1);
-        let dp = &w.drop_points()[BIG_AIR];
-        let start = Spawn {
-            x: dp.position.x,
-            z: dp.position.z,
-            heading: dp.facing.with_y(0.).normalize(),
-            speed: 2.5,
-        };
+        if index == 1 {
+            let dp = &w.drop_points()[BIG_AIR];
+            // On spring corn, a deep patch of cover used to end abruptly
+            // under the skis on the first landing and send them airborne again.
+            let pitch = |metres: i32| {
+                let at = dp.position + dp.facing.with_y(0.).normalize() * f64::from(metres);
+                atan(-w.surface(at.x, at.z).dhdz).to_degrees()
+            };
+            for d in (184..216).step_by(2) {
+                let change = pitch(d + 2) - pitch(d);
+                assert!(change.abs() < 1.5, "first landing at {d} m rolls {change}°");
+            }
+        }
+        let start = start_gate(&w);
         let ski = if index == 6 {
             SkiPreset::FlatTail
         } else {
@@ -117,7 +173,7 @@ fn link_jumps(
         // Get to a first trick quickly, with extra airtime for a tuck.
         let first = index == 0;
         let (speed, air, high) = match (first, way.tuck) {
-            (true, true) => (27., 4., 11.),
+            (true, true) => FIRST_TUCK,
             (true, false) => (21., 2.2, 5.),
             (false, true) => (30., 2.5, 6.),
             (false, false) => (14., 1., 2.),
@@ -169,8 +225,7 @@ fn check_access(w: &World) {
     assert!(w.ropes().iter().any(|rope| {
         let low = ground(rope.posts[0]);
         let high = ground(*rope.posts.last().unwrap());
-        rope.kind == crate::scenery::LiftKind::Gondola
-            && high.y > low.y
+        high.y > low.y
             && (low - apron).with_y(0.).length() <= 110.
             && (low.y - apron.y).abs() <= 32.
             && high.distance(dp.position) <= 105.

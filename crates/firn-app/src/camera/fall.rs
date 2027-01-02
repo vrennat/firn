@@ -1,4 +1,4 @@
-//! The camera during a fall. Whatever the view, it steps back and watches: the
+//! External cameras step back to watch a fall: the
 //! whole body in the picture, from a steady place behind, above the snow and clear
 //! of trees. It never turns with the skier, and hands the view back when they
 //! stand again.
@@ -11,6 +11,7 @@ use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::models::branches;
+mod orbit;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -72,6 +73,7 @@ pub(super) struct Witness {
     /// Way it looks over the ground, and the turning speed.
     yaw: f64,
     swing: f64,
+    orbit: Option<orbit::Orbit>,
     /// Steepness of the snow, as smooth as the camera moves.
     pitch: f64,
     /// Which side it steps to, and how far to pass a tree.
@@ -88,13 +90,17 @@ pub(super) struct Witness {
 }
 
 impl Witness {
+    pub fn manual(&self) -> bool {
+        self.orbit.is_some()
+    }
+
     pub fn weight(&self) -> f64 {
         smoothstep(0., 1., self.weight)
     }
 
     /// The way it looks over the ground, for the view that takes over.
     pub fn yaw(&self) -> f64 {
-        self.yaw
+        self.orbit.map_or(self.yaw, |o| o.angles.x)
     }
 
     /// Between the eye and the way of the view in use and its own.
@@ -191,14 +197,19 @@ impl Witness {
 
         // The first free way past trees and rocks, near the last one.
         let at = self.middle + DVec3::Y * t.over;
+        let pitch = t.up.atan2(t.back) - (self.pitch * 0.8).clamp(-0.75, 0.35);
+        let home = DVec2::new(self.yaw, pitch);
+        if down && look.length_squared() > 1e-6 && self.orbit.is_none() {
+            self.orbit = Some(orbit::Orbit::new(home));
+        }
+        if let Some(orbit) = &mut self.orbit {
+            orbit.step(dt, if down { look } else { DVec2::ZERO }, home);
+        }
+        let angles = self.orbit.map_or(home, |o| o.angles);
         let place = |turn: f64| {
-            let yaw = self.yaw + turn - look.x * 1.65;
-            let level = DVec3::new(yaw.sin(), 0., yaw.cos());
-            // Looks down the slope, but not straight down a wall.
-            let pitch = (self.pitch * 0.8 - look.y * 0.5).clamp(-0.75, 0.35);
-            let ahead = level * pitch.cos() + DVec3::Y * pitch.sin();
-            let above = DVec3::Y * pitch.cos() - level * pitch.sin();
-            at - ahead * t.back + above * t.up
+            let yaw = angles.x + turn;
+            let back = -DVec3::new(yaw.sin(), 0., yaw.cos());
+            at + (back * angles.y.cos() + DVec3::Y * angles.y.sin()) * t.back.hypot(t.up)
         };
         let mut best = (f64::MIN, 0.);
         for k in [0., 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.4, -2.4] {
@@ -216,16 +227,20 @@ impl Witness {
         let turn = follow + (best.1 - self.dodge) * soft(3.5);
         self.dodge += turn.clamp(-1.65 * dt, 1.65 * dt) - follow;
         let mut eye = place(self.dodge);
-        // Over the rim of the pit and over any bump on the way.
-        let mut lift: f64 = 0.;
-        for k in 1..=8 {
-            let share = f64::from(k) / 8.;
-            let p = at.lerp(eye, share);
-            let need = 0.25 + (t.floor - 0.25) * share;
-            lift = lift.max((ground(p.x, p.z) + need - p.y) / share);
+        if let Some(orbit) = &mut self.orbit {
+            eye = orbit.above_snow(terrain, at, eye, t.floor);
+        } else {
+            // Over the rim of the pit and over any bump on the way.
+            let mut lift: f64 = 0.;
+            for k in 1..=8 {
+                let share = f64::from(k) / 8.;
+                let p = at.lerp(eye, share);
+                let need = 0.25 + (t.floor - 0.25) * share;
+                lift = lift.max((ground(p.x, p.z) + need - p.y) / share);
+            }
+            self.raised += (lift - self.raised) * soft(if lift > self.raised { 9. } else { 2. });
+            eye.y += self.raised;
         }
-        self.raised += (lift - self.raised) * soft(if lift > self.raised { 9. } else { 2. });
-        eye.y += self.raised;
         let away = eye - s.com;
         if away.length() < t.near {
             eye = s.com + away.normalize_or(DVec3::Y) * t.near;
@@ -294,12 +309,96 @@ mod tests {
     };
     use glam::{DVec2, DVec3};
 
+    #[test]
+    fn the_helmet_stays_on_the_head_through_a_fall() {
+        use firn_sim::snapshot::RagdollBone::Head;
+        let dt = 1. / 60.;
+        let mut frames = 0;
+        for case in cases().iter().step_by(9) {
+            let ground = case.ground();
+            let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+            let mut cameras = [false, true].map(|reduced_motion| Camera {
+                mode: Mode::Helmet,
+                reduced_motion,
+                ..Camera::default()
+            });
+            for cam in &mut cameras {
+                cam.update(
+                    sim.snapshot(),
+                    &ground,
+                    dt,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+            }
+            sim.topple(&case.start);
+            for tick in 1..4000 {
+                sim.step(&ground, &InputFrame::default());
+                if tick % 17 != 0 {
+                    continue;
+                }
+                let s = sim.snapshot();
+                if s.mode != SkierMode::Crashed {
+                    break;
+                }
+                for cam in &mut cameras {
+                    let view = cam.update(s, &ground, dt, InputFrame::default(), DVec2::ZERO);
+                    frames += 1;
+                    let at = s.ragdoll[Head as usize].p;
+                    let gap = view.eye.with_y(at.y).distance(at);
+                    assert_eq!(view.shot.worn, 1., "{} at {tick}", case.name);
+                    assert!(
+                        gap < 0.43,
+                        "{} {:?} at {tick}, gap {gap}",
+                        case.name,
+                        cam.mode
+                    );
+                    assert!(view.eye.distance(at) >= 0.15, "{} at {tick}", case.name);
+                    assert!(view.eye.y > ground.height(view.eye.x, view.eye.z));
+                    assert!(view.direction.is_normalized());
+                    if cam.reduced_motion {
+                        assert_eq!(view.roll, 0.);
+                    }
+                }
+            }
+        }
+        assert!(frames > 500);
+        println!("Checked {frames} worn camera views during falls");
+    }
+
+    #[test]
+    fn looking_around_a_fall_moves_each_outside_camera() {
+        let case = &cases()[0];
+        let ground = case.ground();
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&case.start);
+        sim.step(&ground, &InputFrame::default());
+        let s = sim.snapshot();
+        assert_eq!(s.mode, SkierMode::Crashed);
+        for mode in [Mode::Action, Mode::Chase, Mode::Ski, Mode::Drone] {
+            let eye = |look| {
+                let mut camera = Camera {
+                    mode,
+                    ..Camera::default()
+                };
+                let mut view = camera.update(s, &ground, 0.016, InputFrame::default(), DVec2::ZERO);
+                for _ in 0..60 {
+                    view = camera.update(s, &ground, 0.016, InputFrame::default(), look);
+                }
+                view.eye
+            };
+            assert!(eye(DVec2::X).distance(eye(-DVec2::X)) > 1., "{mode:?}");
+        }
+    }
+
     /// Whole falls, with the ride before them and what comes after.
     #[test]
     fn a_fall_is_seen_whole_from_a_steady_place() {
         let dt = 1. / 60.;
         let mut poor = Vec::new();
-        let views = [Mode::Chase, Mode::Action, Mode::Helmet, Mode::Drone];
+        // Keep the same case-to-camera cycle. The old helmet slot now
+        // checks the chase view as well as the worn checks above.
+        let views = [Mode::Chase, Mode::Action, Mode::Chase, Mode::Drone];
         for (case, mode) in cases().iter().step_by(9).zip(views.into_iter().cycle()) {
             let ground = case.ground();
             let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
@@ -348,7 +447,7 @@ mod tests {
                     }
                     continue;
                 }
-                // A view from the helmet has to get out of it first.
+                // Allow time to settle into the wider view.
                 if tick < 500 {
                     continue;
                 }

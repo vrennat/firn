@@ -2,13 +2,14 @@
 
 use super::Course;
 use super::set::Gate;
+use crate::finishes::{FALL_LASTS, FALL_REACH};
 use firn_sim::math::hypot;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 
 /// How a race goes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum State {
-    /// Not on the course, or fallen: nothing is timed.
+    /// Not on the course, or fallen too far above the finish: nothing is timed.
     #[default]
     Off,
     /// Above the wand. The clock starts there.
@@ -41,6 +42,8 @@ pub struct Race {
     since: f64,
     /// Where the feet were a tick ago, how far down that is, and when.
     last: Option<((f64, f64), f64, f64)>,
+    /// How far down the course a fall began that may still reach the finish, and when.
+    fell: Option<(f64, f64)>,
 }
 
 /// A foot this far outside of a pole still counts: the skier leans over it, m.
@@ -70,14 +73,20 @@ impl Race {
 
     /// Looks at the skier after a tick.
     pub fn look(&mut self, course: &Course, snap: &Snapshot, tell: &mut dyn FnMut(Event)) {
-        let feet = (snap.boots[0].p + snap.boots[1].p) * 0.5;
+        let down = snap.mode == SkierMode::Crashed;
+        // In a fall the body takes the gates and the finish.
+        let feet = if down && self.state == State::Racing {
+            snap.com
+        } else {
+            (snap.boots[0].p + snap.boots[1].p) * 0.5
+        };
         let at = (feet.x, feet.z);
         // A new run from the menu starts its time over.
         let again = snap.events.iter().any(|e| matches!(e, SimEvent::Restart))
             || self.last.is_some_and(|l| snap.time < l.2);
         // Away from a mountain start, free skiing doesn't need to project
         // both boots onto every race line every millisecond.
-        if course.plan.through && (self.state == State::Off || again) && !course.near_start(at) {
+        if (self.state == State::Off || again) && !course.near_start(at) {
             if self.last.is_some() {
                 *self = Self::default();
             }
@@ -89,15 +98,13 @@ impl Race {
             self.last.map_or(0.0, |l| l.1)
         };
         let (s, u) = course.way.find(at, near);
-        if course.plan.through {
-            let approaching = again || matches!(self.state, State::Off | State::Ready);
-            if (approaching && (!course.near_start(at) || u.abs() > super::WAND))
-                || u.abs() >= course.plan.half + 12.
-                || s >= course.finish + super::RUNOUT
-            {
-                *self = Self::default();
-                return;
-            }
+        let approaching = again || matches!(self.state, State::Off | State::Ready);
+        if (approaching && (!course.near_start(at) || u.abs() > super::WAND))
+            || u.abs() >= course.plan.half + 12.
+            || s >= course.finish + super::RUNOUT
+        {
+            *self = Self::default();
+            return;
         }
         let now = snap.time;
         let before = self.last.replace((at, s, now));
@@ -111,10 +118,19 @@ impl Race {
             };
             return;
         };
-        if snap.mode == SkierMode::Crashed {
+        if down && self.state == State::Racing {
+            let (at, since) = *self.fell.get_or_insert((s_before, t_before));
+            if course.finish - at > FALL_REACH || now - since > FALL_LASTS {
+                self.state = State::Off;
+            }
+        } else if (down && self.state != State::Done) || self.fell.is_some() {
+            // Nobody gets up and races on.
             if self.state != State::Done {
                 self.state = State::Off;
             }
+            self.fell = None;
+        }
+        if down && self.state != State::Racing {
             return;
         }
         // When the feet were at a line across the course.
@@ -234,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_fall_restart_or_rewind_needs_a_new_start_at_the_wand() {
-        let course = &crate::mountain("clatter").unwrap().courses[0];
+        let course = &crate::home().courses[0];
         let frame = |s, side, time| {
             let mut snap = Snapshot {
                 time,
@@ -271,5 +287,62 @@ mod tests {
             assert_eq!(look(&stop), (State::Off, None));
             assert_eq!(look(&frame(wand + 3., 0., 4.)), (State::Off, None));
         }
+    }
+
+    /// A fall in the last stretch that slides over the line ends the race there, with
+    /// the time at which the body crossed it. From farther up it ends without one.
+    #[test]
+    fn a_fall_in_the_last_stretch_takes_the_time_at_the_line() {
+        let course = &crate::home().courses[0];
+        let run = |from: f64, to: f64, speed: f64, up_at: f64| {
+            let mut race = Race::default();
+            let (mut s, mut time) = (course.start - 1., 0.);
+            let mut finish = None;
+            while s < to {
+                let mut snap = Snapshot {
+                    time,
+                    ..Snapshot::default()
+                };
+                let (x, z) = course.way.at(s, 0.);
+                let at = firn_sim::glam::DVec3::new(x, 0., z);
+                // The boots trail uphill of the body.
+                let (bx, bz) = course.way.at(s - 0.8, 0.);
+                snap.com = at;
+                let down = s >= from && s < up_at;
+                if down {
+                    snap.mode = SkierMode::Crashed;
+                    for boot in &mut snap.boots {
+                        (boot.p.x, boot.p.z) = (bx, bz);
+                    }
+                } else {
+                    for boot in &mut snap.boots {
+                        boot.p = at;
+                    }
+                }
+                race.look(course, &snap, &mut |e| {
+                    if e == Event::Finish {
+                        finish = Some(s);
+                    }
+                });
+                s += speed * 0.01;
+                time += 0.01;
+            }
+            (finish, race)
+        };
+        let end = course.finish + 5.;
+        let (_, upright) = run(f64::INFINITY, end, 20., f64::INFINITY);
+        assert_eq!(upright.state, State::Done);
+        for before in [0.1, 20., 55.] {
+            let (finish, race) = run(course.finish - before, end, 20., f64::INFINITY);
+            assert!((finish.unwrap() - course.finish).abs() < 0.5, "{before}");
+            assert_eq!(race.state, State::Done);
+            assert!((race.clock - upright.clock).abs() < 0.02, "{before}");
+            assert_eq!(race.missed, upright.missed);
+        }
+        // From too far up, for too long, or on the feet again before the line.
+        assert_eq!(run(course.finish - 65., end, 20., f64::INFINITY).0, None);
+        assert_eq!(run(course.finish - 50., end, 7., f64::INFINITY).0, None);
+        let up = course.finish - 10.;
+        assert_eq!(run(course.finish - 50., end, 20., up).0, None);
     }
 }

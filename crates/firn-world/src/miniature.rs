@@ -1,6 +1,6 @@
-//! A place in small, so that the menus can show it before it is built or loaded.
-//! `cargo xtask world ID` writes it to `data/mountains/ID.map`.
-use crate::{Mountain, World, weights};
+//! A mountain in small, so that the menus can show it before it is built or loaded.
+//! `cargo xtask world` writes it to `data/mountains/alderhorn.map`.
+use crate::{Mountain, World};
 
 /// Posts along each side of the current v2 miniature file (~11 m spacing on 3.2 km).
 const SIDE: usize = 289;
@@ -9,7 +9,7 @@ const BELOW: f64 = 100.;
 /// v2 height step in metres (0.05 m gives 3,276 m vertical range in u16).
 const HEIGHT_STEP: f64 = 0.05;
 
-static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/miniatures.rs"));
+static HOME: &[u8] = include_bytes!("../../../data/mountains/alderhorn.map");
 
 /// Ground in rows from west to east, the northernmost first.
 #[derive(Clone, Debug)]
@@ -80,15 +80,20 @@ impl Miniature {
 }
 
 impl Mountain {
-    /// None if it was never made, or by an older version.
+    /// None for a mountain of a test, or if an older version made it.
     pub fn miniature(&self) -> Option<Miniature> {
-        let (_, bytes) = FILES.iter().find(|(id, _)| *id == self.id)?;
-        Miniature::read(bytes, self.size as f64, self.heights.0)
+        let data: &[u8] = match self.id.as_str() {
+            crate::HOME => HOME,
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::horseshoe::ID => include_bytes!("../../../data/mountains/horseshoe.map"),
+            _ => return None,
+        };
+        Miniature::read(data, self.size as f64, self.heights.0)
     }
 }
 
 impl World {
-    /// The contents of `data/mountains/ID.map`.
+    /// The contents of `data/mountains/alderhorn.map`.
     pub fn miniature_file(&self) -> Vec<u8> {
         use firn_sim::terrain::Terrain;
         let step = self.size() / (SIDE - 1) as f64;
@@ -108,23 +113,12 @@ impl World {
             })
         };
         let count = f64::from((2 * reach + 1).pow(2));
-        let height = |(x, z)| -> f64 {
-            // Include curved park/pipe walls so Halfmoon and Park show their walls!
-            if self.park().is_some() || self.shapes().is_some() {
-                return self.surface(x, z).height;
-            }
-            let posts = weights(x, z, 2., self.posts());
-            posts
-                .iter()
-                .map(|&(k, w)| f64::from(self.ground()[k]) * w)
-                .sum()
-        };
+        let height = |(x, z)| self.surface(x, z).height;
         let heights = (0..SIDE * SIDE).flat_map(|k| {
             let y = around(k).map(height).sum::<f64>() / count;
             let code = ((y - low) / HEIGHT_STEP).round().clamp(0., 65535.) as u16;
             code.to_le_bytes()
         });
-        let paint = self.paint();
         let cover = (0..SIDE * SIDE).flat_map(|k| {
             let mean = |f: &dyn Fn(f64, f64) -> f64, top: f64| {
                 let sum: f64 = around(k).map(|(x, z)| f(x, z)).sum();
@@ -133,16 +127,7 @@ impl World {
             let trees = |x, z| f64::from(self.land(x, z).tree_density).min(1.);
             let rock = |x, z| f64::from(self.land(x, z).rock).min(1.);
             let groomed = |x, z| f64::from(u8::from(self.groomed(x, z)));
-            let piste = |x, z| {
-                let dyed = paint.as_ref().is_some_and(|p| {
-                    let s = p.side;
-                    let i = ((x / self.size() * s as f64) as usize).min(s - 1);
-                    let j = ((z / self.size() * s as f64) as usize).min(s - 1);
-                    let c = p.cells[j * s + i];
-                    c[0].max(c[1]) > 40
-                });
-                f64::from(u8::from(self.piste(x, z) || dyed))
-            };
+            let piste = |x, z| f64::from(u8::from(self.piste(x, z)));
             let cliff = |x, z| {
                 let ny = self.surface(x, z).normal().y;
                 ((0.76 - ny) / 0.34).clamp(0., 1.)

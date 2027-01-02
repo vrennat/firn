@@ -15,7 +15,7 @@ pub struct GrindTuning {
     /// Push of the rail on a ski per metre it is pressed in, N/m, and damping,
     /// N·s/m.
     pub contact: [f64; 2],
-    /// Sideways hold of a ski that lies across: per metre, N/m, per m/s, and at
+    /// Sideways hold of a loaded ski: per metre, N/m, per m/s, and at
     /// most, as a share of the load.
     pub groove: [f64; 3],
 
@@ -79,18 +79,6 @@ pub struct GrindTuning {
     /// Turning the skis: how fast it closes, 1/s, how hard it starts and stops,
     /// rad/s², and at most, rad/s.
     pub swing: [f64; 3],
-    /// Share of that for a stick that is only just over.
-    pub gentle: f64,
-    /// A turn held over the end comes down in line: from so far before it, rad, it goes at
-    /// least and at most at this share of its pace. One held onto a narrow rail comes down
-    /// across it, and is at least at the last share.
-    pub rounds: [f64; 4],
-    /// Least pace of a turn that was let go so late that it comes into line only with the
-    /// snow, rad/s.
-    pub trails: f64,
-    /// Seconds before the end from which on the plan for it counts how fast the body goes up
-    /// or down.
-    pub foresees: f64,
     /// Stiffness and damping per kilogram: up, across and along the rail.
     pub up: [f64; 2],
     pub side: [f64; 2],
@@ -103,14 +91,6 @@ pub struct GrindTuning {
     /// Most torque the hidden hand adds to the skis, and to hips and chest, N·m.
     pub hand: [f64; 2],
 
-    /// Stick that counts as pressed, and as let go.
-    pub press: [f64; 2],
-    /// Longest tap of the left stick, s. One that may only have steered has to be so far
-    /// over on the rail, and for so long, s, to turn the skis on.
-    pub hold: [f64; 3],
-    /// That is one that is over since before the rail, or comes over within so long after
-    /// the first touch, s.
-    pub planned: f64,
     /// Upward speed of the body at the end of a pop, m/s, how long the push may last, s,
     /// the least speed it gives to the side, m/s, the least upward one for each metre it
     /// has to go there and 0.3 m more, 1/s, and the most to the side, m/s.
@@ -123,13 +103,9 @@ pub struct GrindTuning {
     pub short: [f64; 2],
     /// Upward speed for getting down from a rail after a stop on it, m/s.
     pub stopped: f64,
-    /// Upward speed for swinging past straight on a narrow rail, m/s.
-    pub skip: f64,
-    /// Longest push of the legs for that, s.
-    pub tucks: f64,
-    /// Seconds with weight on the rail before that, so that the legs are bent, and how
-    /// high the feet are lifted for it, m.
+    /// Seconds for which a diagonal entry can slide off the far side.
     pub settle: f64,
+    /// Height of a tucked foot during a hop, m.
     pub lifted: f64,
     /// A rail that bends toward that side comes after the skier. Seconds of it
     /// that a hop makes up for.
@@ -140,8 +116,6 @@ pub struct GrindTuning {
     /// Seconds after the end of a rail in which a pop still counts, and the
     /// upward speed for one that the end cut short, m/s.
     pub late: [f64; 2],
-    /// Seconds before the end at which the skis start to come straight again.
-    pub unwind: f64,
     /// A body leaning further than this off the rail has lost it, rad.
     pub lost: f64,
     /// Time over which the rail stance takes over from skiing, and gives way to
@@ -190,10 +164,6 @@ impl Default for GrindTuning {
             keeps: 0.5,
             height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 8.0],
-            gentle: 0.5,
-            rounds: [7.0, 0.65, 1.25, 0.45],
-            trails: 2.0,
-            foresees: 0.2,
             up: [130.0, 22.0],
             side: [60.0, 15.0],
             fore: [70.0, 15.0],
@@ -201,21 +171,15 @@ impl Default for GrindTuning {
             ski: [620.0, 48.0],
             body: [190.0, 26.0],
             hand: [260.0, 600.0],
-            press: [0.35, 0.2],
-            hold: [0.2, 0.6, 0.45],
-            planned: 0.15,
             pop: [3.0, 0.25, 1.5, 3.5, 3.2],
             pick: [0.05, 0.12],
             short: [0.35, 0.6],
             stopped: 1.6,
-            skip: 1.6,
-            tucks: 0.09,
             settle: 0.05,
             lifted: 0.12,
             inside: 0.35,
             memory: 0.2,
             late: [0.08, 2.2],
-            unwind: 0.16,
             lost: 0.75,
             blend: [0.10, 0.10],
         }

@@ -65,6 +65,8 @@ impl Targets {
 /// What the camera does to one frame, on top of the settings.
 #[derive(Clone, Copy)]
 pub struct Take {
+    /// Fraction of moonlight in this exposure.
+    pub night: f32,
     /// From this frame's picture without the lens to the last one's.
     pub previous: glam::Mat4,
     /// The sun on the picture.
@@ -163,7 +165,7 @@ impl Post {
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         )
         .create_view(&Default::default());
-        let params = buffer(d, 240, BufferUsages::UNIFORM);
+        let params = buffer(d, 256, BufferUsages::UNIFORM);
         let film = d
             .create_texture(&TextureDescriptor {
                 label: Some("film curve"),
@@ -328,7 +330,7 @@ impl Post {
                 if self.srgb { 1. } else { 0. },
                 take.shutter,
                 // Faint: the ring it draws over the snow is in the way of the line.
-                if c.night { 0. } else { c.flare * 0.3 },
+                c.flare * 0.3 * (1. - take.night),
                 take.smear[2],
                 take.sun.x,
                 take.sun.y,
@@ -354,14 +356,14 @@ impl Post {
                 c.sharpen,
                 c.grain,
                 take.glass * c.glass,
-                if c.night { c.meter * 0.17 } else { c.meter },
+                c.meter * (1. - 0.83 * take.night),
                 c.grey,
                 c.meter_range,
                 take.step.map_or(1., |dt| 1. - (-dt * c.meter_speed).exp()),
                 take.time,
                 take.optics,
                 size[1] as f32 / t.size[1] as f32,
-                if c.night { 0. } else { c.shade },
+                c.shade * (1. - take.night),
                 take.white.x,
                 take.white.y,
                 take.white.z,
@@ -370,6 +372,10 @@ impl Post {
                 take.focus.aperture,
                 f32::from(take.focus.peaking),
                 take.focus_phase,
+                take.focus.finish[0],
+                take.focus.finish[1],
+                take.focus.finish[2],
+                take.focus.finish[3],
             ]),
         );
         let controls = [c.saturation, c.contrast, c.shade];
@@ -564,6 +570,20 @@ mod tests {
     }
 
     fn picture(pixel: &str, size: [u32; 2], dof: [f32; 2]) -> Vec<u8> {
+        // Paint straight into HDR. Resolving samples first can swallow
+        // the non-finite values used to exercise the meter.
+        let paint = format!(
+            "@fragment fn paint(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+                let at = vec2u(p.xy);
+                let nan = bitcast<f32>(0x7fc00000u + at.x * 0u);
+                let c = {pixel};
+                return vec4f(c, 1.);
+            }}"
+        );
+        graded(&paint, size, dof, false)
+    }
+
+    fn graded(paint: &str, size: [u32; 2], dof: [f32; 2], msaa: bool) -> Vec<u8> {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let d = &gpu.device;
         let mut post = Post::new(d, TextureFormat::Rgba8Unorm);
@@ -572,26 +592,42 @@ mod tests {
             "@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{
                 return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1., 0., 1.);
             }}
-            @fragment fn paint(@builtin(position) p: vec4f) -> @location(0) vec4f {{
-                let at = vec2u(p.xy);
-                let nan = bitcast<f32>(0x7fc00000u + at.x * 0u);
-                let c = {pixel};
-                return vec4f(c, 1.);
-            }}"
+            {paint}"
         );
         let paint = Some(("paint", HDR.into()));
-        let pipe = pipeline(d, &shader(d, &source), None, "corner", paint, &[], None, 1);
+        let pipe = pipeline(
+            d,
+            &shader(d, &source),
+            None,
+            "corner",
+            paint,
+            &[],
+            msaa.then_some((CompareFunction::Always, true)),
+            if msaa { 4 } else { 1 },
+        );
         let mut enc = d.create_command_encoder(&Default::default());
-        for (view, clear) in [(&t.hdr, Color::BLACK), (&t.effects, Color::RED)] {
+        {
+            let clear = LoadOp::Clear(Color::BLACK);
+            let (color, depth) = if msaa {
+                (
+                    attachment(&t.msaa, Some(&t.hdr), clear),
+                    depth_view(&t.depth, LoadOp::Clear(0.)),
+                )
+            } else {
+                (attachment(&t.hdr, None, clear), None)
+            };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[attachment(view, None, LoadOp::Clear(clear))],
+                color_attachments: &[color],
+                depth_stencil_attachment: depth,
                 ..Default::default()
             });
-            if clear == Color::BLACK {
-                pass.set_pipeline(&pipe);
-                pass.draw(0..3, 0..1);
-            }
+            pass.set_pipeline(&pipe);
+            pass.draw(0..3, 0..1);
         }
+        drop(enc.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::RED))],
+            ..Default::default()
+        }));
         let extent = Extent3d {
             width: SIZE[0],
             height: SIZE[1],
@@ -612,6 +648,7 @@ mod tests {
             ..Settings::default()
         };
         let take = Take {
+            night: 0.,
             previous: glam::Mat4::IDENTITY,
             sun: glam::Vec4::NEG_ONE,
             dof,
@@ -653,6 +690,34 @@ mod tests {
     #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn replay_defocus_keeps_its_width_after_enlargement() {
+        // A thin, sharp ski against distant snow. The top edge pixel
+        // includes background at depth sample zero, the bottom at sample three.
+        let ski = "
+        struct Paint { @location(0) rgba: vec4f, @builtin(frag_depth) z: f32 }
+        @fragment fn paint(@builtin(position) p: vec4f, @builtin(sample_index) s: u32) -> Paint {
+            let at = vec2u(p.xy);
+            let edge = at.x == 127u && s != select(0u, 3u, at.y >= 80u);
+            let on_ski = edge || (at.x >= 124u && at.x < 127u);
+            if on_ski { return Paint(vec4f(.02, .02, .02, 0.), .006); }
+            return Paint(vec4f(.6, .6, .6, 1.), .0006);
+        }";
+        let clear = graded(ski, SIZE, [0., 0.], true);
+        let focused = graded(ski, SIZE, [10., 6.], true);
+        for y in [40, 120] {
+            let red = |x: usize| (y * SIZE[0] as usize + x) * 4;
+            assert!(clear[red(127)] > clear[red(126)] + 10);
+            assert!(clear[red(128)] > clear[red(127)] + 10);
+            for x in 118..134 {
+                let at = red(x);
+                assert!(
+                    clear[at].abs_diff(focused[at]) <= 3,
+                    "focus at ({x}, {y}) changed {} to {}",
+                    clear[at],
+                    focused[at]
+                );
+            }
+        }
+
         // A vertical edge at infinity with the lens focused nearby.
         let width = |size: [u32; 2]| {
             let edge = format!("select(vec3f(.02), vec3f(.6), at.x >= {}u)", size[0] / 2);

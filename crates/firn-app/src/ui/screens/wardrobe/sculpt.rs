@@ -1,7 +1,7 @@
 //! Inherited appearance is separate from an explicit
 //! neutral value, a minimum amount of detail, or any of the seven iris colours.
 use super::*;
-use crate::{character::look::Sculpt, game::wardrobe::Feature};
+use crate::game::wardrobe::Feature;
 
 const IRIS: [(&str, [u8; 3]); 7] = [
     ("Dark brown", [90, 56, 39]),
@@ -22,6 +22,8 @@ fn limits(feature: Feature) -> (&'static str, &'static str) {
         Spacing => ("Close", "Wide"),
         Opening => ("Narrow", "Open"),
         Brows | Bridge => ("Low", "High"),
+        NoseLength => ("Short", "Long"),
+        NoseTip => ("Down", "Up"),
         Lips => ("Thin", "Full"),
         Lines | Freckles => ("None", "Full"),
         Balance => ("Masculine", "Feminine"),
@@ -30,7 +32,7 @@ fn limits(feature: Feature) -> (&'static str, &'static str) {
 }
 
 fn value_text(feature: Feature, look: &Look) -> String {
-    let step = usize::from(look.sculpt.level(feature as usize));
+    let step = feature.value(look);
     if step == 0 {
         return if feature == Feature::Balance {
             "From build"
@@ -43,7 +45,7 @@ fn value_text(feature: Feature, look: &Look) -> String {
         return IRIS[step - 1].0.into();
     }
     if feature.bipolar() {
-        let offset = step as i32 - i32::from(Sculpt::CENTRE);
+        let offset = step as i32 - feature.centre() as i32;
         return match offset.cmp(&0) {
             std::cmp::Ordering::Equal => "Neutral".into(),
             std::cmp::Ordering::Less => format!("−{}", -offset),

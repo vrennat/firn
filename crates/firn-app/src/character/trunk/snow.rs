@@ -106,7 +106,15 @@ impl Snow {
             let n = chest.conjugate() * self.up;
             room += 0.08 * smoothstep(0.3, 0.85, n.z) * (1. - smoothstep(0.08, 0.60, n.y));
         }
-        hip.p += self.up * (self.firm * (room - self.height(hip.p)).clamp(0., 0.09));
+        // Round the ends of the travel so lifting the hip off the surface
+        // doesn't cut off its motion down the slope in one frame.
+        let depth = room - self.height(hip.p);
+        let round = |d: f64| {
+            const BLEND: f64 = 0.012;
+            (BLEND - d.abs()).max(0.).powi(2) / (4. * BLEND)
+        };
+        let lift = depth.clamp(0., 0.09) + round(depth) - round(depth - 0.09);
+        hip.p += self.up * (self.firm * lift);
     }
 
     /// A loose boot follows the folded shin. Swing the whole bent leg

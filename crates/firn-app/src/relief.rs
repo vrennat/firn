@@ -83,7 +83,10 @@ fn carved(u: f32, v: f32) -> [f32; 2] {
     let ridge = 1. - (2.4 * waves(u, v, 34, 7, 41)).abs().min(1.);
     let patch = rough(u, v, [4, 3], 2, 0.5, 83);
     let h = island + 0.45 * raw + 0.22 * ridge * ridge * smooth(-0.2, 0.3, patch);
-    [h, patch]
+    // Long wisps on the polished sheet. Their edges fade with the
+    // same mip levels and shutter footprint as the ridges.
+    let wisps = rough(u, v, [31, 3], 3, 0.48, 84);
+    [h, 0.4 * patch + 0.83 * wisps]
 }
 
 /// What the sun leaves in spring: round hollows that meet in rims.
@@ -118,25 +121,44 @@ fn grain(u: f32, v: f32) -> [f32; 2] {
 /// leave ledges, broken by joints that do not line up, and cut by gullies.
 fn crag(u: f32, v: f32) -> [f32; 2] {
     const BEDS: i32 = 13;
-    let wander = rough(u, v, [3, 3], 3, 0.5, 171);
-    let b = (v + 0.030 * wander) * BEDS as f32;
+    // Joints run across several beds, dying away where the two sides
+    // have fractured to about the same depth.
+    let wear = rough(u, v, [5, 5], 3, 0.48, 171);
+    let x = 7. * u
+        + 0.47 * waves(u, v, 3, 2, 191)
+        + 0.065 * wear
+        + 0.32 * (v * std::f32::consts::TAU).sin();
+    let col = x.floor() as i32;
+    let across = x - x.floor();
+    // Beds dip locally and slip along the same joints that break up the face.
+    // Ease the offset through the crack so an exposed lip never tears the tile.
+    let shift = |j: i32| corner(j.rem_euclid(7), 0, 190);
+    let step = smooth(0.86, 1., across);
+    let fault = shift(col) + step * (shift(col + 1) - shift(col));
+    let b = (v + 0.033 * wear) * BEDS as f32 + 1.3 * waves(u, v, 3, 2, 194) + 1.65 * fault;
     let (bed, f) = (b.floor() as i32, b - b.floor());
-    // How far a bed sticks out here, block by block.
-    let out = |bed: i32| {
-        let i = bed.rem_euclid(BEDS);
-        let blocks = 5 + (bits(i, 7, 181) % 6) as i32;
-        let x = (u + 0.02 * wander) * blocks as f32 + corner(i, 3, 182);
-        let (j, g) = (x.floor() as i32, x - x.floor());
-        let block = |j: i32| corner(j.rem_euclid(blocks), i, 183);
-        let face = block(j) + (block(j + 1) - block(j)) * smooth(0.86, 1., g);
-        [0.55 * corner(i, 11, 184) + 0.45 * face, corner(i, 5, 185)]
+    let slab = |row: i32| {
+        let i = row.rem_euclid(BEDS);
+        let face = |j: i32| corner(j.rem_euclid(7), i, 183);
+        let block = face(col) + (face(col + 1) - face(col)) * step;
+        0.12 * corner(i, 11, 184) + 0.88 * block
     };
-    let (this, next) = (out(bed), out(bed + 1));
-    let t = smooth(0.74, 1., f);
-    let gully = waves(u + 0.03 * wander, v, 7, 3, 191).abs().min(0.4);
-    let h =
-        this[0] + (next[0] - this[0]) * t + 0.5 * gully + 0.42 * rough(u, v, [9, 11], 5, 0.55, 195);
-    [h, this[1] + (next[1] - this[1]) * t + 0.35 * wander]
+    let (a, b) = (slab(bed), slab(bed + 1));
+    let seam = 1. - smooth(0., 0.062, (across - 0.935).abs());
+    let split = 1. - smooth(0., 0.085, (f - 0.89).abs());
+    let broken = smooth(-0.16, 0.32, waves(u, v, 6, 4, 196));
+    // Only the sections where the step is sharp enough catch a snow lip.
+    let shelf = smooth(0.31 + 0.42 * broken, 0.97, f);
+    let block = (a + (b - a) * shelf - 0.5) * (0.40 + 0.60 * broken);
+    let cavity = seam * (0.06 + 0.34 * broken) + 0.13 * split * (1. - broken);
+    let grit = rough(u, v, [10, 29], 3, 0.48, 195);
+    let h = block - cavity + 0.25 * grit;
+    // The narrow underside stays dark where a bed steps out over the one below.
+    let under = (b - a).max(0.) * (1. - smooth(0., 0.12, (f - 0.78).abs()));
+    [
+        h,
+        block + 0.34 * grit - 1.1 * cavity - 0.63 * broken * under,
+    ]
 }
 
 /// Heights of a sheet to rises per side, height and patches. Rises have a mean
@@ -179,6 +201,72 @@ fn halved(from: &[[f32; 4]], side: usize) -> Vec<[f32; 4]> {
             })
         })
         .collect()
+}
+
+// The random layer is read at level zero only. In its unused next level
+// store pebble normals, brightness and the lines focused by the waves.
+// The two nearest distances and light falloff are adapted from dxu,
+// wobble-fx pond.mjs (MIT, see packaging/licenses/wobble-fx.txt).
+fn gravel() -> Vec<[u8; 4]> {
+    const SIDE: usize = N / 2;
+    const COUNT: i32 = 14;
+    let mut centres = Vec::with_capacity((COUNT * COUNT) as usize);
+    for j in 0..COUNT {
+        for i in 0..COUNT {
+            let seed = |k| corner(i, j, k);
+            centres.push((
+                0.12 + 0.76 * seed(233),
+                0.12 + 0.76 * seed(234),
+                0.056 + 0.603 * seed(235).powi(2),
+                seed(236),
+            ));
+        }
+    }
+    let stone = |pixel: usize| {
+        let axis = |i: usize| (i as f32 + 0.5) * COUNT as f32 / SIDE as f32;
+        let (x, y) = (axis(pixel % SIDE), axis(pixel / SIDE));
+        let (mut a, mut b) = (8_f32, 8_f32);
+        let mut nearest = (0., 0., 0., 0.);
+        for j in y as i32 - 1..=y as i32 + 1 {
+            for i in x as i32 - 1..=x as i32 + 1 {
+                let k = j.rem_euclid(COUNT) * COUNT + i.rem_euclid(COUNT);
+                let (u, v, radius, shade) = centres[k as usize];
+                let (dx, dy) = (x - (i as f32 + u), y - (j as f32 + v));
+                let d = dx * dx + dy * dy;
+                b = b.min(a.max(d));
+                if d < a {
+                    a = d;
+                    nearest = (dx, dy, radius, shade);
+                }
+            }
+        }
+        let (dx, dy, radius, shade) = nearest;
+        let gap = b.sqrt() - a.sqrt();
+        let u = x / COUNT as f32;
+        let v = y / COUNT as f32;
+        let sand = waves(u, v, 3, 4, 149);
+        let rubble = waves(u, v, 11, 8, 150);
+        let grit = corner((pixel % SIDE) as i32, (pixel / SIDE) as i32, 151);
+        // Fine gravel in patches, with a few shoulders rising out of the sand.
+        let cover = smooth(-0.34, 0.29, rubble - sand);
+        let grain = (grit - 0.5) * (0.044 + 0.12 * cover);
+        let bed = 0.26 + 0.045 * sand + 0.035 * rubble + grain;
+        let rim = (0.74 * gap).min(radius - a.sqrt()) - 0.10 * sand + 0.028 * rubble;
+        let edge = smooth(-0.04, 0.05, rim) * smooth(-0.21, 0.10, cover - sand);
+        let shoulder = smooth(0., 0.16, rim);
+        let grey = 0.16 + 0.125 * shade + 0.14 * shade.powi(12);
+        let value = grey * (0.75 + 0.29 * shoulder) + 0.12 * grain;
+        let focused = (-24. * gap).exp() + 0.36 * (-6. * gap).exp();
+        let normal = edge * (1. - 0.77 * shoulder);
+        [
+            0.5 + dx * normal,
+            0.5 + dy * normal,
+            bed + edge * (value - bed),
+            focused / 1.36,
+        ]
+        .map(|v| (v * 255.).round() as u8)
+    };
+    (0..SIDE * SIDE).map(stone).collect()
 }
 
 pub fn bake(g: &Gpu) -> (TextureView, Sampler) {
@@ -227,6 +315,7 @@ pub fn bake(g: &Gpu) -> (TextureView, Sampler) {
     let mut rng = firn_sim::math::Pcg32::new(813, 291);
     let random: Vec<_> = (0..N * N).map(|_| rng.next_u32().to_le_bytes()).collect();
     write(0, 0, &random);
+    write(0, 1, &gravel());
     for (layer, shape) in (1..).zip(SHEETS) {
         let mut level = sheet(shape);
         for mip in 0..=N.ilog2() {
@@ -254,6 +343,34 @@ pub fn bake(g: &Gpu) -> (TextureView, Sampler) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rock_beds_break_across_the_face() {
+        // A bed can persist through several joints, but its height and colour
+        // should vary across the cliff. A single tone shared across a whole row
+        // draws a stripe at every scale of the rock texture.
+        let mut sum = 0.;
+        let mut mean_square = 0.;
+        let mut rows = 0.;
+        const SIDE: usize = 128;
+        let n = SIDE as f32;
+        for y in 0..SIDE {
+            let mut row = 0.;
+            for x in 0..SIDE {
+                let tone = crag(x as f32 / n, y as f32 / n)[1];
+                row += tone;
+                mean_square += tone * tone;
+            }
+            sum += row;
+            rows += (row / n).powi(2);
+        }
+        let offset = (sum / (n * n)).powi(2);
+        let shared = (rows / n - offset) / (mean_square / (n * n) - offset);
+        assert!(
+            shared < 0.15,
+            "fraction of tone variance in horizontal bands: {shared:.3}"
+        );
+    }
 
     #[test]
     fn sheets_repeat_without_a_seam_and_lean_no_way() {

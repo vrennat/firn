@@ -48,7 +48,7 @@ use tokio_rustls::{
     rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
 };
 
-/// The largest application packet, as on the WebSocket transports.
+/// The largest application packet.
 const LIMIT: usize = 512;
 /// Compression flag, then a big-endian message length.
 const ENVELOPE: usize = 5;

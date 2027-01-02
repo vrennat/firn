@@ -56,7 +56,7 @@ impl PromptGlyph {
         use Directions::*;
         if device == InputDevice::KeyboardMouse {
             return match self {
-                Self::Confirm => One(Key("Enter")),
+                Self::Confirm | Self::MapMark => One(Key("Enter")),
                 Self::Back | Self::Pause => One(Key("Esc")),
                 Self::ActionX => One(Key("X")),
                 Self::HoldRestart | Self::TapRestart => One(Key("R")),
@@ -78,31 +78,23 @@ impl PromptGlyph {
                 Self::Zoom => Pair(Key("Space"), Key("Shift")),
                 Self::Camera | Self::ReplayView => One(Key("C")),
                 Self::ReplayStep => Pair(Key(","), Key(".")),
-                Self::PhotoGrid | Self::MapStart => One(Key("G")),
+                Self::PhotoGrid | Self::MapStart | Self::ActionG => One(Key("G")),
                 Self::PhotoFine => One(Key("Z")),
                 Self::PhotoReset => One(Key("R")),
                 Self::PhotoTools => One(Key("H")),
+                Self::PhotoLens => One(Key("L")),
                 Self::PhotoFov => Pair(Key("["), Key("]")),
                 Self::SlowMo => One(Key("T")),
                 Self::FreeOrbit => One(Key("O")),
                 #[cfg(not(target_arch = "wasm32"))]
                 Self::Feedback => One(Key("F")),
-                Self::Go | Self::Tuck => One(Key("W")),
+                Self::Go => One(Key("W")),
                 Self::Slow => Pair(Key("S"), Key("Shift")),
                 Self::Switch | Self::PhotoMode => One(Key("V")),
                 Self::Turn | Self::Spin => Pair(Key("A"), Key("D")),
                 Self::Flip => Pair(Key("S"), Key("W")),
                 Self::Pop => One(Key("Space")),
-                Self::Shift
-                | Self::BothTurn
-                | Self::BothPop
-                | Self::BothStand
-                | Self::LeftPivot
-                | Self::LeftGrab
-                | Self::RightSpin
-                | Self::RightFlip
-                | Self::SkiLead
-                | Self::Pressure => One(Unbound),
+                Self::Shift | Self::HardStop => One(Unbound),
                 Self::MountainMap => One(Key("M")),
                 Self::MapRuns => One(Arrows(Vertical)),
                 Self::MapSkier => One(Key("N")),
@@ -117,7 +109,7 @@ impl PromptGlyph {
             PadStyle::PlayStation => ["L1", "R1", "L2", "R2"],
         };
         match self {
-            Self::Confirm => One(Face(FaceButton::South)),
+            Self::Confirm | Self::MapStart => One(Face(FaceButton::South)),
             Self::Back => One(Face(FaceButton::East)),
             Self::ActionX
             | Self::HoldRestart
@@ -130,25 +122,19 @@ impl PromptGlyph {
                 PadStyle::Xbox => "LS",
                 PadStyle::PlayStation => "L3",
             })),
-            Self::MapStart | Self::LookBehind => One(StickClick(match pad {
+            Self::MapMark | Self::ActionG | Self::LookBehind => One(StickClick(match pad {
                 PadStyle::Xbox => "RS",
                 PadStyle::PlayStation => "R3",
             })),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Feedback => One(View),
+            Self::PhotoLens => Chord(Shoulder(lb), Shoulder(rb)),
             Self::Tabs => Pair(Shoulder(lb), Shoulder(rb)),
             Self::PrevShot => One(Shoulder(lb)),
-            Self::NextShot | Self::Camera => One(Shoulder(rb)),
+            Self::NextShot | Self::Camera | Self::HardStop => One(Shoulder(rb)),
             Self::PrevOutfit | Self::Slow => One(Trigger(lt)),
             Self::NextOutfit | Self::Go => One(Trigger(rt)),
-            Self::Zoom | Self::Pressure => Pair(Trigger(lt), Trigger(rt)),
-            Self::BothTurn => Chord(Stick("L", Across), Stick("R", Across)),
-            Self::BothPop => Chord(Stick("L", Flick), Stick("R", Flick)),
-            Self::BothStand => Chord(Stick("L", Up), Stick("R", Up)),
-            Self::Tuck => One(Stick("R", Down)),
-            Self::LeftGrab => One(Stick("L", All)),
-            Self::RightFlip => One(Stick("R", Vertical)),
-            Self::SkiLead => Chord(Stick("L", Up), Stick("R", Down)),
+            Self::Zoom => Pair(Trigger(lt), Trigger(rt)),
             Self::MountainMap if pad == PadStyle::PlayStation => One(Touchpad),
             Self::MountainMap => One(Dpad(Left)),
             Self::MapRuns => One(Dpad(Vertical)),
@@ -160,12 +146,13 @@ impl PromptGlyph {
             Self::ReplayView | Self::SettingUp | Self::PhotoGrid => One(Dpad(Up)),
             Self::Switch | Self::SettingDown | Self::PhotoMode | Self::PhotoFine => One(Dpad(Down)),
             Self::Fullscreen | Self::Volume => One(Unbound),
-            Self::Orbit | Self::Grab => One(Stick("R", All)),
+            Self::Orbit => One(Stick("R", All)),
+            Self::Grab => Pair(Shoulder(lb), Shoulder(rb)),
             Self::Fly => One(Stick("L", All)),
-            Self::Scrub | Self::Turn | Self::Spin | Self::LeftPivot => One(Stick("L", Across)),
+            Self::Scrub | Self::Turn | Self::Spin => One(Stick("L", Across)),
             Self::Flip => One(Stick("L", Vertical)),
             Self::Pop => One(Stick("R", Flick)),
-            Self::Shift | Self::RightSpin => One(Stick("R", Across)),
+            Self::Shift => One(Stick("R", Across)),
             Self::Stand => One(Stick("R", Up)),
             Self::Look => Chord(Shoulder(lb), Stick("R", All)),
         }
@@ -647,41 +634,20 @@ mod tests {
         for (pad, l, r) in [(Xbox, "LT", "RT"), (PlayStation, "L2", "R2")] {
             let binding =
                 |glyph: PromptGlyph, layout| glyph.skiing(layout, Gamepad).binding(Gamepad, pad);
-            for layout in [Classic, TwoFeet] {
-                assert_eq!(binding(Slow, layout), One(Trigger(l)));
+            assert_eq!(binding(Slow, Classic), One(Trigger(l)));
+            assert_eq!(binding(Slow, Advanced), One(Trigger(l)));
+            assert_eq!(binding(HardStop, Advanced), NextShot.binding(Gamepad, pad));
+            assert_eq!(binding(Camera, Advanced), ReplayView.binding(Gamepad, pad));
+            let across = One(Stick("R", Directions::Across));
+            assert_eq!(binding(Shift, Advanced), across);
+            for layout in [Classic, Advanced] {
                 assert_eq!(binding(Go, layout), One(Trigger(r)));
             }
-            assert_eq!(binding(Turn, TriggerTurns), Pair(Trigger(l), Trigger(r)));
-            assert_eq!(binding(Go, TriggerTurns), Confirm.binding(Gamepad, pad));
-            assert_eq!(binding(Slow, TriggerTurns), NextShot.binding(Gamepad, pad));
-            for (glyph, side, direction) in [
-                (Shift, "L", Directions::Across),
-                (Tuck, "R", Directions::Down),
-                (Pop, "R", Directions::Flick),
-                (Stand, "R", Directions::Up),
-                (Spin, "R", Directions::Across),
-                (Flip, "R", Directions::Vertical),
-                (Grab, "L", Directions::All),
-            ] {
-                assert_eq!(binding(glyph, TriggerTurns), One(Stick(side, direction)));
+            for glyph in [Go, Turn, Pop, Stand, Grab, Spin, Flip, Look] {
+                assert_eq!(binding(glyph, Advanced), binding(glyph, Classic));
             }
-            assert_eq!(binding(Look, TriggerTurns), Look.binding(Gamepad, pad));
-            assert_eq!(
-                binding(Pressure, TriggerTurns),
-                Pair(Trigger(l), Trigger(r))
-            );
-            assert_eq!(binding(Pop, TwoFeet), BothPop.binding(Gamepad, pad));
-            assert_eq!(binding(Turn, TwoFeet), BothTurn.binding(Gamepad, pad));
-            assert_eq!(binding(Pressure, Carve), One(Trigger(l)));
-            assert_eq!(binding(Slow, Carve), NextShot.binding(Gamepad, pad));
-            assert_eq!(binding(Camera, Carve), ReplayView.binding(Gamepad, pad));
-            for glyph in [Go, Turn, Pop, Grab, Spin, Flip, Look] {
-                assert_eq!(binding(glyph, Carve), binding(glyph, Classic));
-            }
-            for layout in [TwoFeet, TriggerTurns, Carve] {
-                for glyph in [Slow, Go, Turn, Pop, Camera, Grab, Spin] {
-                    assert_eq!(glyph.skiing(layout, KeyboardMouse), glyph);
-                }
+            for glyph in [Slow, Go, Turn, Pop, Camera, Grab, Spin] {
+                assert_eq!(glyph.skiing(Advanced, KeyboardMouse), glyph);
             }
         }
     }
@@ -694,8 +660,15 @@ mod tests {
             assert_eq!(LookBehind.binding(KeyboardMouse, pad), One(Key("B")));
             assert_eq!(
                 LookBehind.binding(Gamepad, pad),
-                MapStart.binding(Gamepad, pad)
+                MapMark.binding(Gamepad, pad)
             );
+            assert_eq!(
+                MapStart.binding(Gamepad, pad),
+                Confirm.binding(Gamepad, pad)
+            );
+            assert_eq!(MapMark.binding(KeyboardMouse, pad), One(Key("Enter")));
+            assert_eq!(MapStart.binding(KeyboardMouse, pad), One(Key("G")));
+            assert_eq!(ActionG.binding(Gamepad, pad), MapMark.binding(Gamepad, pad));
             assert_eq!(Switch.binding(KeyboardMouse, pad), One(Key("V")));
             assert_eq!(Switch.binding(Gamepad, pad), One(Dpad(Directions::Down)));
             assert_eq!(ReplayView.binding(Gamepad, pad), One(Dpad(Directions::Up)));
@@ -759,20 +732,13 @@ mod tests {
                     Feedback,
                     Turn,
                     Switch,
-                    BothTurn,
-                    BothPop,
-                    BothStand,
-                    LeftPivot,
-                    LeftGrab,
-                    RightSpin,
-                    RightFlip,
-                    Tuck,
-                    SkiLead,
-                    Pressure,
+                    HardStop,
                     MountainMap,
                     MapRuns,
                     MapSkier,
                     MapStart,
+                    MapMark,
+                    ActionG,
                     MapTurn,
                     Gondola,
                     Spin,

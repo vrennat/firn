@@ -14,13 +14,18 @@ struct Slice {
     @location(8) weather: vec4f,
 }
 
+// How far a broad wipe fades out past its ends in the lines, m. A chattering ski
+// leaves the snow for about that long, and its patch should not fall into bars.
+const FADE = .6;
+
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
 @location(2) profile: vec4f, @location(3) relative: vec4f, @location(4) weather: vec4f) -> Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     // Along the way and across it, with room for the soft edges and the mask.
     let long = vec2f(-across.y, across.x);
     let texel = across.w / 3072.;
-    let room = select(vec2f(across.z + .33), vec2f(across.z + .22, max(.12, texel)), relative.z < 1.);
+    let fade = select(.12, FADE, texel > .02 && profile.z > 0.);
+    let room = select(vec2f(across.z + .33), vec2f(across.z + .22, max(fade, texel)), relative.z < 1.);
     let local = long * uv.y * (abs(dot(path.zw, long)) * .5 + room.y) + across.xy * uv.x * room.x;
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
     return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, floor(relative.z),
@@ -156,22 +161,29 @@ fn freshPrint(s: Slice) -> vec4f {
             // on top, only in proportion to the snow deposited here.
             let heap = min(1., -s.contact.x * 280.);
             let chips = lumps(s.pos.xy, 3.);
-            let clods = smoothstep(.26, .78, lumps(s.pos.xy, 10.) + .32*(chips-.5));
-            let rough = heap*w*clods;
+            let clods = smoothstep(.28, .78, lumps(s.pos.xy, 14.) + .32*(chips-.5));
+            let lobes = lumps(s.pos.xy+71., 36.);
+            let apron = heap*smoothstep(.04,.56,w+.42*(lobes-.5));
+            let rough = apron*(.22+.78*clods)*(.38+.62*lobes);
             // Shallow hollows between the heaps pick up skylight.
-            return vec4f(0., rough, .79+.12*heap*w*(1.-clods), w);
+            return vec4f(0., rough, .79+.055*apron*(1.-clods), sqrt(w));
         }
         // A scraped bed exposes dense snow in patches. The marks
         // overlap, so keep the gaps registered to the bed along with
         // the irregular crumbs shed on either side of the flow.
         let grain = lumps(s.pos.xy, 4.);
         let pocket = smoothstep(.26,.79,lumps(s.pos.xy,14.) + .44*(grain-.5));
-        let wash = w*w*(.27+.73*pocket);
+        // The deepest footprints leave a small step at the fracture.
+        // Break up its rim in the same coordinates as the exposed bed.
+        let fracture = smoothstep(.034,.063,s.contact.x);
+        let step = smoothstep(.31,.52,w+.14*(pocket-.5));
+        let wash = mix(w*w,step,fracture)*(.48+.32*pocket);
         let side = abs(dot(s.local,s.across.xy))/width;
         let lip = smoothstep(.19,.68,side)*(1.-smoothstep(.60,1.,r));
-        let loose = lip*(.07+.68*grain)*pocket*smoothstep(.003,.022,s.contact.x);
-        return vec4f(sqrt(min(.006,s.contact.x)/.38)*wash, loose,
-            .79+.12*wash, max(wash,lip*pocket));
+        let crumbs = fracture*4.*step*(1.-step)*grain;
+        let loose = lip*(.05+.35*grain)*pocket*smoothstep(.003,.022,s.contact.x);
+        return vec4f(sqrt(min(.006,s.contact.x)/.38)*wash, max(loose,crumbs),
+            .79+.079*wash, max(max(wash,crumbs),lip*pocket));
     }
     if s.kind > 1.5 {
         return smear(s);
@@ -327,5 +339,15 @@ fn freshPrint(s: Slice) -> vec4f {
     }
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
-    return vec4f(strength * cover * end * remaining(s), 0., 0., 0.);
+    // A wide patch of a skid or a slide wears out towards its sides and in spots, as
+    // the full profile does. Filled evenly it would look like a strip of paper. The
+    // spots keep their place in the world, so they are the same on every map.
+    let slid = select(skid * smoothstep(.1, .25, width), smoothstep(.04, .12, width), s.kind > 1.5);
+    let broad = select(slid * (1. - soft), 0., s.kind > 2.5 || (s.kind > .5 && s.kind < 1.5));
+    let spot = lumps(s.weather.xy, .34) * .65 + lumps(s.weather.xy + 77., .13) * .35;
+    let spots = mix(spot, .5, smoothstep(.1, .4, texel));
+    let side_fade = smoothstep(0., min(.45, width * .8), half - abs(x - middle) + (spots - .5) * .35 * width);
+    let worn = mix(1., side_fade * (.75 + .5 * spots), broad);
+    let past = mix(end, 1. - smoothstep(0., FADE, y), select(0., broad, s.kind < .5));
+    return vec4f(strength * cover * past * worn * remaining(s), 0., 0., 0.);
 }

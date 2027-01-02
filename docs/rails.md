@@ -1,6 +1,6 @@
 # Rails, boxes and logs
 
-A rail is a few numbers in a place's file. From them come the line the skis slide
+A rail is a few numbers in the mountain's file. From them come the line the skis slide
 on, the heap of snow in front of it, its dye and what is drawn. Nothing is scored.
 
 - Physics and play: `crates/firn-sim/src/grind/`
@@ -12,18 +12,30 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Do this | What happens |
 | --- | --- |
 | Ski up the heap toward the rail | In the last moments the skier is eased sideways over it. Up to about 40 cm or 10° off is made up for |
-| Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
-| Tap left stick or A / D | One stance on to that side: a quarter turn on a wide top, half a turn on a thin one. Every further tap adds one, a tap the other way takes one back |
-| Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
-| Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail. It is timed so that the skis come down about across a thin one |
-| Steer onto the feature without a pop | Skis stay straight on boxes and tables. On a thin rail they turn across it in the direction you steer. To keep rotating, hold past 60% for 0.45 s on the feature |
-| First press within 0.15 s after contact | Skis turn across. The same 0.45 s hold starts a spin |
+| Nothing | Slide straight. On a thin bar one ski can carry the skier |
+| Left stick sideways or A / D | Turn the skis. A stronger push turns faster. The load on the skis slows the start and stop |
+| Let go | The skis finish slowing down and keep their angle |
+| Hold hard to one side | Slide off that side while turning. A box gives you longer to turn |
+| Left stick forward or back | Press the tips or tails. Across a thin rail, ease off as the skier leans to recover balance |
+| Hold from the lip with a pop | The spin starts in the air and continues on the rail |
+| Steer onto the feature without a pop | The first 0.3 s of contact line up the skis. After that a held stick turns them |
 | Release Space or flick the right stick from down to up | Pop straight up, and back onto the rail if there is any left below. Load longer for a higher pop. The window runs from contact to 0.08 s after the end |
 | The same with the left stick or A / D held to a side | Pop off to that side, and a spin goes on. Near the end the jump goes straight on and only the spin goes along |
 | Slow down (S, Shift, left trigger) | Slow down |
 
-A pop is the only way off before the end. (Playtest, 2026-12-26, of stepping off with the
-right stick: "feels kinda janky".) The left stick picks the side of it over a short while
+A loaded ski resists sideways speed and drifts inward at up to 0.64 m/s on a
+narrow rail and 0.13 m/s on a wide deck. The hold starts to ease after 0.25 s
+at full stick on a narrow top or 0.56 s on a wide one. It fades over 0.18 s.
+A gentler push takes longer. Up to three quarters of the stick only turns.
+
+Each ankle responds to where the rail bears on that ski. A long press
+uses up the hip movement that can bring the skier back over the rail.
+A wide box leaves more room to shift pressure under the boots. Small
+variations in effort come from the run seed and the tick of first contact.
+The drawn skier follows the loads and joint moments.
+
+A crouch keeps the skis on the rail while winding up a pop.
+The left stick picks the side of the pop over a short while
 after the flick, because two thumbs never move at once (`pick`): it counts if it is over
 for 0.05 s and came over at the latest 0.12 s after the flick. Let go before the flick, or
 up to 0.05 s after it, and the pop goes straight up. A pop near the end goes straight on
@@ -37,17 +49,9 @@ onto it, also from soft snow with the boots up to 0.3 m below it (`BELOW`): the 
 them over its end. A skier who has nearly stopped on a rail steps down by themselves, to
 the side of the stick and to the left without it, and lands looking along the rail.
 
-A stick that is still held at the end of the rail takes the turn on into the air. Over
-the last turn before the snow behind the rail it goes up to a third slower or a quarter
-quicker (`rounds`), so that the skis come down about in line, equally far round to the
-left and to the right. Let go on the way, it runs out into line for the snow, onward if
-there is time for that. A new push of the stick turns on from there if the snow is still
-0.45 s away, as after any jump (`needs`). Let go shortly before the end, a turn runs out
-into line too, but only as the skis come down on the snow (`trails`): in line on a thin
-rail they would slip off it. A finished stance lines up before the end with the nearer
-of forward and backward, from straight across with the way it last stood. A stick that
-comes over only in the last 0.16 s (`unwind`) turns nothing: it may already steer for
-the snow. After a 180 or a 540 the skier rides away in switch.
+A stick held over the end carries the turn into the air. After a release the skis
+keep their angle until the last 0.12 s on the rail, or until the end
+if the skier popped onto it. They then line up for snow, forward or switch.
 
 A spin off a rail is called after what was turned in the air, not on the rail: every half
 turn of which they did about two thirds or more. A 270 out is a 180 by that.
@@ -62,32 +66,25 @@ Help only ever acts across the way the skier goes, so a rail never adds speed:
 off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
 `grind/tuning.rs`, what the left stick means is in `grind/turning.rs`.
 
-Start on Sidecar in Sidetrack for five boxes in a row. Third Rail links
-six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
-The tests in `crates/firn-world/tests/all/sidetrack.rs` check the last
-line’s two airs and the bank at the end of lane three.
+Freight Yard has lines of them, and Juniper Park has low boxes to warm up on.
 
 ## Writing one
 
-In a park, rails stand in a `Garden` part, `at` metres down it and `side` metres to
-the skier's left:
+They go in the list `rails:` as `(at: (x, z), turn: 0, rail: (..))`, `turn` in degrees
+with 0 south and 90 east:
 
 ```ron
-Garden((name: "Rail Garden", pitch: 5.6, length: 262, rails: [
-    (at: 18, side: 0, rail: (name: "Flat rail", style: Square, width: 0.1, height: 0.4, legs: [(long: 9)])),
-]))
+(at: (2896, 4050), turn: 0, rail: (name: "Flat rail", style: Square, width: 0.1, height: 0.4, legs: [(long: 9)])),
 ```
 
-On any other place they go in the list `rails:` as `(at: (x, z), turn: 0, rail: (..))`,
-`turn` in degrees with 0 south and 90 east.
 Trees, rocks and strewn things keep 5 m away from the line of a rail, from 12 m before it
 to 22 m behind it (`need` in `rails/mod.rs`), so there is room for a pop to either side.
-What a place's file puts down by hand does not.
+What the mountain's file puts down by hand does not.
 
 | Field | Meaning |
 | --- | --- |
 | `style` | `Tube`, `Square`, `Box`, `Wall`, `Log` or `Table`. It sets the look, the sound and the friction |
-| `width`, `height` | Across the top, and of its start over the snow, m. Under 0.3 m, and on tubes and logs, skis go across |
+| `width`, `height` | Across the top, and of its start over the snow, m. Under 0.3 m, and on tubes and logs, the feet come closer together |
 | `legs` | Pieces in order. `long` in metres, `up` degrees flatter than the snow (negative is steeper), `to` the same at the end for an arc, `turn` degrees to the left |
 | `round` | Metres over which a corner is bent, 0.9 |
 | `lip` | The heap: `run` 6.5 m long, `gap` 0.5 m before the rail, `kick` 5° up, `half` 1.3 m wide each side, `over` 0.05 m above the rail. Skis sink into soft snow: there it takes 0.15 to 0.3, or they run into the end of the rail |
@@ -102,14 +99,13 @@ to land on.
 cargo run --release -p firn-world --example rails
 TURNS=1 cargo run --release -p firn-world --example rails
 cargo test --locked -p firn-world --test all rails::
-cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
+cargo run --release -p firn-app -- --capture rail-7-3 --out DIR
 ```
 
 The first sends 51 robots at every rail with different speeds, offsets, angles and
 keys. The second tries every way to turn, to pop and to steer onto a rail on every rail,
 forward and in switch and to both sides, with thumbs up to 0.1 s apart, one line each.
-Both ride the park, `PLACE=firn,paperwood` rides other places and `PLACE=all` every one
-that has rails. Outside the parks many rails have no jump before them: ride those too.
+Some rails have no jump before them: ride those too.
 The third is a third of the first as a test. The picture shows one try from the player's
 camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop to the side, 4 hold, 5 pop a spin
 off to the side, 6 two taps, 7 spin in, 8 hold for 0.6 s, 9 pop a spin out over the end).

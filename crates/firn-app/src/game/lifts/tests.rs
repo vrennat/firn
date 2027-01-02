@@ -3,10 +3,9 @@ use super::*;
 // Both lower gates are on the Lodge apron. The nearer one (Spur)
 // leaves the skier 58 m from the next rope on a hill with 42 m reach.
 const HILL: &str = r#"(
-    name: "Three lifts", about: "One slope", kind: Mountain, size: 640,
+    name: "Three lifts", about: "One slope", size: 640,
     heights: (1000, 1160), seed: 1, trees: (full: 100, none: 200),
-    ground: Slope([(0, 1160), (640, 1000)]),
-    relief: Some((detail: 0, ridge: 0, rock: 0)),
+    relief: (detail: 0, rock: 0),
     stations: [
         (name: "Saddle", at: (320, 220), departures: [3]),
         (name: "Base", at: (320, 580), departures: [0, 1]),
@@ -19,15 +18,18 @@ const HILL: &str = r#"(
         (name: "Upper", note: "", at: (320, 40), line: [(320, 580)]),
     ],
     scenery: (lifts: [
-        (kind: Gondola, from: (300, 580), to: (260, 400), towers: 3, height: 15),
-        (kind: Gondola, from: (340, 400), to: (340, 220), towers: 3, height: 15),
-        (kind: Gondola, from: (300, 220), to: (300, 40), towers: 3, height: 15),
+        (from: (300, 580), to: (260, 400), towers: 3, height: 15),
+        (from: (340, 400), to: (340, 220), towers: 3, height: 15),
+        (from: (300, 220), to: (300, 40), towers: 3, height: 15),
     ]),
 )"#;
 
 fn hill(edit: impl FnOnce(&mut Mountain)) -> GameSession {
     // Use an existing map's run slots for the synthetic mountain.
-    let mut mountain = Mountain::parse(firn_world::HOME, HILL, &[]).unwrap();
+    // Falls evenly to the south, a height every 8 m.
+    let slope = (0..81 * 81_u32).map(|k| ((80 - k / 81) * 65_535 / 80) as u16);
+    let heights: Vec<u8> = slope.flat_map(u16::to_le_bytes).collect();
+    let mut mountain = Mountain::parse(firn_world::HOME, HILL, &heights).unwrap();
     edit(&mut mountain);
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
     game.install_world(World::build(&Arc::new(mountain)).unwrap());
@@ -51,7 +53,7 @@ fn two_changes_stop_at_each_gate_and_keep_the_final_run_across_laps() {
     let mut game = hill(|_| {});
     let ground = game.ride.ground();
     for reduced in [false, true] {
-        game.settings.reduced_motion = reduced;
+        game.settings.ui.reduced_motion = reduced;
         at_base(&mut game);
         if !reduced {
             game.select_map_run(3);
@@ -77,7 +79,7 @@ fn two_changes_stop_at_each_gate_and_keep_the_final_run_across_laps() {
             }
             assert!(game.map.ascent.is_none());
             assert_eq!(game.ride.ground(), ground);
-            assert_eq!(game.settings.drop_index, drop);
+            assert_eq!(game.settings.run.drop_index, drop);
             assert_eq!(
                 game.ride.spawn(),
                 drop_spawn(game.ride.hill.world().unwrap(), drop).unwrap()

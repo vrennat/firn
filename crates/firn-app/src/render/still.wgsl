@@ -1,6 +1,6 @@
-@group(3) @binding(0) var<storage,read> ringIds:array<u32>;
-@group(3) @binding(1) var<storage,read> peaks:array<f32>;
-@group(3) @binding(2) var<storage,read> peakIds:array<u32>;
+@group(2) @binding(0) var<storage,read> ringIds:array<u32>;
+@group(2) @binding(1) var<storage,read> peaks:array<f32>;
+@group(2) @binding(2) var<storage,read> peakIds:array<u32>;
 
 struct Face {
     @invariant @builtin(position) pos:vec4f,
@@ -54,7 +54,9 @@ fn weights(pixel:vec2f,a:vec3f,b:vec3f,c:vec3f)->vec3f{
     return surfaceColor(Tile(f.pos,
         a.p*k.x+b.p*k.y+c.p*k.z,a.normal*k.x+b.normal*k.y+c.normal*k.z,
         a.a*k.x+b.a*k.y+c.a*k.z,a.b*k.x+b.b*k.y+c.b*k.z,
-        a.ground*k.x+b.ground*k.y+c.ground*k.z));
+        a.ground*k.x+b.ground*k.y+c.ground*k.z,
+        a.combing*k.x+b.combing*k.y+c.combing*k.z,
+        saturate(dot(k,vec3f(a.blockedSky,b.blockedSky,c.blockedSky)))));
 }
 @fragment fn stillPeaks(f:Face)->@location(0) vec4f{
     let a=peak(f.ids.x);

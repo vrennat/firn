@@ -75,29 +75,7 @@ pub struct FlightTuning {
 
 impl Default for FlightTuning {
     fn default() -> Self {
-        Self {
-            clear: 0.15,
-            upright: [0.1, 0.9],
-            square: [0.7, 0.25],
-            tip: 1.8,
-            bend: 0.25,
-            reach: 0.86,
-            style: [0.06, 0.22],
-            swing: [6.0, 1.4],
-            soft: 5.5,
-            spare: [0.0, 4.0],
-            steep: [0.1, 0.4],
-            worst: [8.0, 9.5],
-            sink: [20.0e3, 90.0],
-            legs: 1.5,
-            soft_legs: 0.8,
-            cushion: [9.0, 2.0],
-            valley: 12.0,
-            held: [0.2, 0.4],
-            again: [0.3, 0.5],
-            squeeze: [0.5, 0.3, 0.12],
-            squeeze_from: [3.0, 7.0],
-        }
+        super::SkierTuning::default().flight
     }
 }
 
@@ -204,6 +182,11 @@ impl Flight {
         1.0 - smoothstep(t.square[1], t.square[0], self.left)
     }
 
+    /// How far a flight is past a mere hop, 0 to 1.
+    pub fn settled(&self) -> f64 {
+        smoothstep(0.4, 1.0, self.air)
+    }
+
     /// How much this is a long flight with nothing to do yet, 0 to 1.
     pub fn calm(&self, t: &FlightTuning) -> f64 {
         smoothstep(t.upright[0], t.upright[1], self.air) * (1.0 - self.square(t))
@@ -264,7 +247,6 @@ pub struct Held {
     wait: f64,
     /// How much it brakes now. A finger is all the way down within 0.05 s, which
     /// would throw the skis sideways at a mere tap.
-    #[serde(default)]
     now: f64,
 }
 

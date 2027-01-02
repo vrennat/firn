@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[test]
-fn movie_window_is_centered_and_cannot_wrap_across_a_restart() {
+fn slow_run_exports_do_not_wrap_across_a_restart() {
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
     let mut snapshot = game.last_snapshot.clone();
@@ -36,15 +36,13 @@ fn movie_window_is_centered_and_cannot_wrap_across_a_restart() {
     toggle_slow_motion(&mut p);
     toggle_pause(&mut p);
     scrub(&mut p, 7.);
-    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
-    assert_eq!(count, 720);
-    assert!((start - 5.2).abs() < 0.02, "{start}");
+    let (start, count) = p.run_movie_range(FPS).unwrap();
+    assert!(count.abs_diff(2_400) <= 2, "{count}");
+    assert_eq!(start, 0.);
     scrub(&mut p, 11.95);
-    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
-    assert_eq!(count, 720);
-    assert!((start - 8.4).abs() < 0.03, "{start}");
+    assert_eq!(p.run_movie_range(FPS), Some((start, count)));
     scrub(&mut p, 12.25);
-    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
+    let (start, count) = p.run_movie_range(FPS).unwrap();
     assert!((start - 12.).abs() < 0.03, "{start}");
     assert!((194..=202).contains(&count), "{count}");
     assert!(p.is_paused());
@@ -77,7 +75,7 @@ fn full_movie_uses_the_entire_tape_at_one_times_speed_and_stops_at_the_end() {
     assert_eq!(start, p.clip().start_time());
     assert_eq!(count, 3_600);
     assert!((end - start - 60.).abs() < 0.009);
-    assert_eq!(p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap().1, 720);
+    assert!(p.run_movie_range(FPS).unwrap().1.abs_diff(8_000) <= 3);
 
     p.use_full_movie_clock();
     scrub(&mut p, start);
@@ -103,13 +101,66 @@ fn full_movie_uses_the_entire_tape_at_one_times_speed_and_stops_at_the_end() {
     assert!(saved.manual_slow_motion());
 }
 
+#[test]
+fn a_run_movie_uses_the_whole_attempt_on_either_side_of_a_restart() {
+    use firn_sim::{snapshot::Snapshot, test_hill::TestHill};
+    let cfg = ReplayConfig::default();
+    let mut tape = ReplayBuffer::for_skiing(&cfg);
+    let mut sample = Snapshot::default();
+    for seconds in [16, 39] {
+        for i in 0..=seconds * 120 {
+            sample.time = f64::from(i) / 120.;
+            tape.record(&sample, &[], &[]);
+        }
+    }
+    let hill = TestHill::default();
+    let mut p = ReplayPlayer::new(tape.freeze_through(&sample), &hill, cfg);
+    for now in [1., 15.8, 16.1, 34., 54.9] {
+        scrub(&mut p, now);
+        let (start, count) = p.run_movie_range(FPS).unwrap();
+        let selected = p.clip().sample_snapshot(now).unwrap().segment_id;
+        let frames = &p.clip().snapshots;
+        let first = frames
+            .iter()
+            .find(|s| s.segment_id == selected)
+            .unwrap()
+            .record_time;
+        let last = frames
+            .iter()
+            .rfind(|s| s.segment_id == selected)
+            .unwrap()
+            .record_time;
+        assert_eq!(start, first);
+        let mut exported = p.clone();
+        scrub(&mut exported, start);
+        let dt = 1. / f64::from(FPS);
+        for _ in 1..count {
+            let before = exported.replay_time();
+            let frame = exported.step(dt, &hill).unwrap();
+            assert!(frame.replay_time > before && frame.replay_time <= last);
+        }
+        assert!(
+            (0. ..=dt + 1e-8).contains(&(last - exported.replay_time())),
+            "{now} {start} {count}"
+        );
+        assert!(count > 12 * FPS as usize);
+        assert_eq!(p.replay_time(), now);
+    }
+}
+
 fn jump() -> GameSession {
     use firn_sim::sim::Sim;
-    use firn_world::park::stunt::{Robot, Stunt};
+    use firn_world::{
+        leaps,
+        stunt::{Robot, Stunt},
+    };
     let mut game = GameSession::new_sync(
         crate::settings::UserSettings {
-            place: "park".into(),
-            weather_index: 0,
+            run: crate::game::Prefs {
+                place: firn_world::HOME.into(),
+                weather_index: 0,
+                ..Default::default()
+            },
             ..Default::default()
         },
         true,
@@ -117,32 +168,19 @@ fn jump() -> GameSession {
     .unwrap();
     game.drop_in_sync().unwrap();
     let world = game.ride.hill.world().unwrap();
-    let (track, index) = world
-        .park()
-        .unwrap()
-        .tracks()
-        .iter()
-        .find_map(|track| {
-            let i = track
-                .features()
-                .iter()
-                .position(|f| f.name == "Extra large table")?;
-            Some((track, i))
-        })
-        .unwrap();
+    let jump = leaps::on(world, "Big Air", 113).unwrap();
     let mut pilot = Robot::new(
-        track,
-        index,
+        &jump,
         Stunt {
             spin: 1.,
             pop: true,
-            pace: 1.,
+            speed: 24.,
             push: 0.05,
             until: 0.75,
             ..Default::default()
         },
     );
-    let mut sim = Sim::new(world, pilot.spawn(track, index), Default::default());
+    let mut sim = Sim::new(world, pilot.spawn(), Default::default());
     let cfg = ReplayConfig::default();
     let mut tape = ReplayBuffer::new(&cfg);
     for _ in 0..5_000 {
@@ -155,10 +193,54 @@ fn jump() -> GameSession {
     toggle_slow_motion(&mut player);
     toggle_pause(&mut player);
     scrub(&mut player, 2.4);
-    game.replay_player = Some(player);
+    game.replay.player = Some(player);
     game.screen = Screen::Replay;
     game.step_movie(0.);
     game
+}
+
+// Use the export test’s adapter for both padded and aligned movie widths.
+fn check_overlapping_copies(gpu: &Gpu) {
+    use wgpu::{TexelCopyBufferLayout, TextureUsages};
+    let mut bytes = Vec::new();
+    for width in [64, 66] {
+        let image = crate::render::texture(
+            &gpu.device,
+            "Readback test",
+            width,
+            3,
+            1,
+            TextureFormat::Rgba8Unorm,
+            1,
+            TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+        );
+        let slots = [(); 2].map(|_| Staging::new(gpu, image.size()));
+        for pair in 0..2 {
+            let pending = std::array::from_fn::<_, 2, _>(|i| {
+                let source: Vec<_> = (0..width * 3 * 4)
+                    .map(|n| (n + pair * 2 + i as u32) as u8)
+                    .collect();
+                gpu.queue.write_texture(
+                    image.as_image_copy(),
+                    &source,
+                    TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: None,
+                    },
+                    image.size(),
+                );
+                let mut enc = gpu.device.create_command_encoder(&Default::default());
+                let frame = slots[i].copy(&mut enc, &image);
+                gpu.queue.submit([enc.finish()]);
+                (frame, source)
+            });
+            for (frame, source) in pending {
+                frame.read(gpu, || true, &mut bytes).unwrap();
+                assert_eq!(bytes, source);
+            }
+        }
+    }
 }
 
 /// Exercise an actual GPU and the system video encoder. Set FIRN_MOVIE_EVIDENCE
@@ -177,6 +259,7 @@ fn export_jump() {
     fs::create_dir(&out).unwrap();
     let mut game = jump();
     let gpu = pollster::block_on(Gpu::new(&wgpu::Instance::default(), None));
+    check_overlapping_copies(&gpu);
     let format = TextureFormat::Bgra8UnormSrgb;
     let mut renderer = Renderer::new(&gpu, format);
     renderer.wear(&game.settings.look);
@@ -198,7 +281,7 @@ fn export_jump() {
     );
     let target = surface.create_view(&Default::default());
     let pose = |game: &GameSession| {
-        let player = game.replay_player.as_ref().unwrap();
+        let player = game.replay.player.as_ref().unwrap();
         (
             player.replay_time(),
             player.is_paused(),
@@ -209,20 +292,19 @@ fn export_jump() {
             game.ride.snapshot().time,
         )
     };
-    let before = pose(&game);
     let mut clips = Clips::default();
-    for cancel in [true, false] {
+    for (cancel, trim) in [(true, false), (false, false), (false, true)] {
+        if trim {
+            for mark in [1.25, 2.25] {
+                game.apply_command(UiCommand::ReplayScrub(mark));
+                game.apply_command(UiCommand::ReplayTrim);
+            }
+        }
+        let before = pose(&game);
         game.apply_command(UiCommand::ReplaySaveClip);
-        assert_eq!(game.playback.clip, ClipState::Requested);
+        assert_eq!(game.replay.playback.clip, ClipState::Requested);
         clips
-            .start(
-                &gpu,
-                &mut game,
-                format,
-                size,
-                out.clone(),
-                HIGHLIGHT_SECONDS,
-            )
+            .start(&gpu, &mut game, format, size, out.clone())
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut last: Option<f64> = None;
@@ -230,9 +312,12 @@ fn export_jump() {
         while let Some(job) = &clips.job {
             assert!(Instant::now() < deadline);
             if job.pending.is_some() {
-                let t = game.replay_player.as_ref().unwrap().replay_time();
+                let t = game.replay.player.as_ref().unwrap().replay_time();
                 if let Some(old) = last {
-                    assert!((t - old - 0.005_f64).abs() < 1e-9);
+                    let delta = if trim { 1. / f64::from(FPS) } else { 0.005 };
+                    assert!((t - old - delta).abs() < 1e-9);
+                } else if trim {
+                    assert_eq!(t, 1.25);
                 }
                 last = Some(t);
                 frames += 1;
@@ -254,7 +339,7 @@ fn export_jump() {
                         &game.last_snapshot,
                         view,
                         Some(marks),
-                        game.replay_tiles.as_mut(),
+                        game.replay.tiles.as_mut(),
                     );
                 });
             } else {
@@ -268,32 +353,44 @@ fn export_jump() {
         }
         assert_eq!(pose(&game), before);
         if cancel {
-            assert_eq!(game.playback.clip, ClipState::Idle);
+            assert_eq!(game.replay.playback.clip, ClipState::Idle);
         } else {
             assert!(
-                matches!(game.playback.clip, ClipState::Saved(_)),
+                matches!(game.replay.playback.clip, ClipState::Saved(_)),
                 "{:?}",
-                game.playback.clip
+                game.replay.playback.clip
             );
-            assert_eq!(frames, 720);
+            if trim {
+                assert_eq!(frames, 61);
+            } else {
+                assert!((996..=1_001).contains(&frames), "{frames}");
+                assert!(last.unwrap() > 4.98);
+            }
+            if trim {
+                assert!((last.unwrap() - 2.25).abs() < 1e-8);
+            }
         }
     }
     // A forced screen transition can occur between a request and advance.
-    game.playback.clip = ClipState::Requested;
-    game.playback.show_clip = true;
+    game.replay.playback.clip = ClipState::Requested;
+    game.replay.playback.show_clip = true;
     game.screen = Screen::Title;
     clips.advance(&gpu, &mut game, format, screen);
-    assert!(!game.playback.exporting());
-    assert!(!game.playback.show_clip);
+    assert!(!game.replay.playback.exporting());
+    assert!(!game.replay.playback.show_clip);
     let entries = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect::<Vec<_>>();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].extension().unwrap(), "mp4");
-    assert!(fs::metadata(&entries[0]).unwrap().len() > 1000);
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry.extension().unwrap(), "mp4");
+        assert!(fs::metadata(&entry).unwrap().len() > 1000);
+        if keep.is_none() {
+            fs::remove_file(entry).unwrap();
+        }
+    }
     if keep.is_none() {
-        fs::remove_file(&entries[0]).unwrap();
         fs::remove_dir(out).unwrap();
     }
 }
@@ -352,12 +449,12 @@ fn effects_follow_the_movie_clock_and_ignore_the_live_mix() {
     let mut player = ReplayPlayer::new(tape.freeze_clip(), &*game.ride.hill, cfg);
     toggle_slow_motion(&mut player);
     toggle_pause(&mut player);
-    game.replay_player = Some(player);
+    game.replay.player = Some(player);
     game.screen = Screen::Replay;
     const FRAMES: usize = 30;
     let mut render = |full, omit_landing, volume| {
         game.settings.volumes.master = volume;
-        game.playback.clip = if full {
+        game.replay.playback.clip = if full {
             ClipState::RequestedFull
         } else {
             ClipState::Requested

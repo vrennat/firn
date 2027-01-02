@@ -2,7 +2,7 @@
 //! the surface. Three fingers share the release. They can't start another.
 use super::{CELL, Marks, SkiMark, SnowTiles, SurfaceDesc, SurfaceKind};
 use crate::{
-    math::{G, PI, clamp, fabs, floor, fmax, fmin, sin, smoothstep, sqrt},
+    math::{G, PI, clamp, cos, fabs, floor, fmax, fmin, sin, smoothstep, sqrt},
     sim::TICK,
     skier::Skier,
     snapshot::{SimEvent, SkierMode, Snapshot},
@@ -56,21 +56,35 @@ fn fracture(x: f64, z: f64) -> f32 {
     (patch * 1.83 - 0.13).clamp(0.12, 1.)
 }
 
-fn loose(s: SurfaceDesc) -> bool {
-    s.weight(SurfaceKind::Powder) > 0.62 && s.density < 190. && s.depth > 0.06 && s.wetness < 0.02
+fn loose(s: SurfaceDesc) -> f64 {
+    smoothstep(0.62, 0.90, s.weight(SurfaceKind::Powder).into())
+        * smoothstep(0.06, 0.10, s.depth.into())
+        * (1. - smoothstep(155., 190., s.density.into()))
+        * (1. - smoothstep(0.008, f64::from(0.02_f32), s.wetness.into()))
+}
+
+/// Ease off on rock faces as well as on ground too flat to slide.
+fn pitch(up: f64) -> f64 {
+    let grade = |degrees: f64| cos(degrees.to_radians());
+    smoothstep(grade(51.) + f64::EPSILON, grade(49.5), up)
+        * (1. - smoothstep(grade(38.), grade(35.) - f64::EPSILON, up))
 }
 
 fn trigger(s: &Snapshot) -> Option<(DVec3, f64)> {
+    if s.mode == SkierMode::Crashed {
+        // Wait for contact with the bed, even if the bindings have opened.
+        return s.events.iter().find_map(|event| match *event {
+            SimEvent::BodyImpact { position, speed } if speed > 4. => {
+                Some((position, smoothstep(4., 6.5, speed)))
+            }
+            _ => None,
+        });
+    }
     for event in &s.events {
-        match *event {
-            SimEvent::Landing { speed } if speed > 1.6 => {
-                return Some((s.skis[0].pose.p, clamp(speed / 3., 0., 1.)));
-            }
-            SimEvent::BodyImpact { position, speed } if speed > 1.8 => {
-                return Some((position, clamp(speed / 4., 0., 1.)));
-            }
-            SimEvent::Crash { .. } => return Some((s.com, 1.)),
-            _ => {}
+        if let SimEvent::Landing { speed } = *event
+            && speed > 1.6
+        {
+            return Some((s.skis[0].pose.p, clamp(speed / 3., 0., 1.)));
         }
     }
     if s.tick.is_multiple_of(32) && s.mode == SkierMode::Skiing && s.velocity.length_squared() > 9.
@@ -129,6 +143,49 @@ impl Sluff {
         }
     }
 
+    /// A moving front parts at a fallen skier. Let the nearest limb
+    /// absorb some momentum, without towing a limb moving away from it.
+    pub(crate) fn brush(&mut self, bodies: &mut [crate::ski::Body], dt: f64, braced: bool) {
+        for f in &mut self.fingers {
+            if f.mass <= 0. || f.age < 0.15 || f.spilled > 0 {
+                continue;
+            }
+            let mut nearest = None;
+            let mut range = 0.70 * 0.70;
+            for b in bodies.iter_mut() {
+                let offset = b.com() - f.position;
+                if offset.length_squared() < range {
+                    range = offset.length_squared();
+                    nearest = Some((b, offset));
+                }
+            }
+            let Some((body, offset)) = nearest else {
+                continue;
+            };
+            // Resolve across the surface. The snow can flow around the
+            // skier but cannot lift them off the bed.
+            let along = f.velocity.normalize_or_zero();
+            let side = DVec3::Y.cross(along).normalize_or_zero();
+            let axis = (along * along.dot(offset) + side * side.dot(offset)).normalize_or_zero();
+            let closing = fmin(
+                along.dot(axis) * f.velocity.length(),
+                (f.velocity - body.velocity).dot(axis),
+            );
+            if closing <= 0. {
+                continue;
+            }
+            let share = 1. - range / (0.70 * 0.70);
+            let speed = closing * fmin(1., 12. * dt * share);
+            if braced {
+                f.velocity -= axis * speed;
+                continue;
+            }
+            let change = axis * fmin(4. * dt, speed * f.mass / (f.mass + body.mass));
+            body.velocity += change;
+            f.velocity -= change * (body.mass / f.mass);
+        }
+    }
+
     /// A limited pull towards the speed of the snow, on loaded feet only.
     /// A fast skier feels drag, a stationary one a nudge down the fall line.
     pub(crate) fn drag(&self, skier: &mut Skier) {
@@ -163,9 +220,19 @@ impl SnowTiles {
             let Some((at, strength)) = trigger(s) else {
                 return;
             };
-            let n = hill.surface(at.x, at.z).normal();
-            // 35–51 degrees. Steeper ground rarely holds a continuous layer.
-            if !(0.63..=0.8192).contains(&n.y) || !loose(hill.appearance(at.x, at.z)) {
+            let bed = hill.surface(at.x, at.z);
+            let n = bed.normal();
+            // A collision with another skier also reports BodyImpact,
+            // but the contact may still be well above the snow.
+            if s.mode == SkierMode::Crashed && (at.y - bed.height) * n.y > 0.12 {
+                return;
+            }
+            let slope = pitch(n.y);
+            if slope <= 0. {
+                return;
+            }
+            let cover = slope * loose(hill.appearance(at.x, at.z));
+            if cover <= 0. {
                 return;
             }
             let along = (-DVec3::Y).reject_from(n).normalize();
@@ -174,22 +241,25 @@ impl SnowTiles {
                 let spread = i as f64 - 1.;
                 let p = at + spread * side * 0.58;
                 let snow = hill.appearance(p.x, p.z);
-                if !loose(snow) {
+                let strength = strength * fmin(cover, loose(snow));
+                if strength <= 0. {
                     continue;
                 }
-                // A slash pushes the loose skin out from its downhill
-                // edge. After that gravity and the ground steer the head.
+                // An impact throws snow out to both sides. The middle
+                // starts behind the shoulders, in the lee of the body.
+                let fallen = s.mode == SkierMode::Crashed;
                 let kick = 1.8 + 1.5 * strength + clamp(s.velocity.dot(along) * 0.46, 0., 3.9);
+                let out = if fallen {
+                    1.55 * spread
+                } else {
+                    [-1.05, 0.38, 0.14][i]
+                };
                 let mut f = Finger {
                     strength,
                     position: p.with_y(hill.height(p.x, p.z)),
-                    velocity: along * (kick + 0.55 * spread)
-                        + side
-                            * ((match i {
-                                0 => -1.05,
-                                1 => 0.38,
-                                _ => 0.14,
-                            }) + clamp(s.velocity.dot(side) * 0.25, -2., 2.)),
+                    velocity: along
+                        * (kick + 0.55 * spread - if fallen && i == 1 { 1.6 } else { 0. })
+                        + side * (out + clamp(s.velocity.dot(side) * 0.25, -2., 2.)),
                     ..Default::default()
                 };
                 f.cut(
@@ -198,7 +268,7 @@ impl SnowTiles {
                     i,
                     snow,
                     0.39 + 0.18 * strength,
-                    0.034 + 0.04 * strength,
+                    0.07 * sqrt(strength),
                 );
                 self.sluff.fingers[i] = f;
             }
@@ -235,6 +305,7 @@ impl SnowTiles {
         f.position = m.position;
         f.velocity = m.along * f64::from(m.slip);
         if m.depth[0] > 0. {
+            f.spilled = 0;
             f.mass += self.scour(m);
         } else {
             let mass = -f64::from(m.depth[0])
@@ -243,6 +314,7 @@ impl SnowTiles {
                 * f64::from(m.half_width)
                 * f64::from(m.half_width);
             self.fan(m, mass);
+            f.spilled = (f.spilled + 1).min(6);
             f.mass = if m.slip == 0. {
                 0.
             } else {
@@ -263,7 +335,20 @@ impl SnowTiles {
             let q = p
                 + m.across * r * (0.83 * j + 0.23 * sin(phase))
                 + m.along * r * (0.57 * sin(phase + j * 2.));
-            self.deposit(q.x, q.z, mass * 0.12, r * 0.34, DEBRIS);
+            // The last loose clumps roll into a nearby trench instead
+            // of bridging it. Leave the moving front and its trigger alone.
+            let bed = |p: DVec3| self.height_change(p.x, p.z);
+            let mut low = q;
+            let mut height = bed(q) - 0.025;
+            for side in [-1., 1.] {
+                let near = q + m.across * (0.12 * side);
+                let level = bed(near);
+                if level < height {
+                    height = level;
+                    low = near;
+                }
+            }
+            self.deposit(low.x, low.z, mass * 0.12, r * 0.34, DEBRIS);
         }
     }
 
@@ -327,6 +412,11 @@ impl SnowTiles {
 }
 
 impl Finger {
+    /// Fraction of the head laid down in the runout fan.
+    pub fn settled(&self) -> f32 {
+        f32::from(self.spilled) / 6.
+    }
+
     fn footprint(&self, i: usize, radius: f64, depth: f64, density: f64) -> SkiMark {
         let along = self.velocity.normalize_or(DVec3::Z);
         SkiMark {
@@ -422,16 +512,23 @@ impl Finger {
         // a steep face with few strong patches. Bound very slow slides.
         let work = shear * distance;
         self.strength = fmax(0., self.strength - work * (0.004 + 0.02 * self.strength));
+        // Give each shoulder time to settle its six deposits before four seconds.
+        let runout = 3.05 + 0.10 * i as f64;
         let end = self.strength <= 0.
-            || self.age > 4.5
+            || self.age >= runout
             || speed < 0.65
-            || !loose(snow)
+            || n.y > 0.94
+            || loose(snow) <= 0.
             || !hill.bounds().contains(to.x, to.z);
         if self.spilled > 0 || end {
             // Leave a widening fan as the head slows. Split the load so
             // even the last few kilos don't become a single hard bump.
             self.velocity *= 0.95;
-            if self.since_cut >= 0.31 || speed < 0.75 || self.spilled == 0 {
+            if self.since_cut >= 0.31
+                || speed < 0.75
+                || self.spilled == 0
+                || self.age >= runout + 0.10 * f64::from(self.spilled)
+            {
                 self.since_cut = 0.;
                 let mass = self.mass / f64::from(6 - self.spilled);
                 // A heavier lobe needs more ground to settle on. Add
@@ -459,6 +556,7 @@ impl Finger {
             let radius = 0.42 + 0.26 * thrust + 0.47 * spread + 0.22 * surge + 0.13 * roll;
             let depth = (0.010 + 0.05 * thrust + (0.009 * roll + 0.007 * surge) * thrust)
                 / (1. + self.mass * 0.045);
+            let depth = depth * loose(snow) * smoothstep(0., 0.08, self.strength);
             self.cut(tiles, marks, i, snow, radius, depth);
         }
     }
@@ -483,6 +581,121 @@ mod tests {
         s
     }
 
+    fn impact(speed: f64) -> Snapshot {
+        let mut s = Snapshot {
+            mode: SkierMode::Crashed,
+            velocity: DVec3::Z * 4.,
+            ..Default::default()
+        };
+        s.events.push(SimEvent::Crash { energy: 2500. });
+        s.events.push(SimEvent::BodyImpact {
+            position: DVec3::ZERO,
+            speed,
+        });
+        s
+    }
+
+    #[test]
+    fn a_fall_needs_a_hard_hit_and_a_continuous_loose_skin() {
+        let hill = Plane::preset(45., ColdPowder);
+        let release = |hill: &Plane, s: &Snapshot| {
+            let mut tiles = SnowTiles::default();
+            tiles.advance_sluff(hill, s, &mut Marks::default());
+            tiles.sluff.mass()
+        };
+        let hit = impact(7.);
+        let full = release(&hill, &hit);
+        assert!(full > 0.);
+        let partial = |kg| assert!(kg > 0. && kg < full, "{kg} of {full}");
+        partial(release(&hill, &impact(5.)));
+        assert_eq!(release(&hill, &impact(4.)), 0.);
+        let mut airborne = hit.clone();
+        airborne.events[1] = SimEvent::BodyImpact {
+            position: DVec3::Y,
+            speed: 8.,
+        };
+        assert_eq!(release(&hill, &airborne), 0.);
+        let mut tumble = hit.clone();
+        tumble.events.pop();
+        tumble.events.push(SimEvent::Landing { speed: 8. });
+        assert_eq!(release(&hill, &tumble), 0.);
+        for preset in [FirmGroomed, Ice, Slush, WindPacked] {
+            assert_eq!(release(&Plane::preset(45., preset), &hit), 0.);
+        }
+        for slope in [25., 35., 51., 55.] {
+            assert_eq!(release(&Plane::preset(slope, ColdPowder), &hit), 0.);
+        }
+        for slope in [36., 50.] {
+            partial(release(&Plane::preset(slope, ColdPowder), &hit));
+        }
+        let snow = |depth, density, wetness| {
+            let mut bed = hill.clone();
+            let skin = &mut bed.profile.surface;
+            (skin.depth, skin.density, skin.wetness) = (depth, density, wetness);
+            release(&bed, &hit)
+        };
+        assert_eq!(snow(0.06, 100., 0.), 0.);
+        assert_eq!(snow(0.30, 190., 0.), 0.);
+        assert_eq!(snow(0.30, 100., 0.02), 0.);
+        partial(snow(0.08, 70., 0.));
+        partial(snow(0.30, 180., 0.));
+        partial(snow(0.30, 70., 0.015));
+    }
+
+    #[test]
+    fn the_skin_splits_passes_a_slow_body_and_settles_once() {
+        fn run(hill: &Plane) -> (Sluff, Marks) {
+            let mut s = impact(7.);
+            let mut t = SnowTiles::default();
+            let mut marks = Marks::default();
+            t.advance_sluff(hill, &s, &mut marks);
+            let first = marks.clone().drain();
+            assert_eq!(first.len(), FINGERS);
+            let width =
+                first[2].position.x - first[0].position.x + 2. * f64::from(first[0].half_width);
+            assert!((1.8..2.4).contains(&width));
+            assert!(first.iter().all(|m| (0.03..=0.07).contains(&m.depth[0])));
+            s.events.clear();
+            let mut limb = Sim::new(hill, Spawn::default(), Setup::default())
+                .skier
+                .feet[0];
+            let down = (-DVec3::Y)
+                .reject_from(hill.surface(0., 0.).normal())
+                .normalize();
+            limb.velocity = down * 0.5;
+            let mut sides = [false; 2];
+            for tick in 1..=4000 {
+                s.tick = tick;
+                let at = down * (0.8 + tick as f64 * TICK * 0.5);
+                limb.pose.p += at - limb.com();
+                t.sluff.brush(core::slice::from_mut(&mut limb), TICK, true);
+                t.advance_sluff(hill, &s, &mut marks);
+                for f in t.sluff.fingers {
+                    let d = f.position - at;
+                    if f.mass > 0. && (0.0..0.2).contains(&d.dot(down)) && fabs(d.x) > 0.45 {
+                        sides[usize::from(d.x > 0.)] = true;
+                    }
+                }
+                if t.sluff.mass() == 0. {
+                    std::println!(
+                        "slope {:.1}, settled at {tick} ms, span {width:.2} m",
+                        hill.slope.to_degrees()
+                    );
+                    assert!(tick >= 2000);
+                    assert_eq!(sides, [true; 2]);
+                    assert_eq!(limb.velocity, down * 0.5);
+                    assert!(fabs(t.net_mass()) < 1e-5);
+                    return (t.sluff, marks);
+                }
+            }
+            panic!("still moving after four seconds")
+        }
+        for slope in [38., 45., 50.] {
+            let hill = Plane::preset(slope, ColdPowder);
+            assert_eq!(run(&hill), run(&hill));
+        }
+    }
+
     #[test]
     fn only_a_disturbance_on_steep_loose_snow_starts_a_slide() {
         let hill = Plane::preset(40., ColdPowder);
@@ -500,7 +713,7 @@ mod tests {
             assert_eq!(release(&Plane::preset(slope, ColdPowder), &s), 0.);
         }
         s.events[0] = SimEvent::Crash { energy: 100. };
-        assert!(release(&hill, &s) > 0.);
+        assert_eq!(release(&hill, &s), 0.);
         s.events.clear();
         s.skis[0].load = 510.;
         assert_eq!(release(&hill, &s), 0.);
@@ -601,6 +814,7 @@ mod tests {
         );
         assert!((0.01..0.16).contains(&fan));
         assert!(tiles.sluff.fingers.iter().all(|f| f.position.z > 8.));
+        assert_eq!(replay.sluff.fingers.map(|f| f.settled()), [1.; FINGERS]);
     }
 
     #[test]
@@ -689,6 +903,77 @@ mod tests {
         assert!((0.48..0.93).contains(&a.position.distance(b.position)));
         assert!(fabs(a.velocity.x * a.mass + b.velocity.x * b.mass) < 1e-9);
         assert!((a.position.z - b.position.z).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_settling_fan_fills_tracks_without_adding_mass() {
+        let mut flat = SnowTiles::default();
+        let mut tracked = SnowTiles::default();
+        let mut replay = SnowTiles::default();
+        let mark = Finger {
+            velocity: DVec3::Z,
+            ..Finger::default()
+        }
+        .footprint(0, 0.75, -0.008, DEBRIS);
+        let mass = -f64::from(mark.depth[0]) * PI * 0.75 * 0.75 * DEBRIS;
+        for tiles in [&mut tracked, &mut replay] {
+            for i in -15..=15 {
+                for x in [-0.025, 0.025] {
+                    tiles.edit(x, (f64::from(i) + 0.5) * CELL, |c| c.packed = 0.09);
+                }
+            }
+        }
+        flat.fan(&mark, mass);
+        tracked.fan(&mark, mass);
+        replay.replay_sluff(&mark);
+        let caught = |tiles: &SnowTiles| {
+            (-15..=15)
+                .map(|i| {
+                    let z = (f64::from(i) + 0.5) * CELL;
+                    tiles.cell(0.025, z).loose + tiles.cell(-0.025, z).loose
+                })
+                .sum::<f32>()
+        };
+
+        assert!(caught(&tracked) > caught(&flat));
+        assert_eq!(caught(&tracked), caught(&replay));
+        assert!(fabs(tracked.net_mass() - mass) < 1e-5);
+    }
+
+    #[test]
+    fn a_fallen_limb_splits_the_flow_and_takes_a_bounded_push() {
+        let hill = Plane::preset(40., ColdPowder);
+        let mut bodies = Sim::new(&hill, Spawn::default(), Setup::default())
+            .skier
+            .feet;
+        bodies[0].velocity = DVec3::ZERO;
+        bodies[1].pose.p += DVec3::X * 3.;
+        let other = bodies[1];
+        let mut flow = Sluff::default();
+        let mut head = Finger {
+            mass: 9.,
+            age: 0.4,
+            position: bodies[0].com() - DVec3::new(0.16, 0., 0.26),
+            velocity: DVec3::Z * 5.,
+            ..Finger::default()
+        };
+        flow.fingers[0] = head;
+        let before = head.mass * head.velocity;
+        flow.brush(&mut bodies, TICK, false);
+        let pushed = bodies[0].velocity;
+        assert!(pushed.z > 0. && pushed.length() <= 4.01 * TICK);
+        assert_eq!(bodies[1], other);
+        let after = flow.fingers[0];
+        assert!(after.velocity.x < 0.);
+        assert!((before - after.mass * after.velocity - pushed * bodies[0].mass).length() < 1e-10);
+        flow.fingers[0] = head;
+        flow.brush(&mut bodies, TICK, true);
+        assert_eq!(bodies[0].velocity, pushed);
+        assert!(flow.fingers[0].velocity.x < 0.);
+        head.position += DVec3::Z;
+        flow.fingers[0] = head;
+        flow.brush(&mut bodies, TICK, false);
+        assert_eq!(pushed, bodies[0].velocity);
     }
 
     #[test]
@@ -816,7 +1101,7 @@ mod tests {
     #[test]
     fn fingers_turn_beside_a_rock_and_settle_on_easing_ground() {
         let hill = Runout(Plane::preset(42., ColdPowder));
-        let mut s = landing();
+        let mut s = impact(7.);
         let mut tiles = SnowTiles::default();
         let mut marks = Marks::default();
         for tick in 0..3500 {
@@ -829,6 +1114,7 @@ mod tests {
         }
         assert_eq!(tiles.sluff.mass(), 0.);
         assert!(tiles.sluff.fingers.iter().any(|f| f.position.z > 6.));
+        assert!(tiles.sluff.fingers.iter().all(|f| f.position.z < 8.));
         assert!(fabs(tiles.net_mass()) < 1e-5);
     }
 

@@ -1,5 +1,6 @@
 //! Scarves. A wrap lies in two turns over the collar; tails, a cowl or the point
-//! of a bandana hang from it. The long tails stream from the scarf bones.
+//! of a bandana hang from it. The long tails stream from the scarf bones. A bandana ends
+//! in a short knot, and only its front moves.
 
 use super::body::{Form, Hold};
 use super::coat::{self, Coat};
@@ -8,7 +9,7 @@ use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece};
 use super::{Detail, Kind, Style, Wearer};
-use crate::character::look::{Look, Part};
+use crate::character::look::{Look, Part, Pattern};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -43,7 +44,9 @@ pub const KIND: Kind = Kind {
 
 fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Scarf);
-    let weave = if choice.style == BANDANA {
+    // The snowflakes are knitted into the bandana. The other designs
+    // are printed on the thin shell.
+    let weave = if choice.style == BANDANA && choice.pattern != Pattern::Flakes {
         Weave::Shell
     } else {
         Weave::Knit
@@ -144,14 +147,15 @@ fn make(w: &Wearer) -> Piece {
     };
     let field = |p: Vec3| {
         let mut d = wrap.away(p);
-        if style == LONG {
+        if style == LONG || style == BANDANA {
             // The knot from which the tails go, behind the left shoulder.
+            let small = if style == LONG { 1. } else { 0.62 };
             let knot = limb(
                 p,
                 Vec3::new(0.085, 1.590, -0.090),
                 Vec3::new(0.118, 1.560, -0.100),
-                0.024,
-                0.027,
+                0.024 * small,
+                0.027 * small,
             );
             d = blend(d, knot, 0.012);
         }
@@ -192,16 +196,21 @@ fn make(w: &Wearer) -> Piece {
         },
     );
     match style {
-        LONG => tails(w, &mut out),
-        BANDANA => point(w, &mut out),
+        LONG => tails(w, &mut out, [4.7, 3.2], 1.),
+        BANDANA => {
+            point(w, &mut out);
+            // The corners that are tied. Thin, and as long as a finger.
+            tails(w, &mut out, [0.80, 0.60], 0.75);
+        }
         _ => {}
     }
     out.sized(form)
 }
 
 /// Two tails of different length, one behind the other. They follow the bones that
-/// the wind moves.
-fn tails(w: &Wearer, out: &mut Piece) {
+/// the wind moves. `ends` is how many bones long each is.
+fn tails(w: &Wearer, out: &mut Piece, ends: [f32; 2], wide: f32) {
+    let size = wide;
     const BONES: [Bone; 4] = [Bone::Scarf0, Bone::Scarf1, Bone::Scarf2, Bone::Scarf3];
     // The size comes at the end, so the bones have to go back to 1.80 m.
     let joints = BONES.map(|b| {
@@ -216,20 +225,31 @@ fn tails(w: &Wearer, out: &mut Piece) {
     let start = Vec3::new(0.112, 1.560, -0.105);
     let across = Vec3::new(0.80, 0.42, 0.42).normalize();
     let up = Vec3::new(-0.25, 0.80, -0.55).normalize();
-    let (rows, cols) = match w.detail {
-        Detail::Close => (17, 10),
-        Detail::Near => (12, 6),
-        Detail::Middle => (10, 6),
-        Detail::Far => (5, 4),
+    // Short, thin ends need fewer places to bend than the long ones.
+    let (rows, cols) = match (w.detail, size < 1.) {
+        (Detail::Close, false) => (17, 10),
+        (Detail::Near, false) => (12, 6),
+        (Detail::Middle, false) => (10, 6),
+        (Detail::Far, false) => (5, 4),
+        (Detail::Close, true) => (5, 8),
+        (Detail::Near, true) => (4, 6),
+        (Detail::Middle, true) => (3, 4),
+        (Detail::Far, true) => (2, 3),
     };
-    for (end, side) in [(4.7_f32, 0.), (3.2, 1.)] {
+    for (end, side) in [(ends[0], 0.), (ends[1], 1.)] {
         let base = out.corners.len() as u32;
         for r in 0..=rows {
             let t = r as f32 / rows as f32 * end;
             let middle = start.lerp(along(t.max(0.6)), step(0., 0.8, t));
-            let wide = mix(0.024, 0.055, step(0., 1.3, t));
+            // Cut off at a slant, the corners of a square come to a point.
+            let point = if size < 1. {
+                step(end, end - 0.9, t).max(0.15)
+            } else {
+                1.
+            };
+            let wide = mix(0.024, 0.055, step(0., 1.3, t)) * size.sqrt() * point;
             // Thick at the knot, and not much more than two layers at the end.
-            let thick = mix(0.017, 0.0055, step(0., 1.1, t));
+            let thick = mix(0.017, 0.0055, step(0., 1.1, t)) * size;
             let last = (end - t) * 0.12;
             for k in 0..cols {
                 let (s, c) = (k as f32 / cols as f32 * TAU).sin_cos();
@@ -276,8 +296,8 @@ fn tails(w: &Wearer, out: &mut Piece) {
 fn point(w: &Wearer, out: &mut Piece) {
     let (form, coat) = (w.form, w.coat());
     let (gap, target) = match w.detail {
-        Detail::Close => (0.012, 310),
-        Detail::Near => (0.022, 100),
+        Detail::Close => (0.012, 420),
+        Detail::Near => (0.018, 150),
         Detail::Middle => (0.022, 120),
         Detail::Far => (0.042, 30),
     };
@@ -317,4 +337,31 @@ fn point(w: &Wearer, out: &mut Piece) {
         |p, n, _| corner(p, n),
     ));
     out.rim(&skin, &beyond, [0.003, 0.012], |p, n, _| corner(p, n));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_bandanas_keep_their_dyes_and_knit_only_the_flakes() {
+        let mut look = Look::default();
+        look.part_mut(Part::Scarf).style = BANDANA;
+        for (pattern, weave) in [
+            (Pattern::Flakes, Weave::Knit),
+            (Pattern::Plaid, Weave::Shell),
+            (Pattern::Plain, Weave::Shell),
+            (Pattern::Stripes, Weave::Shell),
+        ] {
+            look.part_mut(Part::Scarf).pattern = pattern;
+            let saved = Look::from_code(&look.code()).unwrap();
+            let expected = Material::of(look.part(Part::Scarf), weave)
+                .cloth()
+                .folds(0.0022);
+            assert_eq!(
+                paint(&saved, &Form::new(saved.body)),
+                [(Slot::Scarf, expected)]
+            );
+        }
+    }
 }

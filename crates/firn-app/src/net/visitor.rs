@@ -9,11 +9,42 @@ pub(super) struct Visitor {
     pub(super) own_clothes: bool,
     pub(super) peer: Option<Peer>,
     pub(super) partner: Partner,
+    #[cfg(not(target_arch = "wasm32"))]
+    meeting: contact::Crossing,
     pub(super) tracks: Tracks,
     spray: spray::Spray,
 }
 
 impl Visitor {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn meet(&mut self, ride: &mut Ride, world: Option<u64>, stamp: u32) {
+        let other = if world.is_some_and(|id| self.same_world(id))
+            && self.peer.as_ref().is_some_and(|p| !p.away)
+            && self.partner.tracking()
+        {
+            // A late update cannot cause a hit. Wait for a fresh sample.
+            // Crossing checks the whole gap for time and continuity.
+            let Some(body) = self.partner.body(stamp) else {
+                return;
+            };
+            Some(body)
+        } else {
+            None
+        };
+        if let Some(hit) = self.meeting.step(ride.snapshot(), ride.start().0, other)
+            && self.partner.snapshot().0 >= 0.75
+        {
+            use firn_sim::snapshot::SkierMode;
+            if ride.snapshot().mode == SkierMode::Skiing
+                && self.partner.mode() == SkierMode::Skiing
+                && (ride.snapshot().velocity - self.partner.velocity()).length_squared() < 25.
+            {
+                self.partner.brushed();
+            }
+            ride.bump(hit);
+        }
+    }
+
     pub(super) fn same_world(&self, world: u64) -> bool {
         self.peer
             .as_ref()
@@ -25,10 +56,16 @@ impl Visitor {
         game: &GameSession,
         now: f64,
         fit: crate::character::draw::Fitting,
+        stamp: u32,
     ) {
+        self.partner.transit = self.tracks.transit(now);
         self.partner.animator.fitting = fit;
         self.partner.wind(game.ride.air(), game.last_view.eye);
-        self.partner.step(now, &*game.ride.hill);
+        self.partner.step(
+            now,
+            &*game.ride.hill,
+            Some((game.ride.snapshot().com, stamp)),
+        );
     }
 
     pub(super) fn hear(&mut self, message: Message, game: &GameSession, now: f64, world: u64) {
@@ -50,15 +87,21 @@ impl Visitor {
                     self.tracks.part();
                 }
                 let away = peer.as_ref().is_none_or(|p| p.away);
+                let lobby_at = peer
+                    .as_ref()
+                    .filter(|p| p.greeting.world == greeting.world)
+                    .and_then(|p| p.lobby_at);
                 *peer = Some(Peer {
                     greeting: *greeting,
                     away,
+                    lobby_at,
                 });
             }
             // The greeting was dropped while this game did not look. It comes again.
             (_, None) => {}
             (Message::Away, Some(peer)) => {
                 peer.away = true;
+                peer.lobby_at = None;
                 self.partner.leave();
             }
             (Message::Have(have), Some(_)) => {

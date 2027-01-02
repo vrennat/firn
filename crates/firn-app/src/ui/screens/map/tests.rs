@@ -3,7 +3,7 @@ use super::*;
 fn at_village() -> GameSession {
     let mut game = GameSession::new_sync(Default::default(), true).unwrap();
     game.drop_in_sync().unwrap();
-    game.settings.reduced_motion = false;
+    game.settings.ui.reduced_motion = false;
     let world = game.ride.hill.world().unwrap();
     let (x, z) = world.mountain().route(0).last().unwrap();
     // Only the readout is staged. The offscreen shell also skis all three laps.
@@ -17,7 +17,7 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
     let mut game = at_village();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     let here = game.ride.spawn();
     let next = crate::ride::drop_spawn(game.ride.hill.world().unwrap(), 1).unwrap();
     let pin = |start: firn_sim::sim::Spawn| firn_sim::sim::Spawn {
@@ -26,12 +26,12 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
         ..start
     };
     for (index, spawn) in [(1, next), (0, here)] {
-        game.settings.drop_index = index;
+        game.settings.run.drop_index = index;
         game.settings
             .set_run_pin(game.ride.place(), Some(pin(spawn)));
     }
     game.ride.sim_mut().unwrap().set_pin(Some(pin(here)));
-    let pins = game.settings.pins.clone();
+    let pins = game.settings.run.pins.clone();
     let ground = game.ride.ground();
     let click = |g: &mut GameSession, name| click_label(&ctx, g, size, name);
     game.apply_command(UiCommand::Pause);
@@ -40,12 +40,12 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
     let mark = game.map.waypoint.unwrap();
     click(&mut game, "North Bowl");
     assert_eq!(game.ride.pin(), Some(pin(here)));
-    assert_eq!(game.settings.drop_index, 0);
+    assert_eq!(game.settings.run.drop_index, 0);
     // Move off the route start. Travel must use its marked drop, never the cursor.
     game.apply_command(UiCommand::MapCentre);
     click(&mut game, "Drop in");
     assert_eq!(game.screen, Screen::Skiing);
-    assert_eq!(game.settings.drop_index, 1);
+    assert_eq!(game.settings.run.drop_index, 1);
     assert_eq!(game.ride.start().1, next);
     assert_eq!(game.ride.spawn(), next);
     assert_eq!(game.ride.pin(), Some(pin(next)));
@@ -61,7 +61,7 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
     click(&mut game, "Go to start");
     assert_eq!(game.ride.spawn(), here);
     assert_eq!(game.ride.pin(), Some(pin(here)));
-    assert_eq!(game.settings.pins, pins);
+    assert_eq!(game.settings.run.pins, pins);
 }
 
 #[test]
@@ -104,11 +104,55 @@ fn map_travel_cannot_skip_an_expedition_or_interrupt_an_input_tape() {
 }
 
 #[test]
+fn lift_view_only_fades_against_snow_and_eases_from_the_previous_zoom() {
+    let mut g = at_village();
+    let step = |g: &mut GameSession| {
+        g.step_frame(0.01, Default::default(), DVec2::ZERO, Default::default());
+    };
+    g.apply_command(UiCommand::Gondola);
+    assert!(!g.covers_run());
+    assert_eq!(g.lift_fade(), 0.);
+    for i in 1..180 {
+        step(&mut g);
+        let ride = g.map.ascent.unwrap();
+        assert_eq!(ride.framing(), (ride.lift.bottom, 1.));
+        match i {
+            6 | 19 | 172 => assert!((ride.snow_transition() - 0.5).abs() < 1e-5),
+            12 => assert!((g.lift_fade() - 1.).abs() < 1e-5),
+            90 => assert_eq!(ride.snow_transition(), 0.),
+            _ => {}
+        }
+    }
+    g.apply_command(UiCommand::Back);
+    g.apply_command(UiCommand::EnterMountainMap);
+    g.apply_command(UiCommand::MapRun(1));
+    g.map.magnify(4.);
+    let start = (g.map.centre, g.map.zoom);
+    g.apply_command(UiCommand::Gondola);
+    assert_eq!(g.map.ascent.unwrap().framing(), start);
+    let mut zoom = start.1;
+    for frame in 1..180 {
+        step(&mut g);
+        let ride = g.map.ascent.unwrap();
+        assert_eq!(ride.snow_transition(), 0.);
+        let next = ride.framing().1;
+        if frame == 18 {
+            assert!((next - 4.).abs() < 1e-6);
+        }
+        assert!((1.0..=zoom).contains(&next));
+        zoom = next;
+    }
+    assert_eq!(zoom, 1.);
+    g.apply_command(UiCommand::Back);
+    assert_eq!((g.map.centre, g.map.zoom), start);
+}
+
+#[test]
 fn map_keeps_the_destination_through_a_change_and_both_rides() {
     let mut game = at_village();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     game.apply_command(UiCommand::EnterMountainMap);
     game.transition_t = 1.;
     let pin = game.ride.spawn();
@@ -185,16 +229,16 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
     assert_eq!(game.map.ascent.unwrap().lift.drop, 1);
     click(&mut game, "Skip ride");
     assert_eq!(game.screen, Screen::Skiing);
-    assert_eq!(game.settings.drop_index, 1);
+    assert_eq!(game.settings.run.drop_index, 1);
 }
 
 #[test]
 fn station_actions_fade_with_the_run_and_stop_accepting_clicks_on_departure() {
     let mut game = at_village();
-    game.settings.button_hints = true;
+    game.settings.ui.button_hints = true;
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
     game.step_hints(1. / 60.);
     let first = game.hints.opacity;
     assert!(first > 0. && first < 1.);
@@ -237,8 +281,8 @@ fn map_honours_hidden_hints_and_leaves_boarding_available() {
     let mut game = at_village();
     let ctx = egui::Context::default();
     let size = vec2(1280., 720.);
-    game.settings.reduced_motion = true;
-    game.settings.button_hints = true;
+    game.settings.ui.reduced_motion = true;
+    game.settings.ui.button_hints = true;
     game.step_hints(1. / 60.);
     let has_prompt = |g: &mut GameSession| {
         painted(&ctx, g, size, vec![])
@@ -248,7 +292,7 @@ fn map_honours_hidden_hints_and_leaves_boarding_available() {
     };
     has_prompt(&mut game);
     assert!(has_prompt(&mut game));
-    game.settings.button_hints = false;
+    game.settings.ui.button_hints = false;
     assert!(!has_prompt(&mut game));
     assert!(game.nearby_lift().is_some());
     game.apply_command(UiCommand::EnterMountainMap);
@@ -261,7 +305,7 @@ fn a_cluster_selects_individual_skiers_and_travel_needs_an_explicit_click() {
     let mut g = at_village();
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    g.settings.ui_size = crate::settings::UiSize::Large;
+    g.settings.ui.ui_size = crate::settings::UiSize::Large;
     g.apply_command(UiCommand::EnterMountainMap);
     let before = g.ride.start();
     let world = g.ride.hill.world().unwrap();
@@ -275,6 +319,7 @@ fn a_cluster_selects_individual_skiers_and_travel_needs_an_explicit_click() {
     g.lobby.seat = Some(1);
     g.lobby.locations = vec![at, at];
     g.lobby.riders = vec![(11, at), (6, at)];
+    g.lobby.public_skiers = Some(4);
     let click = |g: &mut GameSession, label| click_label(&ctx, g, size, label);
     click(&mut g, "×2");
     assert_eq!(g.map.target, Target::Rider(6));
@@ -291,7 +336,10 @@ fn a_cluster_selects_individual_skiers_and_travel_needs_an_explicit_click() {
     click(&mut g, "North Bowl");
     assert_eq!(g.map.target, Target::Run);
     assert!(g.can_start_map_run());
-    click(&mut g, "Find skier  ·  2");
+    let labels = painted(&ctx, &mut g, size, vec![]).0;
+    let bounds = |name: &str| labels.iter().find(|(s, _)| s == name).unwrap().1;
+    assert!(bounds("Alderhorn").right() < bounds("4 skiers").left());
+    click(&mut g, "Find skier");
     assert_eq!(g.ride.start(), before);
     g.apply_command(UiCommand::Ask(Confirm::ClearTracks));
     g.apply_command(UiCommand::RideNearby(6));
@@ -334,5 +382,244 @@ fn the_shared_start_counts_visitors_once_and_splits_as_the_map_zooms_in() {
         assert_eq!(groups(&mut game), ["×14"]);
         game.lobby.locations.clear();
         assert!(groups(&mut game).is_empty());
+    }
+}
+
+#[test]
+fn the_park_pill_identifies_big_air_without_replacing_the_written_key() {
+    let mut game = at_village();
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::EnterMountainMap);
+    let big = game
+        .drop_infos
+        .iter()
+        .position(|i| i.name == "Big Air")
+        .unwrap();
+    game.apply_command(UiCommand::MapRun(big));
+    let ctx = egui::Context::default();
+    let theme = UiTheme::load_embedded();
+    for size in [vec2(800., 450.), vec2(1512., 949.)] {
+        painted(&ctx, &mut game, size, vec![]);
+        let rows = painted(&ctx, &mut game, size, vec![]).0;
+        assert!(rows.iter().any(|(name, _)| name.starts_with("Park ")));
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| {
+                let scale = UiTheme::scale_for(ctx.content_rect(), game.settings.ui.ui_size);
+                theme.apply_to_ctx(ctx, scale);
+                draw(ctx, &theme, &mut game, InputDevice::KeyboardMouse, scale);
+            },
+        );
+        let mut marked = Vec::new();
+        for shape in &out.shapes {
+            if let Shape::Rect(sign) = &shape.shape
+                && sign.fill == Color32::from_rgb(251, 132, 29)
+            {
+                let pill = sign.rect;
+                assert!(pill.width() > 2. * pill.height() && pill.height() >= 4.);
+                assert!(sign.corner_radius.is_same());
+                assert!(f32::from(sign.corner_radius.nw) >= pill.height() / 2.);
+                let row = rows
+                    .iter()
+                    .find(|(label, r)| {
+                        r.y_range().contains(pill.center().y)
+                            && r.right() < pill.left()
+                            && game.drop_infos.iter().any(|d| &d.name == label)
+                    })
+                    .expect("a park sign alongside a numbered run");
+                marked.push(row.0.as_str());
+            }
+        }
+        let expected = ["Freight Yard", "Spillway", "Juniper Park", "Big Air"]
+            .into_iter()
+            .filter(|park| rows.iter().any(|(name, _)| name == park))
+            .collect::<Vec<_>>();
+        assert!(expected.contains(&"Big Air"));
+        assert_eq!(marked, expected);
+    }
+}
+
+#[test]
+fn the_full_map_keeps_the_chosen_run_above_the_lifts() {
+    use egui::epaint::ColorMode;
+    let mut game = at_village();
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::EnterMountainMap);
+    let white = game
+        .drop_infos
+        .iter()
+        .position(|i| i.name == "White Arrow")
+        .unwrap();
+    game.apply_command(UiCommand::MapRun(white));
+    let ctx = egui::Context::default();
+    let size = vec2(1512., 949.);
+    let room = Rect::from_min_size(Pos2::ZERO, vec2(590., 720.));
+    let mut counts = Vec::new();
+    for zoom in [1., 6.] {
+        let mut out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| {
+                let layer = ctx.layer_painter(egui::LayerId::background());
+                let chart = relief::sheet(ctx, &game);
+                let view = Projection::fit(room, &chart.model, game.map.centre, zoom, 0.);
+                ink::paint(
+                    &layer.with_clip_rect(room),
+                    &game,
+                    &view,
+                    1.,
+                    UiTheme::load_embedded().accent_warm(),
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let mut chosen = None;
+        let mut cables = Vec::new();
+        let mut ends = Vec::new();
+        let mut towers = 0;
+        for (i, shape) in out.shapes.iter().enumerate() {
+            match &shape.shape {
+                Shape::Path(path)
+                    if path.points.len() > 3
+                        && path.stroke.color == ColorMode::Solid(ink::ROUTE) =>
+                {
+                    chosen = Some(i)
+                }
+                Shape::Path(path) if path.stroke.color == ColorMode::Solid(ink::LIFT) => {
+                    cables.push(i)
+                }
+                Shape::LineSegment { stroke, .. } if stroke.color == ink::LIFT => towers += 1,
+                Shape::Rect(r) if r.fill == ink::LIFT && r.rect.size() == vec2(7., 7.) => {
+                    ends.push(i)
+                }
+                _ => (),
+            }
+        }
+        assert!(!cables.is_empty());
+        let chosen = chosen.expect("highlighted run");
+        assert_eq!(ends.len(), 2 * cables.len());
+        assert!(ends.iter().all(|i| *i > chosen));
+        counts.push((cables.len(), towers, cables.iter().all(|i| *i < chosen)));
+    }
+    assert_eq!(counts[0].0, counts[1].0);
+    assert!(
+        counts[0].1 > 0 && counts[0].1 * 2 < counts[1].1,
+        "{counts:?}"
+    );
+    assert!(counts.iter().all(|e| e.2), "{counts:?}");
+}
+
+#[test]
+fn route_descriptions_fit_small_maps_and_explain_both_double_black_labels() {
+    let mut game = at_village();
+    game.settings.ui.ui_size = crate::settings::UiSize::Large;
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::EnterMountainMap);
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    for i in 0..game.drop_infos.len() {
+        game.apply_command(UiCommand::MapRun(i));
+        let rows = painted(&ctx, &mut game, size, vec![]).0;
+        let (_, steep) = rows
+            .iter()
+            .find(|(label, _)| label.starts_with("Steepest ") && label.contains("° for "))
+            .unwrap();
+        assert!(steep.right() < size.x / 3.);
+        assert!(rows.iter().any(|(label, _)| label.contains("° start")));
+        let tagline = &game.drop_infos[i].tagline;
+        let note = tagline.strip_prefix("Double black. ").unwrap_or(tagline);
+        let (_, area) = rows.iter().find(|(name, _)| name == note).unwrap();
+        assert!(
+            area.bottom() < size.y - 45. && area.right() < size.x / 3.,
+            "{note}: {area:?}"
+        );
+        if tagline.starts_with("Double") {
+            assert!(
+                rows.iter()
+                    .any(|(name, _)| name.starts_with("Double black "))
+            );
+        }
+    }
+}
+
+#[test]
+fn gondola_waits_for_the_map_and_stops_before_the_cut_to_snow() {
+    let mut g = at_village();
+    g.apply_command(UiCommand::Gondola);
+    let mut previous = 0.;
+    for i in 0..180 {
+        let ride = g.map.ascent.unwrap();
+        let progress = ride.progress();
+        if i < 26 {
+            assert_eq!(progress, 0., "moving at {i} cs");
+        }
+        if i >= 155 {
+            assert_eq!(progress, 1., "still moving at {i} cs");
+        }
+        assert!(progress >= previous && progress - previous < 0.013);
+        previous = progress;
+        g.step_frame(0.01, Default::default(), DVec2::ZERO, Default::default());
+    }
+    assert!(g.lift_fade() > 0.99);
+    for _ in 0..16 {
+        g.step_frame(0.01, Default::default(), DVec2::ZERO, Default::default());
+    }
+    assert_eq!(g.lift_fade(), 0.);
+    assert_eq!(g.screen, Screen::Skiing);
+}
+
+#[test]
+fn horseshoe_keeps_the_runs_and_stations_clear_when_reopening_and_turning_the_map() {
+    use crate::settings::{UiSize, UserSettings};
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    settings.ui.reduced_motion = true;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    game.apply_command(UiCommand::EnterMountainMap);
+    game.apply_command(UiCommand::MapRun(3));
+    game.apply_command(UiCommand::MapStart);
+    assert_eq!(game.status_banner.as_ref().unwrap().0, "Bowline");
+    game.apply_command(UiCommand::EnterMountainMap);
+    assert!(game.status_banner.is_none());
+    game.transition_t = 1.;
+    let size = vec2(800., 450.);
+    for scale in [UiSize::Small, UiSize::Large] {
+        game.settings.ui.ui_size = scale;
+        let ctx = egui::Context::default();
+        for (run, turn, names) in [
+            (4, 0., &["Bowline", "Anchor", "East Rim"][..]),
+            (9, 0., &["Shore Pine", "Lakeside", "Pry", "Sugar Bush"][..]),
+            (6, 90., &["Shore Pine"][..]),
+            (8, 202.5, &["Pry"][..]),
+        ] {
+            game.apply_command(UiCommand::MapRun(run));
+            game.map.turn = f64::to_radians(turn);
+            let labels = painted(&ctx, &mut game, size, vec![]).0;
+            let landmarks = [
+                "East Dock",
+                "West Dock",
+                "The Crown",
+                "The Perch",
+                "Icehouse",
+                "Crowbar",
+                "Sugarhouse",
+                "Horseshoe Lake",
+            ];
+            for name in landmarks.into_iter().chain(names.iter().copied()) {
+                let (_, rect) = labels.iter().find(|(s, _)| s == name).expect(name);
+                assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(*rect));
+                for (other, area) in &labels {
+                    if other != name {
+                        assert!(!rect.shrink(1.).intersects(*area), "{name} covers {other}");
+                    }
+                }
+            }
+        }
     }
 }

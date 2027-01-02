@@ -23,10 +23,73 @@ fn frame(locals: &mut Locals, g: &mut GameSession) -> Vec<Shown> {
 fn alderhorn(drop: usize) -> GameSession {
     let mut settings = UserSettings::default();
     settings.choose_place(firn_world::HOME);
-    settings.drop_index = drop;
+    settings.run.drop_index = drop;
     let mut game = GameSession::new_sync(settings, true).unwrap();
     game.drop_in_sync().unwrap();
     game
+}
+
+#[test]
+fn a_meeting_moves_both_the_local_pilot_and_the_player() {
+    let mut game = game(LocalSkiers::Cruiser);
+    let ride = &mut game.ride;
+    let rear = Spawn {
+        x: firn_sim::test_hill::Lane::Groomed.centre(),
+        z: 45.,
+        heading: glam::DVec3::Z,
+        speed: 25.,
+    };
+    let ahead = Spawn {
+        z: rear.z + 18.,
+        speed: 8.,
+        ..rear
+    };
+    ride.restart(Some(rear));
+    let mut group = Group::new(ride, 0, LocalSkiers::Cruiser, true, false).unwrap();
+    let slot = &mut group.skiers[0];
+    slot.skier = Some(Box::new(Skier::new(
+        &ride.hill,
+        ride.sim().unwrap(),
+        slot.style,
+        group.at,
+        ahead,
+        0,
+    )));
+    let mut other = None;
+    for _ in 0..150 {
+        ride.advance(0.01, InputFrame::default());
+        // Let both glide straight, bypassing the pilot's normal avoidance.
+        // Leave the pilot to take the blow on its own next update.
+        if other.is_none() {
+            let pilot = group.skiers[0].skier.as_mut().unwrap();
+            // Keep the pilot's position on the course up to date.
+            let _ = pilot.guide.drive(&pilot.sim, &ride.hill, &group.piste, &[]);
+            while pilot.sim.snapshot().tick < ride.snapshot().tick {
+                pilot.sim.step(&*ride.hill, &InputFrame::default());
+            }
+        }
+        group.step(ride, false);
+        let pilot = group.skiers[0].skier.as_ref().unwrap();
+        if pilot.bump.is_some() || other.is_some() {
+            let mut partner = Partner::default();
+            partner.local(pilot.sim.snapshot(), &mut Vec::new(), 1., &*ride.hill);
+            let own = ride.snapshot().com;
+            let body = partner.shown(own - glam::DVec3::Z * 4., own);
+            assert_eq!(body.map(|s| s.fade), Some(1.));
+        }
+        if let Some(opposite) = other {
+            assert!(ride.pressed().iter().any(
+                |(_, c)| matches!(c,crate::ride::Change::Bump(hit) if hit.opposite()==opposite)
+            ));
+            assert!(pilot.bump.is_none());
+            for s in [ride.snapshot(), pilot.sim.snapshot()] {
+                assert_eq!(s.mode, firn_sim::snapshot::SkierMode::Crashed);
+            }
+            return;
+        }
+        other = pilot.bump;
+    }
+    panic!("the two skiers passed through each other");
 }
 
 #[test]
@@ -91,7 +154,7 @@ fn the_hub_picks_up_skiers_arriving_from_the_summit() {
     for bot in skiers {
         assert!(bot.sim.snapshot().com.xz().distance(hub) > 45.);
     }
-    assert_eq!(g.settings.drop_index, 11);
+    assert_eq!(g.settings.run.drop_index, 11);
     g.ride.restart(None);
     assert!(frame(&mut locals, &mut g).is_empty());
 }
@@ -165,6 +228,122 @@ fn unseen_simulation_does_not_move_paused_or_restart_on_the_old_slope() {
 }
 
 #[test]
+fn ptarmigan_skiers_arrive_on_the_cabins_from_north_star() {
+    let g = alderhorn(18);
+    let world = g.ride.hill.world().unwrap();
+    let piste = Piste::for_run(&g.ride.hill, 18).unwrap();
+    let laps = piste.laps.unwrap();
+    let gate = DVec2::from(world.mountain().drops[18].at);
+    // The other lift to this summit comes from the opposite valley.
+    let rope = &world.ropes()[13];
+    let walk = rope.posts.last().unwrap().xz().distance(gate) / 2.;
+    let mut riders = 0;
+    for (i, ride) in rope.ascents().take(2).enumerate() {
+        let mid = (ride.start + ride.end) / 2.;
+        let cabin = rope.carriers(mid).nth(2 * i).unwrap();
+        let centre = rope.point(rope.length() / 2.);
+        assert!((cabin.position.distance(centre) - firn_world::scenery::Rope::GAUGE).abs() < 1e-6);
+        let mut last = ride.end + walk;
+        for look in laps::PARTIES[i] {
+            let time = ride.end + walk + 10.;
+            let d = laps.passing(look, 12., time, 75.).unwrap();
+            assert!(d.start > last && d.start < time);
+            assert!((d.along - (time - d.start) * 12.).abs() < 1e-6);
+            last = d.start;
+            riders += 1;
+        }
+    }
+    assert_eq!(riders, 8);
+}
+
+#[test]
+fn moving_the_observer_does_not_move_the_skiers_on_bell_run() {
+    let mut game = alderhorn(0);
+    let piste = Piste::for_run(&game.ride.hill, 0).unwrap();
+    let mut a = Passer::group(LocalSkiers::Mixed, true, false, None);
+    let mut b = Passer::group(LocalSkiers::Mixed, true, false, None);
+    let mut seen = 0;
+    for tick in 0..=30 {
+        game.step_frame(
+            1. / 30.,
+            Default::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        for (left, right) in a.iter_mut().zip(&mut b) {
+            for (skier, at) in [(&mut *left, 0), (&mut *right, 32)] {
+                skier.step(
+                    &game,
+                    &piste,
+                    true,
+                    at,
+                    tick * 33,
+                    game.ride.snapshot().time,
+                    true,
+                    &[],
+                    Fitting::default(),
+                );
+            }
+            let ((fa, a), (fb, b)) = (left.snapshot(), right.snapshot());
+            if fa > 0.5 && fb > 0.5 {
+                assert_eq!(a.com, b.com);
+                assert_eq!(a.velocity, b.velocity);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 10, "no shared view of the passing skiers");
+}
+
+#[test]
+fn restarting_on_ptarmigan_does_not_rewind_other_skiers() {
+    let mut game = alderhorn(18);
+    let mut locals = Locals::default();
+    frame(&mut locals, &mut game);
+    let mut restarts = 0;
+    let mut followed = 0;
+    for i in 0..240 {
+        let before = locals.group.as_ref().unwrap();
+        let clock = before.clock;
+        let riders: Vec<_> = before
+            .skiers
+            .iter()
+            .map(|s| s.skier.as_ref().map(|b| b.sim.snapshot().tick))
+            .collect();
+        let input = InputFrame {
+            buttons: if i % 60 == 0 {
+                Default::default()
+            } else {
+                firn_sim::input::Buttons::RESTART
+            },
+            ..Default::default()
+        };
+        game.step_frame(1. / 60., input, DVec2::ZERO, Default::default());
+        frame(&mut locals, &mut game);
+        if game.last_snapshot.events.contains(&SimEvent::Restart) {
+            restarts += 1;
+            let group = locals.group.as_ref().unwrap();
+            assert!(
+                group.clock > clock,
+                "other skiers went back to the gate at {clock}"
+            );
+            for (was, slot) in riders.iter().zip(&group.skiers) {
+                if let (Some(tick), Some(rider)) = (was, &slot.skier) {
+                    assert!(rider.sim.snapshot().tick > *tick);
+                    followed += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(restarts, 4);
+    assert!(followed > 0);
+    let clock = locals.group.as_ref().unwrap().clock;
+    game.apply_command(crate::game::UiCommand::RestartRun);
+    frame(&mut locals, &mut game);
+    assert_eq!(locals.group.as_ref().unwrap().clock, clock);
+}
+
+#[test]
 fn holding_restart_brings_the_group_back_to_the_start() {
     let mut locals = Locals::default();
     let mut g = game(LocalSkiers::Cruiser);
@@ -181,6 +360,23 @@ fn holding_restart_brings_the_group_back_to_the_start() {
         }
     }
     panic!("never got back to the drop");
+}
+
+#[test]
+fn local_skiers_return_the_hill_after_every_frame() {
+    let mut g = alderhorn(0);
+    g.settings.local_skiers = LocalSkiers::Mixed;
+    let mut locals = Locals::default();
+    for _ in 0..2 {
+        g.step_frame(0.05, Default::default(), DVec2::ZERO, Default::default());
+        frame(&mut locals, &mut g);
+        assert!(locals.group.is_some());
+        let Hill::Mountain(world) = &mut g.ride.hill else {
+            unreachable!()
+        };
+        // Only a sole owner may change the weather or the mountain.
+        assert!(Arc::get_mut(world).is_some());
+    }
 }
 
 #[test]
@@ -223,7 +419,7 @@ fn old_display_only_preferences_still_leave_real_ski_tracks() {
         "(other_tracks: Seen, local_skiers: Learner, fov: 71.0, rumble: 0.42)",
     );
     assert_eq!(settings.local_skiers, LocalSkiers::Learner);
-    assert_eq!((settings.fov, settings.rumble), (71., 0.42));
+    assert_eq!((settings.view.fov, settings.haptics.rumble), (71., 0.42));
     settings.choose_place(TEST_HILL);
     let mut g = GameSession::new_sync(settings, false).unwrap();
     g.drop_in_sync().unwrap();
@@ -380,7 +576,7 @@ fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
     let mut occupied = [None; 3];
     for (i, &style) in styles(LocalSkiers::Mixed).iter().enumerate() {
         let (_, spawn, _) = piste
-            .start(hill, 180, style, false, &player, true, &occupied)
+            .start(hill, 180, style, false, &player, true, &occupied, None)
             .unwrap();
         let at = DVec2::new(spawn.x, spawn.z);
         assert!(at.y - player.com.z >= 95.);
@@ -390,10 +586,19 @@ fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
     // Block the preferred start, including when the old skier is fading.
     let cruiser = styles(LocalSkiers::Cruiser)[0];
     let (_, next, _) = piste
-        .start(hill, 180, cruiser, false, &player, true, &occupied[1..2])
+        .start(
+            hill,
+            180,
+            cruiser,
+            false,
+            &player,
+            true,
+            &occupied[1..2],
+            None,
+        )
         .unwrap();
     assert!(DVec2::new(next.x, next.z).distance(occupied[1].unwrap()) >= 10.);
-    let solo = |mode| piste.start(hill, 180, styles(mode)[0], false, &player, false, &[]);
+    let solo = |mode| piste.start(hill, 180, styles(mode)[0], false, &player, false, &[], None);
     assert!(solo(LocalSkiers::Learner).is_none());
     assert!(solo(LocalSkiers::Racer).unwrap().1.z < player.com.z);
     let mut other = player.clone();
@@ -408,6 +613,7 @@ fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
 #[test]
 fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
     let mut game = alderhorn(0);
+    game.settings.local_skiers = LocalSkiers::Busy;
     let mut locals = Locals::default();
     let draw = |locals: &mut Locals, g: &mut GameSession, seat, n| {
         let real: Vec<_> = (0..n)
@@ -419,7 +625,7 @@ fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
             })
             .collect();
         let mut shown = real.clone();
-        locals.shared(g, seat, &mut shown, |i| {
+        locals.shared(g, seat, g.ride.snapshot().time, &mut shown, |i| {
             assert!(i > n && i < CAPACITY, "fit {i} reserved {n}");
             Fitting::default()
         });
@@ -543,7 +749,7 @@ fn bell_run_population() {
                     InputFrame::from_axes(0., 0., 0., 1., Default::default())
                 } else {
                     at = piste.nearest(g.ride.snapshot().com.xz(), Some(at));
-                    let goal = piste.line(at as f64 + 45., 0.);
+                    let goal = piste.line(at as f64 + 45., 0., 0.);
                     pilot.plan = Plan::Reach {
                         x: goal.x,
                         z: goal.y,
@@ -554,7 +760,8 @@ fn bell_run_population() {
                 g.step_frame(1. / 30., input, DVec2::ZERO, Default::default());
                 let shown = if shared {
                     let mut shown = Vec::new();
-                    locals.shared(&mut g, Some(1), &mut shown, |_| Fitting::default());
+                    let time = g.ride.snapshot().time;
+                    locals.shared(&mut g, Some(1), time, &mut shown, |_| Fitting::default());
                     shown
                 } else {
                     frame(&mut locals, &mut g)
@@ -580,4 +787,404 @@ fn bell_run_population() {
             assert!(after.iter().all(|&n| n > 0));
         }
     }
+}
+
+#[test]
+fn a_new_pilot_gives_a_passing_skier_time_to_fade() {
+    let mut g = alderhorn(0);
+    let mut locals = Locals::default();
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Default::default());
+    for _ in 0..180 {
+        g.step_frame(1. / 30., brake, DVec2::ZERO, Default::default());
+        let shown = frame(&mut locals, &mut g);
+        let group = locals.group.as_mut().unwrap();
+        let Some(i) = shown
+            .iter()
+            .enumerate()
+            .skip(group.skiers.len())
+            .find_map(|(i, s)| {
+                (s.fade >= 0.99 && s.pose.origin.distance(g.last_snapshot.com) > 25.).then_some(i)
+            })
+        else {
+            continue;
+        };
+        // Arrange a lift arrival beside a skier already in view.
+        let (_, s) = group.traffic[i - group.skiers.len()].snapshot();
+        let at = group.piste.nearest(s.com.xz(), None);
+        let spawn = Spawn {
+            x: s.com.x,
+            z: s.com.z,
+            heading: s.velocity.normalize(),
+            speed: s.velocity.length(),
+        };
+        let slot = &mut group.skiers[0];
+        slot.skier = Some(Box::new(Skier::new(
+            &g.ride.hill,
+            g.ride.sim().unwrap(),
+            slot.style,
+            at,
+            spawn,
+            group.clock,
+        )));
+        g.step_frame(1. / 30., brake, DVec2::ZERO, Default::default());
+        let next = frame(&mut locals, &mut g);
+        assert!((0.04..0.07).contains(&next[0].fade));
+        assert!(
+            (0.90..0.97).contains(&next[i].fade),
+            "passer at {}",
+            next[i].fade
+        );
+        return;
+    }
+    panic!("no skier passed the Bell Run terrace");
+}
+
+#[test]
+fn a_solo_start_leaves_room_before_the_first_passing_skier() {
+    let mut g = alderhorn(18);
+    let mut locals = Locals::default();
+    let mut near = f64::INFINITY;
+    for frame_no in 0..=50 {
+        if frame_no > 0 {
+            g.step_frame(
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                Default::default(),
+            );
+        }
+        let shown = frame(&mut locals, &mut g);
+        for drawn in shown {
+            if drawn.fade > 0.2 {
+                let d = drawn.pose.origin.distance(g.last_snapshot.com);
+                near = near.min(d);
+            }
+        }
+    }
+    // The run still has company farther down the slope.
+    assert!(near.is_finite());
+    assert!(
+        near > 38.,
+        "nearest arrival in the first 0.83 s at {near:.1} m"
+    );
+}
+
+#[test]
+fn each_lift_sends_other_people_down_first_and_they_rode_up_in_it() {
+    let mut first = Vec::new();
+    for drop in [0, 4, 5, 6, 18, 19, 25, 26] {
+        let mut g = alderhorn(drop);
+        let mut locals = Locals::default();
+        frame(&mut locals, &mut g);
+        let group = locals.group.as_ref().unwrap();
+        let laps = group.piste.laps.as_ref().unwrap();
+        let mut all = Vec::new();
+        for (cabin, party) in laps::PARTIES.iter().enumerate() {
+            let riders = laps::PARTIES[aboard(laps.lift, cabin)];
+            for &look in party {
+                let jacket = laps.jacket(look);
+                assert!(riders.contains(&jacket), "{jacket} was not in that cabin");
+                all.push(jacket);
+            }
+        }
+        // The Cruiser is often the first to come by.
+        first.push(laps.jacket(1));
+        all.sort_unstable();
+        assert!(
+            all.windows(2).all(|w| w[0] != w[1]),
+            "two in the same clothes"
+        );
+    }
+    first.sort_unstable();
+    first.dedup();
+    assert!(first.len() >= 4, "only {first:?} come by first");
+}
+
+#[test]
+fn parks_have_passing_skiers_clear_of_the_features() {
+    let mut g = alderhorn(7);
+    for drop in [7, 8, 12, 13] {
+        g.settings.run.drop_index = drop;
+        g.drop_in_sync().unwrap();
+        let mut locals = Locals::default();
+        for (mode, count) in [
+            (LocalSkiers::Off, 0),
+            (LocalSkiers::Learner, 1),
+            (LocalSkiers::Quiet, 2),
+            (LocalSkiers::Mixed, 5),
+            (LocalSkiers::Busy, 8),
+        ] {
+            g.settings.local_skiers = mode;
+            assert_eq!(frame(&mut locals, &mut g).len(), count, "{drop} {mode:?}");
+        }
+        let mut peak = 0;
+        for _ in 0..360 {
+            g.step_frame(
+                1. / 30.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                Default::default(),
+            );
+            frame(&mut locals, &mut g);
+            let group = locals.group.as_ref().unwrap();
+            assert!(
+                group.piste.park && group.skiers.is_empty(),
+                "park {drop} at {:?} became {:?}",
+                g.ride.snapshot().com,
+                locals.key
+            );
+            let mut visible = 0;
+            for (fade, skier) in locals.nearby() {
+                if fade > 0. {
+                    assert!(group.piste.available(&g.ride.hill, skier.com.xz()));
+                    visible += 1;
+                }
+            }
+            peak = peak.max(visible);
+        }
+        eprintln!("park {drop} peak {peak}");
+        assert!(peak >= 2, "park {drop} peak {peak}");
+        g.settings.local_skiers = LocalSkiers::Off;
+        assert!(frame(&mut locals, &mut g).is_empty());
+        assert!(locals.group.is_none());
+    }
+}
+
+#[test]
+fn shared_park_uses_one_clock_and_roster_across_solo_preferences() {
+    let mut g = alderhorn(7);
+    g.lobby.shared = true;
+    g.lobby.seat = Some(1);
+    let mut sample = |mode| {
+        g.settings.local_skiers = mode;
+        let mut locals = Locals::default();
+        for i in 0..90 {
+            g.step_frame(
+                1. / 30.,
+                Default::default(),
+                DVec2::ZERO,
+                Default::default(),
+            );
+            locals.shared(
+                &mut g,
+                Some(1),
+                1_800_000_059. + i as f64 / 30.,
+                &mut Vec::new(),
+                |_| Fitting::default(),
+            );
+        }
+        locals
+            .nearby()
+            .map(|(fade, s)| (fade, s.com, s.velocity))
+            .collect::<Vec<_>>()
+    };
+    let a = sample(LocalSkiers::Mixed);
+    let b = sample(LocalSkiers::Busy);
+    assert_eq!(a.len(), 5);
+    assert_eq!(b.len(), 8);
+    assert_eq!(sample(LocalSkiers::Quiet).len(), 2);
+    assert!(sample(LocalSkiers::Off).is_empty());
+    let mut common = 0;
+    for ((fa, p, v), (fb, q, w)) in a.into_iter().zip(b) {
+        if fa > 0. && fb > 0. {
+            assert_eq!((p, v), (q, w));
+            common += 1;
+        }
+    }
+    assert!(common > 0);
+}
+
+#[test]
+fn big_air_keeps_the_same_skiers_in_sight_past_the_takeoff() {
+    let mut game = alderhorn(13);
+    game.settings.local_skiers = LocalSkiers::Mixed;
+    let mut locals = Locals::default();
+    let mut visible = Vec::new();
+    for tick in 0..=300 {
+        game.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        let shown = frame(&mut locals, &mut game);
+        if tick == 60 {
+            visible = shown.iter().map(|body| body.fade > 0.99).collect();
+            assert!(visible.iter().any(|&v| v));
+        }
+        if tick > 60 {
+            for (i, &seen) in visible.iter().enumerate() {
+                if seen {
+                    assert!(shown[i].fade > 0.99, "skier {i} at frame {tick}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_timetabled_skier_only_reacts_to_a_local_hit_when_shown() {
+    use firn_sim::snapshot::SkierMode::Crashed;
+    let mut g = alderhorn(0);
+    g.lobby.shared = true;
+    for mode in [LocalSkiers::Quiet, LocalSkiers::Busy] {
+        g.settings.local_skiers = mode;
+        g.ride.restart(None);
+        let mut locals = Locals::default();
+        let time = 0.94;
+        locals.draw(&mut g, |_| Fitting::default(), 0, time);
+        let group = locals.group.as_mut().unwrap();
+        // Aim a fifth of a second behind the third skier on Bell Run.
+        // Quiet draws only the first two, keeping the same timetable.
+        let skier = &mut group.traffic[2];
+        for clock in [0, 1000] {
+            skier.step(
+                &g,
+                &group.piste,
+                true,
+                0,
+                clock,
+                time,
+                true,
+                &[],
+                Fitting::default(),
+            );
+        }
+        let (fade, s) = skier.snapshot();
+        assert_eq!(fade, 1.);
+        let heading = s.velocity.normalize();
+        let start = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5 - heading * 5.4;
+        g.ride.restart(Some(Spawn {
+            x: start.x,
+            z: start.z,
+            heading,
+            speed: 27.,
+        }));
+        group.last = g.ride.snapshot().tick;
+        group.clock = 1000;
+        let mut bumps = 0;
+        for k in 1..=26 {
+            g.ride.advance(0.016, InputFrame::default());
+            locals.draw(
+                &mut g,
+                |_| Fitting::default(),
+                0,
+                time - 0.2 + k as f64 * 0.016,
+            );
+            bumps += g
+                .ride
+                .pressed()
+                .iter()
+                .filter(|(_, c)| matches!(c, crate::ride::Change::Bump(_)))
+                .count();
+        }
+        let (fade, other) = locals.group.as_ref().unwrap().traffic[2].snapshot();
+        let hit = mode == LocalSkiers::Busy;
+        assert_eq!(bumps, usize::from(hit));
+        assert_eq!(g.ride.snapshot().mode == Crashed, hit);
+        assert_eq!(other.mode == Crashed, hit);
+        assert_eq!(fade, 1.);
+        if hit {
+            // Once out of sight the same departure must stay off the hill.
+            let group = locals.group.as_mut().unwrap();
+            let skier = &mut group.traffic[2];
+            skier.yield_slot();
+            for tick in [1500, 2400] {
+                skier.step(
+                    &g,
+                    &group.piste,
+                    true,
+                    0,
+                    tick,
+                    time,
+                    true,
+                    &[],
+                    Fitting::default(),
+                );
+            }
+            assert_eq!(skier.snapshot().0, 0.);
+        }
+    }
+}
+
+#[test]
+fn the_perch_has_company_well_ahead_on_the_open_straight() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    settings.run.drop_index = 2;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    let hill = &game.ride.hill;
+    let piste = Piste::for_run(hill, 2).unwrap();
+    let mut player = game.ride.snapshot().clone();
+    player.tick = 65_700;
+    let from = piste.nearest(DVec2::new(1841., 2263.), None);
+    let mut min = f64::INFINITY;
+    let mut count = 0;
+    for k in (from - 200..=from + 200).step_by(10) {
+        let p = piste.line(k as f64, 0., 0.);
+        let f = (piste.line(k as f64 + 1., 0., 0.) - p).normalize();
+        player.com = glam::DVec3::new(p.x, hill.height(p.x, p.y) + 1., p.y);
+        player.velocity = glam::DVec3::new(f.x, 0., f.y) * 29.;
+        for &style in styles(LocalSkiers::Mixed) {
+            if let Some((_, spawn, _)) =
+                piste.start(hill, k, style, false, &player, true, &[], None)
+            {
+                let dist = p.distance(DVec2::new(spawn.x, spawn.z));
+                count += 1;
+                min = min.min(dist);
+            }
+        }
+    }
+
+    assert!(
+        count > 0 && min >= 280.,
+        "{count} arrivals, nearest at {min} m"
+    );
+}
+
+#[test]
+fn a_passing_skier_goes_around_a_stopped_player() {
+    let mut g = alderhorn(0);
+    let piste = Piste::for_run(&g.ride.hill, 0).unwrap();
+    let mut traffic = Passer::group(LocalSkiers::Busy, false, false, None);
+    let skier = &mut traffic[2];
+    // Put the player right on the skier's line and run the same pass again.
+    let draw = |skier: &mut Passer, g: &GameSession, tick: u64, time: f64| {
+        skier.step(
+            g,
+            &piste,
+            true,
+            0,
+            tick,
+            time,
+            true,
+            &[],
+            Fitting::default(),
+        );
+    };
+    draw(skier, &g, 0, 0.94);
+    draw(skier, &g, 1000, 0.94);
+    let (fade, s) = skier.snapshot();
+    assert_eq!(fade, 1.);
+    let base = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+    g.ride.restart(Some(Spawn {
+        x: base.x,
+        z: base.z,
+        heading: s.velocity,
+        speed: 0.,
+    }));
+    skier.yield_slot();
+    let mut nearest = f64::INFINITY;
+    for frame in 0..=200 {
+        draw(skier, &g, frame * 20, 0.94 + frame as f64 * 0.02 - 2.);
+        let (fade, s) = skier.snapshot();
+        if (90..=110).contains(&frame) {
+            assert_eq!(fade, 1.);
+        }
+        if fade > 0. {
+            nearest = nearest.min(s.com.xz().distance(g.ride.snapshot().com.xz()));
+        }
+    }
+    assert!(nearest > 1.5, "passing at {nearest} m");
 }

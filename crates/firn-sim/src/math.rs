@@ -39,6 +39,40 @@ pub fn closest(a: [DVec3; 2], b: [DVec3; 2]) -> (f64, f64) {
     (((de * t - dr) / dd).clamp(0., 1.), t)
 }
 
+/// Point of a triangular face nearest a line segment. If the closest
+/// projection falls outside, the minimum lies on one of the three edges.
+pub fn closest_on_face(line: [DVec3; 2], [a, b, c]: [DVec3; 3]) -> DVec3 {
+    let edges = [[a, b], [b, c], [c, a]];
+    let n = (b - a).cross(c - a);
+    let area = n.length_squared();
+    if area > 1e-24 {
+        let h = line.map(|p| n.dot(p - a));
+        let t = if h[0] == h[1] {
+            0.5
+        } else {
+            (h[0] / (h[0] - h[1])).clamp(0., 1.)
+        };
+        let point = line[0].lerp(line[1], t);
+        let foot = point - n * (n.dot(point - a) / area);
+        if edges
+            .iter()
+            .all(|&[p, q]| (q - p).cross(foot - p).dot(n) >= 0.)
+        {
+            return foot;
+        }
+    }
+    let mut best = (f64::INFINITY, a);
+    for edge in edges {
+        let (t, u) = closest(line, edge);
+        let p = edge[0].lerp(edge[1], u);
+        let d = p.distance_squared(line[0].lerp(line[1], t));
+        if d < best.0 {
+            best = (d, p);
+        }
+    }
+    best.1
+}
+
 #[inline]
 pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
     if x < lo {
@@ -210,6 +244,18 @@ mod tests {
         let mut rng = Pcg32::new(42, 54);
         assert_eq!(rng.next_u32(), 0xa15c_02b7);
         assert_eq!(rng.next_u32(), 0x7b47_f409);
+    }
+
+    #[test]
+    fn a_segment_can_meet_a_rock_face_on_its_interior_edge_or_corner() {
+        let tri = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        for (p, near) in [
+            (DVec3::new(0.2, 0.4, 0.), DVec3::new(0.2, 0.4, 0.)),
+            (DVec3::ONE.with_z(0.), DVec3::new(0.5, 0.5, 0.)),
+            (-DVec3::X, DVec3::ZERO),
+        ] {
+            assert!(closest_on_face([p - DVec3::Z, p + DVec3::Z], tri).distance(near) < 1e-9);
+        }
     }
 
     #[test]

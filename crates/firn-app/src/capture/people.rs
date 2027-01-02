@@ -9,7 +9,7 @@
 //! the shade. `ONLY=1,6,12` draws a few of them, `HIGH=1000` sets the height,
 //! and `sheet.png` has all of them. `LOOKS=4,F1...` draws other skiers instead, by
 //! the names that `--capture skier` knows: each from the chase camera, from the
-//! front and head and shoulders. `TIMES=1` measures what a covered and a bare head
+//! front and head and shoulders, in the pose `POSE=tuck` if that is set. `TIMES=1` measures what a covered and a bare head
 //! cost: triangles, the time to make them and that of a frame.
 use super::{
     Gpu, Renderer, Ride, read_pixels, save,
@@ -24,7 +24,10 @@ use firn_sim::{
     snapshot::Snapshot,
     weather::presets,
 };
-use firn_world::park::stunt::{Robot, Stunt};
+use firn_world::{
+    leaps,
+    stunt::{Robot, Stunt},
+};
 use glam::{DQuat, DVec3};
 use std::path::Path;
 use wgpu::*;
@@ -94,6 +97,7 @@ pub(super) fn man() -> Look {
             height: 8,
             build: 7,
             shape: 10,
+            fine: [0; 3],
         },
         ..Look::default()
     }
@@ -105,6 +109,7 @@ pub(super) fn woman() -> Look {
             height: 5,
             build: 6,
             shape: 2,
+            fine: [0; 3],
         },
         ..Look::default()
     };
@@ -132,16 +137,15 @@ fn skier(who: Who) -> Look {
     }
 }
 
-/// The middle of a grab over a jump of the park.
+/// The middle of a grab over the first jump of Big Air.
 fn grab(renderer: &mut Renderer) -> Result<(Ride, Snapshot), String> {
-    let place = crate::find_mountain("park")?;
+    let place = firn_world::home();
     let snow = Default::default();
     let world = crate::game::loader::load_or_build(place, &presets()[0], &snow)?;
-    let tracks = world.park().ok_or("no park")?.tracks().to_vec();
-    let start = tracks[0].start();
+    let leap = leaps::on(&world, "Big Air", 113).ok_or("no jump on Big Air")?;
+    let start = leap.from;
     let mut ride =
         Ride::real_mountain(world, start, Setup::default(), SkierTuning::default(), snow);
-    let track = tracks.get(5).ok_or("no such lane")?.clone();
     let stunt = Stunt {
         spin: 0.,
         flip: 0.,
@@ -150,12 +154,12 @@ fn grab(renderer: &mut Renderer) -> Result<(Ride, Snapshot), String> {
         grab: Some((Grab::Mute, 99.)),
         told: None,
         taps: Default::default(),
-        pace: 1.,
+        speed: 24.,
         pop: true,
         push: 0.,
     };
-    let mut robot = Robot::new(&track, 3, stunt);
-    let spawn = robot.spawn(&track, 3);
+    let mut robot = Robot::new(&leap, stunt);
+    let spawn = robot.spawn();
     ride.restart(Some(spawn));
     renderer.new_skier();
     let mut flown = 0;
@@ -438,12 +442,13 @@ fn looks(
     out: &Path,
 ) -> Result<(), String> {
     const VIEWS: [&str; 3] = ["behind", "front", "head"];
+    let pose = std::env::var("POSE").unwrap_or("glide".into());
     let mut count = 0;
     for name in names.split(',') {
         for look in skier::look(name.trim())? {
             count += 1;
             renderer.wear(&look);
-            let scene = Scene::new("glide", &mut renderer)?;
+            let scene = Scene::new(&pose, &mut renderer)?;
             let (mut ride, s) = (scene.ride, scene.snapshot);
             renderer.cfg.sun = SUN;
             let mut row = Wall::new([cell[0] * VIEWS.len(), cell[1]]);

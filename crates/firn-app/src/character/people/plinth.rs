@@ -5,13 +5,14 @@ use super::body::Hold;
 use super::field::{mix, noise};
 use super::material::{Material, Slot, Weave};
 use super::sew::{Corner, Piece};
-use crate::character::skeleton::{BONE_COUNT, Bone};
+use crate::character::hair;
+use crate::character::skeleton::Bone;
 use crate::mesh::SkinMesh;
 use glam::{Vec2, Vec3};
 
-/// The block hangs from a place of its own after the bones, so that a skier
+/// The block hangs from a place of its own after the bones and the hair, so that a skier
 /// who shifts on the skis does not rock it.
-pub const BONE: usize = BONE_COUNT;
+pub const BONE: usize = hair::END;
 
 /// Radius and height of the outline from the bottom up, m, to the middle.
 const OUTLINE: [(f32, f32); 9] = [

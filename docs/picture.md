@@ -45,7 +45,7 @@ an estimate for 3024 × 1964 on an M2 Max. Measured was only the sum: see Speed.
 
 | | Technique | Gain | Work | Time | Firn now |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Views held like real cameras, horizon in the picture | 5 | Medium | 0 | **Done.** Seven views as data: mount, lens, movement, exposure. `level` is how much of the slope's steepness the view leaves out |
+| 1 | Views held like real cameras, horizon in the picture | 5 | Medium | 0 | **Done.** Five views as data: mount, lens, movement, exposure. `level` is how much of the slope's steepness the view leaves out |
 | 2 | White balance | 5 | Small | 0 | **Done.** The gains come from the colour of the sun and the sky, so snow facing the sun is white and shade stays blue. Alpenglow keeps its pink |
 | 3 | Local contrast: raise small differences, leave large ones | 5 | Medium | 0.2 ms | **Done.** The glow's chain of smaller pictures also carries brightness. No halo, because a step as large as a tree against snow is left alone |
 | 4 | Sun and sky light that keep a slope: sunny side brighter, sky side from above and behind | 5 | Small | 0 | **Done** (`sunOn`, `skyOn` in `light.wgsl`). This is what shows bumps in shade and in a storm |
@@ -70,8 +70,8 @@ an estimate for 3024 × 1964 on an M2 Max. Measured was only the sum: see Speed.
 ## What not to do
 
 - **Strong shake, roll that follows the head, or a horizon that rocks.** Even
-  real footage is steadied. Head and chest views here look where the skier
-  travels and only share a third of his turning.
+  real footage is steadied. The helmet looks where the skier travels
+  and follows part of the turn.
 - **Colour fringes, heavy grain, blocks of compressed video.** They cost
   sharpness in the very place where the player reads the snow. Unrecord's
   footage look works for a slow walk indoors, not at 80 km/h.
@@ -102,26 +102,23 @@ bottom edges stay where the field of view puts them.
 - The view for the shadow maps has no lens.
 - Very wide windows bend less, or their corners would look behind the camera.
 
-## The seven views
+## The five views
 
 | View | Held | Lens, top to bottom | For |
 | --- | --- | --- | --- |
 | Action cam (default) | On a pole behind and above, sways a little | 84° to 90°, bent | Skiing |
 | Chase | Further back, plain lens | 57° to 73° | Skiing, calmer |
-| Close | At the shoulder | 60° to 74° | Trees, tricks |
 | Helmet | Head | 95°, bent | Speed |
-| Chest | Chest, sees hands and skis | 98°, bent | Speed, deep snow |
 | Ski height | Low beside the tails | 80°, bent | Looks |
 | Drone | High behind, comes round late | 64° | Line, replays |
 
 The player's field of view is added to all of them. Camera shake, motion blur,
 lens curve and snow on the lens each have a slider down to zero, and Reduced
 Motion takes out shake, sway, roll, blur and snow at once (Xbox accessibility
-guideline 117 asks for exactly these). Worn cameras step back when the skier
-falls, so that the picture never tumbles.
+guideline 117 asks for exactly these). The helmet stays with the head in a fall.
 
 In a replay `C` or up on the D-pad goes from the director's shots through all
-seven and back.
+five and back.
 
 ## Steady frames
 

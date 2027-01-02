@@ -32,9 +32,12 @@ text = text.replace("@VERSION@", sys.argv[1]).replace("@BUILD@", sys.argv[2])
 (Path(sys.argv[3]) / "Firn.rc").write_text(text, encoding="ascii")
 PY
 x86_64-w64-mingw32-windres -I . -i "$out/Firn.rc" -O coff -o "$out/Firn.res"
-features=""
-if [[ ${FIRN_PREVIEW:-} == 1 ]]; then features=rhythm; fi
-cargo rustc --locked --release -p firn-app --bin firn-app --features="$features" --target "$triple" -- \
+features=()
+if [[ ${1:-} == --compile-only && ${FIRN_PREVIEW:-} == 1 &&
+      ${FIRN_PRIVATE_TUNING:-} == 1 && -n ${FIRN_BATCH:-} ]]; then
+    features=(--features=private-tuning)
+fi
+cargo rustc --locked --release -p firn-app --bin firn-app ${features[@]+"${features[@]}"} --target "$triple" -- \
     -C link-arg=-mwindows -C "link-arg=$out/Firn.res"
 exe="$target/$triple/release/firn-app.exe"
 x86_64-w64-mingw32-objcopy --only-keep-debug "$exe" "$out/Firn.debug"

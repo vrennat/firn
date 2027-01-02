@@ -59,6 +59,10 @@ struct Own {
     has: u32,
     sent: u32,
     moved: f64,
+    /// End of a sent batch and its departure on our clock.
+    flights: VecDeque<(Have, f64)>,
+    /// Reply time and round trip in seconds, both measured here.
+    trips: VecDeque<(f64, f64)>,
     next: f64,
 }
 
@@ -170,6 +174,8 @@ impl Tracks {
         self.drop_waiting();
         self.trace.clear();
         self.theirs.last = None;
+        self.own.flights.clear();
+        self.own.trips.clear();
         self.parted = true;
     }
 
@@ -185,6 +191,8 @@ impl Tracks {
 
     /// Somebody new is there, or the same one again.
     pub fn meet(&mut self) {
+        self.own.flights.clear();
+        self.own.trips.clear();
         self.own.wanted = false;
         self.theirs.news = true;
     }
@@ -198,6 +206,19 @@ impl Tracks {
         } else {
             0
         };
+        // A duplicate or partial reply could be for an older batch.
+        if has > own.has
+            && have.count == has
+            && let Some((_, then)) = own.flights.iter().find(|(end, _)| *end == have)
+        {
+            let trip = now - then;
+            if (0. ..=0.2).contains(&trip) {
+                if own.trips.len() == 20 {
+                    own.trips.pop_front();
+                }
+                own.trips.push_back((now, trip));
+            }
+        }
         let stalled = has == own.has && has < own.sent && now - own.moved >= ROUND_TRIP;
         if !own.wanted || has < own.has || stalled {
             own.sent = has;
@@ -213,7 +234,10 @@ impl Tracks {
     /// What to send now.
     pub fn say(&mut self, skis: SkiPreset, now: f64) -> (Vec<Cuts>, Option<Have>) {
         let theirs = &mut self.theirs;
-        let due = now - theirs.said >= SAY[usize::from(!theirs.news)];
+        // Reply on the frame a batch arrives so a scheduled wait doesn't
+        // look like link delay. Still acknowledge a final batch in a lull.
+        let due = now - theirs.said >= SAY[usize::from(!theirs.news)]
+            && (now == theirs.at || now - theirs.at >= 2. * EVERY);
         let have = due.then(|| {
             (theirs.said, theirs.news) = (now, false);
             Have {
@@ -260,7 +284,36 @@ impl Tracks {
             });
             own.sent += count;
         }
+        if !out.is_empty() {
+            if own.flights.len() == 8 {
+                own.flights.pop_front();
+            }
+            own.flights.push_back((
+                Have {
+                    log: own.cuts.log,
+                    count: own.sent,
+                },
+                now,
+            ));
+        }
         (out, have)
+    }
+
+    /// Estimate one-way travel from replies to our own tracks. The
+    /// quickest round trip leaves out queuing but can also skip a frame
+    /// of normal processing. Allow half the usual excess, bounded so a
+    /// delayed reply cannot pull somebody far ahead.
+    pub(super) fn transit(&self, now: f64) -> Option<f64> {
+        let trips = self
+            .own
+            .trips
+            .iter()
+            .rev()
+            .take_while(|(at, _)| now - at < 3.)
+            .map(|(_, round)| round * 0.5);
+        let fastest = trips.clone().reduce(f64::min)?;
+        let mean = trips.clone().sum::<f64>() / trips.count() as f64;
+        Some(fastest + (mean - fastest).min(fastest) * 0.5)
     }
 
     /// Takes cuts of the other side as far as they go on from those it has. Those
@@ -467,6 +520,30 @@ mod tests {
         assert_eq!(hear(6, 4), (0, 4), "two are missing");
         let (strips, count) = hear(2, 6);
         assert!((1..=8).contains(&strips) && count == 8);
+    }
+
+    #[test]
+    fn only_a_new_reply_to_this_batch_can_time_the_link() {
+        let mut tracks = Tracks::default();
+        let skis = SkiPreset::Carver;
+        tracks.own.cuts.log = 7;
+        tracks
+            .own
+            .cuts
+            .cuts
+            .extend(crate::cuts::tests::some().into_iter().take(3));
+        let sent = Have { log: 7, count: 3 };
+        tracks.told(Have { log: 7, count: 0 }, 0.);
+        assert!(!tracks.say(skis, 1.).0.is_empty());
+        tracks.told(Have { log: 7, count: 1 }, 1.01);
+        assert_eq!(tracks.transit(1.01), None);
+        tracks.told(sent, 1.04);
+        assert!((tracks.transit(1.05).unwrap() - 0.02).abs() < 1e-6);
+        tracks.told(sent, 1.18);
+        assert!((tracks.transit(1.18).unwrap() - 0.02).abs() < 1e-6);
+        assert_eq!(tracks.transit(4.2), None);
+        tracks.meet();
+        assert_eq!(tracks.transit(1.2), None);
     }
 
     /// Whoever comes back does not start with a full allowance, and nobody goes on

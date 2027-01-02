@@ -200,5 +200,5 @@ struct IceFace {
     // reflection is additive, even when looking into a shaded groove.
     let opacity = (.075 + .12 * f.up.w + .19 * rim) * (1. - .72 * under);
     let litFace = body * opacity + reflected * .41 + glint;
-    return vec4f(litFace * dyed(at, .001), opacity);
+    return vec4f(litFace, opacity);
 }
